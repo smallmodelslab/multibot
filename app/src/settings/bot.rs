@@ -12,6 +12,7 @@ use gpui_component::{
     v_flex,
 };
 use multibot_client::protocol::{Accessories, Bot, HostVoice, Threads, VoiceSettings, command};
+use multibot_live::Devices;
 use serde_json::{Value, json};
 
 use super::parts::{pick, stands};
@@ -65,6 +66,7 @@ const LANGUAGES: [&str; 26] = [
 pub struct BotSettings {
     name: Entity<InputState>,
     instructions: Entity<TextareaState>,
+    devices: Entity<Devices>,
     /// Both as the servers have them, which what the user writes is told from.
     saved: (String, String),
     _subscriptions: Vec<Subscription>,
@@ -111,7 +113,7 @@ impl BotSettings {
                 .placeholder("How should it work, in every thread?")
                 .default_value(saved.1.clone())
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe_in(&name, window, |this, _, event, window, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                     this.keep(cx);
@@ -135,9 +137,12 @@ impl BotSettings {
             // The page may close while one is still being written.
             cx.on_release(|this, cx| this.keep(cx)),
         ];
+        let devices = cx.new(Devices::new);
+        subscriptions.push(cx.observe(&devices, |_, _, cx| cx.notify()));
         Self {
             name,
             instructions,
+            devices,
             saved,
             _subscriptions: subscriptions,
         }
@@ -231,7 +236,7 @@ impl BotSettings {
     /// Its voice is one of ChatGPT's, or of the speech server's where the main
     /// thread's server speaks on the user's own model, which may also keep that
     /// server's default.
-    fn voice(threads: &Threads, cx: &App) -> AnyElement {
+    fn voice(&self, threads: &Threads, cx: &App) -> AnyElement {
         let bot = &threads.bot;
         let set = &bot.voice;
         let own = store::state(cx).and_then(|state| {
@@ -318,24 +323,23 @@ impl BotSettings {
                     .child(row(strong("Voice")).child(voice))
                     .child(row(strong("Speed")).child(speed))
                     .child(row(strong("Language")).child(language))
-                    .child(Self::microphone(cx)),
+                    .child(self.microphone(cx)),
             )
             .into_any_element()
     }
 
     /// The microphone voice chats and dictation listen with on this computer.
-    fn microphone(cx: &App) -> AnyElement {
-        // Filled in from `app/crates/live`, which knows those connected.
-        let connected: Vec<String> = Vec::new();
+    fn microphone(&self, cx: &App) -> AnyElement {
+        let connected = self.devices.read(cx).microphones.clone();
         let picked = kept(cx).microphone.clone();
         let away = picked.clone().filter(|picked| !connected.contains(picked));
         let note = match &away {
-            Some(name) => format!("{name} isn't connected, so the system's is used"),
+            Some(away) => format!("{} isn't connected, so the system's is used", away.name),
             None => "For voice chats and dictation".into(),
         };
         let mut microphones = vec![(None, "System default".into())];
         microphones.extend(connected.into_iter().chain(away).map(|each| {
-            let name = each.clone().into();
+            let name = each.name.clone().into();
             (Some(each), name)
         }));
         row(stands("Microphone", note, None, cx))
@@ -401,7 +405,7 @@ impl Render for BotSettings {
                     ),
             )
             .child(Self::look(&threads.bot, cx))
-            .child(Self::voice(&threads, cx))
+            .child(self.voice(&threads, cx))
             .into_any_element()
     }
 }

@@ -2,56 +2,23 @@
 //! isn't shown here, on that computer itself for one, they do it there and say
 //! when they are done; from another they take it over.
 
-use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Window};
+use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, Window};
 use multibot_client::protocol::Host;
-use serde::Deserialize;
 
 use super::{CardView, Look, Place, frame, hosts};
-use crate::ui::Held as _;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct Step {
-    step: String,
-    /// The computer it is on, by name; its host's id for the server the bot
-    /// ran on, none for another it reached from there.
-    computer: String,
-    host_id: Option<String>,
-}
+use crate::{
+    screens::{self, Step},
+    ui::Held as _,
+};
 
 pub(super) struct Taking;
 
-/// What a screen is taken over in is still to come to this window.
-const TO_COME: &str = "Screens can't be taken over from here yet.";
-
-impl Step {
-    fn host<'a>(&self, hosts: &'a [Host]) -> Option<&'a Host> {
-        hosts.iter().find(|host| match &self.host_id {
-            Some(id) => host.id == *id,
-            None => host.name == self.computer,
-        })
-    }
-
-    /// Whether it is done at its computer itself: the one the user is at, or
-    /// one whose screen can't be shown here.
-    fn there(&self, host: Option<&Host>) -> bool {
-        match host {
-            Some(host) => host.this || host.screen.as_deref() != Some("ready"),
-            None => self.host_id.is_none(),
-        }
-    }
-
-    /// Why its screen can't be taken over from here now.
-    fn hold(&self, host: Option<&Host>, hosts: &[Host]) -> Option<SharedString> {
-        let Some(host) = host.filter(|host| host.online) else {
-            return Some(format!("{} isn't online.", self.computer).into());
-        };
-        let here = hosts.iter().find(|host| host.this);
-        here.into_iter()
-            .chain([host])
-            .find(|host| !host.can("takeover"))
-            .map(|old| format!("Update Multibot on {} first.", old.name).into())
-            .or(Some(TO_COME.into()))
+/// Whether a step is done at its computer itself: the one the user is at, or
+/// one whose screen can't be shown here.
+fn there(step: &Step, host: Option<&Host>) -> bool {
+    match host {
+        Some(host) => host.this || host.screen.as_deref() != Some("ready"),
+        None => step.host_id.is_none(),
     }
 }
 
@@ -87,14 +54,21 @@ impl Look for Taking {
         shown
             .head(on)
             .action(this.declines("skip", "Skip", cx))
-            .action(if this.data.there(host) {
+            .action(if there(&this.data, host) {
                 this.main_button("done", "I'm done", cx, |this, _, cx| {
                     this.decide("done", None, cx);
                 })
                 .held(hold)
             } else {
-                this.main_button("take", "Take over", cx, |_, _, _| {})
-                    .held(hold.or_else(|| this.data.hold(host, &hosts)))
+                let held = screens::hold(&this.data.computer, host, &hosts);
+                let host = host.cloned();
+                this.main_button("take", "Take over", cx, move |this, window, cx| {
+                    if let Some(host) = host.clone() {
+                        let (thread, card) = (this.thread().clone(), this.of.card.id.clone());
+                        screens::open(thread, host, Some(card), true, window, cx);
+                    }
+                })
+                .held(hold.or(held))
             })
             .into_any_element()
     }

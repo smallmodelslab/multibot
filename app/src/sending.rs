@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Context as _, Result};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Image, SharedString};
+use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Image, SharedString, Task};
 use multibot_client::protocol::{
     Attachment, Comment, Message, Quote, Role, ThreadDetail, command, comments_text,
     feature_command,
@@ -280,6 +280,15 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
     }
 }
 
+/// Has the servers make a thread they don't have yet, if it `starts`.
+pub fn make(thread: &str, starts: bool, cx: &App) -> Task<Result<()>> {
+    if !starts {
+        return Task::ready(Ok(()));
+    }
+    let made = store::call::<Value>(command("thread.create", json!({ "id": thread })), cx);
+    cx.background_spawn(async move { made.await.map(|_| ()) })
+}
+
 async fn deliver(
     thread: &SharedString,
     pending: &Message,
@@ -287,12 +296,7 @@ async fn deliver(
     starts: bool,
     cx: &mut AsyncApp,
 ) -> Result<Message> {
-    if starts {
-        cx.update(|cx| {
-            store::call::<Value>(command("thread.create", json!({ "id": &**thread })), cx)
-        })
-        .await?;
-    }
+    cx.update(|cx| make(thread, starts, cx)).await?;
     let mut files = Vec::new();
     let total = outgoing.files.iter().map(|file| file.size).sum::<u64>();
     let mut before = 0;

@@ -2,7 +2,7 @@
 //! and what it tells us.
 
 use gpui::{
-    Context, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, px,
+    App, Context, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, px,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -14,8 +14,8 @@ use super::parts::{Doing, follow, pick, stands, switch};
 use crate::{
     flags::{self, FLAGS},
     store,
-    ui::{IconName, boxed, icon, row, section},
-    updates::{self, Channel},
+    ui::{Held as _, IconName, boxed, icon, main_button, quiet_button, row, section},
+    updates::{self, Channel, State},
 };
 
 pub struct AppSettings {
@@ -33,6 +33,34 @@ impl AppSettings {
             ],
         }
     }
+}
+
+/// The release this is, and the way to a newer one.
+fn release(cx: &App) -> impl IntoElement + use<> {
+    let state = updates::state(cx);
+    let note = match &state {
+        State::Newest => "Up to date".into(),
+        State::Downloading(part) => format!("Downloading the update, {:.0}%", part * 100.),
+        State::Ready(update) => format!("{} is ready", update.version),
+        State::Never | State::Waiting | State::Checking | State::Failed(_) => String::new(),
+    };
+    let problem = match &state {
+        State::Failed(why) => Some(why),
+        _ => None,
+    };
+    let title = format!("Multibot {}", updates::VERSION);
+    let button = if matches!(state, State::Ready(_)) {
+        main_button("restart", "Restart to update").on_click(|_, _, cx| updates::install(cx))
+    } else {
+        let hold = (state == State::Never).then_some("A build from source doesn't update");
+        quiet_button("check", "Check for updates")
+            .loading(matches!(state, State::Checking | State::Downloading(_)))
+            .on_click(|_, _, cx| updates::check(cx))
+            .held(hold)
+    };
+    row(stands(title, note, problem, cx))
+        .icon(icon(IconName::Download))
+        .child(button)
 }
 
 impl Render for AppSettings {
@@ -86,9 +114,9 @@ impl Render for AppSettings {
             .gap(px(28.))
             .child(
                 section("Updates").child(
-                    boxed().child(
+                    boxed().child(release(cx)).child(
                         row(stands("Channel", releases, None, cx))
-                            .icon(icon(IconName::Download))
+                            .icon(icon(IconName::GitBranch))
                             .child(followed),
                     ),
                 ),

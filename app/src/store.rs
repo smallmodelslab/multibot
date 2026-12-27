@@ -3,12 +3,19 @@
 //! reload. Each entry loads when a view first reads it, and again when it is
 //! read after a server said it changed.
 
-use std::{any::Any, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    any::Any,
+    collections::HashMap,
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use anyhow::{Result, anyhow};
 use futures::{
     StreamExt as _,
     channel::{mpsc, oneshot},
+    future::BoxFuture,
 };
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task};
 use multibot_client::{
@@ -17,6 +24,7 @@ use multibot_client::{
     io,
     protocol::{Change, RuntimeState, SHARED, ThreadDetail, Threads, command, feature_command},
 };
+use multibot_live::Runtime;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -39,10 +47,6 @@ pub enum Key {
 }
 
 impl Key {
-    pub fn thread(id: impl Into<SharedString>) -> Self {
-        Self::Thread(id.into())
-    }
-
     pub fn feature(
         feature: &'static str,
         name: &'static str,
@@ -139,9 +143,28 @@ pub struct Store {
     pub status: Status,
     pub state: Option<Rc<RuntimeState>>,
     connection: Option<Connection>,
+    link: Link,
     entries: HashMap<Key, Entry>,
     /// Keeps the runtime connected.
     following: Task<()>,
+}
+
+/// The connection there is now, for what outlives one of them.
+#[derive(Clone, Default)]
+struct Link(Arc<Mutex<Option<Connection>>>);
+
+impl Runtime for Link {
+    fn ask(&self, method: &'static str, args: Value) -> BoxFuture<'static, Result<Value>> {
+        let connection = self.0.lock().unwrap().clone();
+        Box::pin(async move {
+            let connection = connection.ok_or_else(away)?;
+            connection.ask(method, args).await
+        })
+    }
+}
+
+fn away() -> anyhow::Error {
+    anyhow!("Multibot isn't connected.")
 }
 
 struct Handle(Entity<Store>);
@@ -152,6 +175,7 @@ pub fn init(cx: &mut App) {
         status: Status::Doing(Progress::Connecting),
         state: None,
         connection: None,
+        link: Link::default(),
         entries: HashMap::new(),
         following: Store::follow(cx),
     });
@@ -161,6 +185,11 @@ pub fn init(cx: &mut App) {
 /// For views to observe.
 pub fn store(cx: &App) -> Entity<Store> {
     cx.global::<Handle>().0.clone()
+}
+
+/// The runtime, for what is live: voice, and other computers' screens.
+pub fn runtime(cx: &App) -> Arc<dyn Runtime> {
+    Arc::new(store(cx).read(cx).link.clone())
 }
 
 pub fn status(cx: &App) -> Status {
@@ -281,7 +310,7 @@ pub fn ask<T: DeserializeOwned + Send + 'static>(
     cx: &App,
 ) -> Task<Result<T>> {
     let Some(connection) = store(cx).read(cx).connection.clone() else {
-        return Task::ready(Err(anyhow!("Multibot isn't connected.")));
+        return Task::ready(Err(away()));
     };
     cx.background_spawn(async move { connection.ask(method, args).await })
 }
@@ -372,6 +401,11 @@ impl Store {
         cx.notify();
     }
 
+    fn connect(&mut self, connection: Option<Connection>) {
+        *self.link.0.lock().unwrap() = connection.clone();
+        self.connection = connection;
+    }
+
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
@@ -388,7 +422,7 @@ impl Store {
                     return;
                 };
                 let updated = this.update(cx, |this, cx| {
-                    this.connection = None;
+                    this.connect(None);
                     tries += 1;
                     if tries > 3 {
                         client_log::error(
@@ -439,7 +473,7 @@ impl Store {
         let state: RuntimeState = connection.ask("state", json!([])).await?;
         *tries = 0;
         this.update(cx, |this, cx| {
-            this.connection = Some(connection);
+            this.connect(Some(connection));
             this.state = Some(Rc::new(state));
             this.status = Status::Connected;
             this.changed(&Change::default(), cx);
@@ -481,7 +515,7 @@ const FEATURES: [&str; 17] = [
 
 fn options(cx: &App) -> install::Options {
     install::Options {
-        client: format!("Multibots {}", updates::VERSION),
+        client: format!("Multibot {}", updates::VERSION),
         channel: updates::channel(cx).name(),
         verify: updates::RELEASED,
         runtime: std::env::var("MULTIBOTS_RUNTIME")

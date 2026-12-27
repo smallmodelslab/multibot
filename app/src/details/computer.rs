@@ -14,11 +14,11 @@ use serde_json::json;
 
 use super::mono;
 use crate::{
-    store,
+    screens, store,
     talk::Talk,
     theme::ActivePalette as _,
     toast,
-    ui::{Held as _, IconName, boxed, icon, quiet_button, row, section, strong},
+    ui::{IconName, boxed, icon, quiet_button, row, section, strong},
 };
 
 pub fn computer(talk: &Talk, cx: &App) -> Option<AnyElement> {
@@ -50,7 +50,7 @@ pub fn computer(talk: &Talk, cx: &App) -> Option<AnyElement> {
             quiet_button("folder", "Open").on_click(move |_, _, cx| open_folder(&thread, cx)),
         )
     });
-    let screen = host.and_then(screen);
+    let screen = host.and_then(|host| screen(talk, host));
     if runs.is_none() && folder.is_none() {
         return None;
     }
@@ -65,12 +65,13 @@ pub fn computer(talk: &Talk, cx: &App) -> Option<AnyElement> {
 
 /// The screen the bot sees and uses: live from another computer; on this one,
 /// the user's own, so only what it takes to let it be used.
-fn screen(host: &Host) -> Option<impl IntoElement + use<>> {
+fn screen(talk: &Talk, host: &Host) -> Option<AnyElement> {
     let row = row(strong("Screen")).icon(icon(IconName::Monitor));
     match host.screen.as_deref() {
-        Some("ready") if !host.this => Some(row.child(
-            quiet_button("screen", "Open").held(Some("Live screens can't be shown here yet")),
-        )),
+        Some("ready") if !host.this => {
+            let live = screens::live(talk.id.clone(), host.clone());
+            Some(div().p_3().child(live).into_any_element())
+        }
         Some("blocked") if host.this => Some(
             row.note(if cfg!(target_os = "linux") {
                 "Multibot can use it once you share it."
@@ -80,12 +81,13 @@ fn screen(host: &Host) -> Option<impl IntoElement + use<>> {
             .child(
                 quiet_button("allow-screen", "Allow")
                     .on_click(|_, _, cx| store::tell("allowScreen", json!([]), cx)),
-            ),
+            )
+            .into_any_element(),
         ),
-        Some("blocked") => Some(row.note(format!(
-            "Multibot can use it once it is allowed on {}.",
-            host.name
-        ))),
+        Some("blocked") => {
+            let note = format!("Multibot can use it once it is allowed on {}.", host.name);
+            Some(row.note(note).into_any_element())
+        }
         _ => None,
     }
 }

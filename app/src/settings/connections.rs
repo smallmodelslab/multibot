@@ -1,18 +1,23 @@
 //! What on this server Multibot may use: the user's Chrome, Messages and other
 //! computers, and their Multiwork.
 
-use std::path::Path;
+use std::{fs, path::Path};
 
+use anyhow::Context as _;
 use gpui::{
-    App, Context, IntoElement, ParentElement as _, Render, SharedString, Subscription, Window, div,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, PathPromptOptions,
+    Render, SharedString, Subscription, Task, Window, div,
 };
-use gpui_component::button::ButtonVariants as _;
-use multibot_client::protocol::RuntimeState;
+use gpui_component::{
+    button::ButtonVariants as _,
+    menu::{DropdownMenu as _, PopupMenuItem},
+};
+use multibot_client::protocol::{RuntimeState, Thread, command};
 use serde_json::{Value, json};
 
 use super::parts::{Doing, follow, spinner, stands};
 use crate::{
-    store,
+    nav, store,
     ui::{Held as _, IconName, Row, boxed, icon, quiet_button, red_button, row, section},
 };
 
@@ -24,6 +29,10 @@ pub struct Connections {
     imessage: Doing,
     multidesktop: Doing,
     multiwork: Doing,
+    grok: Doing,
+    /// The bots Grok Bot has on this computer, as recipes.
+    recipes: Vec<Value>,
+    _looking: Task<()>,
     _subscription: Subscription,
 }
 
@@ -42,11 +51,23 @@ fn show_extension(folder: &str, cx: &App) {
 
 impl Connections {
     pub fn new(cx: &mut Context<Self>) -> Self {
+        let found = store::ask::<Vec<Value>>("grokBots", json!([]), cx);
         Self {
             chrome: Doing::default(),
             imessage: Doing::default(),
             multidesktop: Doing::default(),
             multiwork: Doing::default(),
+            grok: Doing::default(),
+            recipes: Vec::new(),
+            _looking: cx.spawn(async move |this, cx| {
+                if let Ok(recipes) = found.await {
+                    this.update(cx, |this, cx| {
+                        this.recipes = recipes;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            }),
             _subscription: cx.observe(&store::store(cx), |_, _, cx| cx.notify()),
         }
     }
@@ -230,6 +251,93 @@ impl Connections {
             )))
         }
     }
+
+    /// Makes a thread of one of Grok Bot's bots, and goes there.
+    fn bring(
+        &mut self,
+        recipe: Task<anyhow::Result<Option<Value>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let made = cx.spawn(async move |_, cx| {
+            let Some(recipe) = recipe.await? else {
+                return Ok(None);
+            };
+            let import = command("thread.import", json!({ "recipe": recipe }));
+            let made = cx.update(|cx| store::call::<Thread>(import, cx));
+            made.await.map(Some)
+        });
+        follow(
+            self,
+            |this| &mut this.grok,
+            made,
+            window,
+            cx,
+            |_, made, _, cx| {
+                if let Some(thread) = made {
+                    nav::open_thread(thread.id.clone(), cx);
+                }
+            },
+        );
+    }
+
+    fn grok(&self, cx: &mut Context<Self>) -> Row {
+        let this: Entity<Self> = cx.entity();
+        let recipes = self.recipes.clone();
+        let from = move |recipe: Option<Value>| {
+            let this = this.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                let recipe = match &recipe {
+                    Some(recipe) => Task::ready(Ok(Some(recipe.clone()))),
+                    None => picked_recipe(cx),
+                };
+                this.update(cx, |this, cx| this.bring(recipe, window, cx));
+            }
+        };
+        row(stands(
+            "Grok Bot",
+            "Brings a bot over as a thread, with what it remembers, its skills and its routines.",
+            self.grok.problem.as_ref(),
+            cx,
+        ))
+        .icon(icon(IconName::Bot))
+        .child(
+            quiet_button("bring-grok", "Bring over")
+                .loading(self.grok.busy)
+                .dropdown_caret(true)
+                .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+                    let menu = recipes.iter().fold(menu, |menu, recipe| {
+                        let name = recipe["profile"]["name"].as_str().unwrap_or_default();
+                        menu.item(
+                            PopupMenuItem::new(name.to_owned())
+                                .on_click(from(Some(recipe.clone()))),
+                        )
+                    });
+                    menu.item(PopupMenuItem::new("From a file…").on_click(from(None)))
+                }),
+        )
+    }
+}
+
+/// The recipe in a file Grok Bot shared, or none where the user picks none.
+fn picked_recipe(cx: &App) -> Task<anyhow::Result<Option<Value>>> {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: true,
+        directories: false,
+        multiple: false,
+        prompt: None,
+    });
+    cx.background_spawn(async move {
+        let Some(path) = paths.await??.and_then(|paths| paths.into_iter().next()) else {
+            return Ok(None);
+        };
+        let recipe: Value = fs::read(path)
+            .ok()
+            .and_then(|data| serde_json::from_slice(&data).ok())
+            .filter(|recipe: &Value| recipe["profile"]["name"].is_string())
+            .context("That isn't a Grok Bot recipe.")?;
+        Ok(Some(recipe))
+    })
 }
 
 impl Render for Connections {
@@ -243,7 +351,8 @@ impl Render for Connections {
                     .child(self.chrome(&state, cx))
                     .child(self.imessage(&state, cx))
                     .child(self.multidesktop(&state, cx))
-                    .child(self.multiwork(&state, cx)),
+                    .child(self.multiwork(&state, cx))
+                    .child(self.grok(cx)),
             )
             .into_any_element()
     }

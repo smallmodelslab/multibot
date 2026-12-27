@@ -1,0 +1,389 @@
+//! Speaking to the bot from the composer: voice chats, and dictation, which
+//! writes what the user says where their caret is.
+
+use std::time::{Duration, Instant};
+
+use gpui::{
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
+    Styled as _, Subscription, Task, Window, div, px,
+};
+use gpui_component::{button::Button, h_flex};
+use multibot_client::protocol::{Host, HostVoice};
+use multibot_live::{Dictation, DictationEvent, Picked, VoiceChat, VoiceChatEvent, VoiceKind};
+
+use crate::{
+    composer::Composer,
+    kept::{keep, kept},
+    sending,
+    shortcuts::Dictate,
+    store,
+    talk::{self, Talk},
+    theme::ActivePalette as _,
+    toast,
+    ui::{Held as _, IconName, icon_button},
+};
+
+/// Held longer than this, the keys dictate only while they are.
+const HELD: Duration = Duration::from_millis(400);
+
+/// What a server that writes down what the user says outside a voice chat says
+/// it can do, while it has what that takes.
+const HEARS: &str = "voice:hears";
+
+pub struct Speaking {
+    /// What the thread's voice chats run on, or why it has none.
+    chats: Result<VoiceKind, SharedString>,
+    /// The thread whose server writes down what the user dictates, or why none
+    /// does.
+    hears: Result<SharedString, SharedString>,
+    chat: Option<(Entity<VoiceChat>, [Subscription; 2])>,
+    /// A new thread is started for the voice chat first.
+    starting: Option<Task<()>>,
+    dictation: Option<(SharedString, Entity<Dictation>, [Subscription; 2])>,
+    /// When the keys that dictate were pressed, until they are let go.
+    pressed: Option<Instant>,
+}
+
+impl Default for Speaking {
+    fn default() -> Self {
+        let connecting = SharedString::from("Multibot isn't connected.");
+        Self {
+            chats: Err(connecting.clone()),
+            hears: Err(connecting),
+            chat: None,
+            starting: None,
+            dictation: None,
+            pressed: None,
+        }
+    }
+}
+
+fn chats(talk: &Talk, host: Option<&Host>) -> Result<VoiceKind, SharedString> {
+    if talk.team.is_some() {
+        return Err("A team bot has no voice chats".into());
+    }
+    let host = host.ok_or("The computer running this thread can't be reached")?;
+    if host.cloud {
+        return Err(
+            "Voice chats run on your computers: pick one under Runs on in the details".into(),
+        );
+    }
+    match &host.voice {
+        Some(voice) if host.model.is_some() => Ok(match voice {
+            HostVoice::Chatgpt => VoiceKind::ChatGpt,
+            HostVoice::Own { .. } => VoiceKind::Own,
+        }),
+        _ => Err(add(
+            host,
+            "Voice chats need a ChatGPT sign-in, or transcription and speech models",
+        )),
+    }
+}
+
+fn hears(thread: &str, host: Option<&Host>) -> Result<SharedString, SharedString> {
+    let host = host.ok_or("The computer that would write it down can't be reached")?;
+    if host.cloud {
+        Err("Dictation runs on your computers: pick one under Runs on in the details".into())
+    } else if host.can(HEARS) {
+        Ok(thread.to_owned().into())
+    } else {
+        Err(add(
+            host,
+            "Dictation needs a ChatGPT sign-in or a transcription model",
+        ))
+    }
+}
+
+fn add(host: &Host, needs: &str) -> SharedString {
+    if host.this {
+        format!("{needs}: add one in Settings").into()
+    } else {
+        format!("{needs} on {}: add one there in Settings", host.name).into()
+    }
+}
+
+fn picked(cx: &App) -> Picked {
+    Picked {
+        microphone: kept(cx).microphone.clone(),
+        speaker: None,
+    }
+}
+
+/// Adds to what is written in a thread the user left.
+fn write_later(thread: &str, words: &str, cx: &mut App) {
+    keep(cx, |kept| {
+        let written = kept.written.entry(thread.to_owned()).or_default();
+        if !written.is_empty() && !written.ends_with(char::is_whitespace) {
+            written.push(' ');
+        }
+        written.push_str(words);
+    });
+}
+
+impl Composer {
+    /// Takes on what the servers say now of the thread and its call.
+    pub fn speaks(&mut self, talk: &Talk, cx: &mut Context<Self>) {
+        let Some(state) = store::state(cx) else {
+            return;
+        };
+        self.speaking.chats = chats(talk, talk.host(&state));
+        // What is said to a team bot, or in a thread that hasn't started, is
+        // written down by the server of the bot's main one.
+        let main = (talk.team.is_some() || talk.starts)
+            .then(|| store::threads(cx).and_then(|threads| talk::talk(&threads.bot.main, cx)))
+            .flatten();
+        let heard = main.as_ref().unwrap_or(talk);
+        self.speaking.hears = hears(&heard.id, heard.host(&state));
+        if self.speaking.hears.is_err() {
+            self.stop_dictating(cx);
+        }
+        if let Some((chat, _)) = &self.speaking.chat {
+            let call = talk.thread.call.as_deref();
+            chat.update(cx, |chat, cx| chat.follow(call, cx));
+        }
+    }
+
+    pub fn chat(&self) -> Option<&Entity<VoiceChat>> {
+        self.speaking.chat.as_ref().map(|(chat, _)| chat)
+    }
+
+    /// Whether the bot is saying something in a voice chat.
+    pub fn talking(&self, cx: &App) -> bool {
+        self.chat().is_some_and(|chat| chat.read(cx).bot_speaking())
+    }
+
+    /// Whom the user talks with, or writes to.
+    pub fn hint(&self, cx: &App) -> String {
+        match self.chat() {
+            Some(chat) if chat.read(cx).live() => format!("Talking with {}", self.name),
+            None if self.speaking.starting.is_none() => format!("Message {}", self.name),
+            _ => "Connecting…".into(),
+        }
+    }
+
+    fn call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(kind) = self.speaking.chats.clone() else {
+            return;
+        };
+        self.stop_dictating(cx);
+        let made = sending::make(&self.thread, self.starts, cx);
+        self.speaking.starting = Some(cx.spawn_in(window, async move |this, cx| {
+            let made = made.await;
+            this.update_in(cx, |this, window, cx| {
+                this.speaking.starting = None;
+                match made {
+                    Ok(()) => this.connect(kind, window, cx),
+                    Err(error) => toast::error(&error, cx),
+                }
+                this.rehint(window, cx);
+            })
+            .ok();
+        }));
+        self.rehint(window, cx);
+    }
+
+    fn connect(&mut self, kind: VoiceKind, window: &mut Window, cx: &mut Context<Self>) {
+        let runtime = store::runtime(cx);
+        let (thread, picked) = (self.thread.clone(), picked(cx));
+        let chat = cx.new(|cx| VoiceChat::start(runtime, thread, kind, picked, cx));
+        let subscriptions = [
+            cx.observe_in(&chat, window, |this, _, window, cx| this.rehint(window, cx)),
+            cx.subscribe_in(&chat, window, |this, _, event, window, cx| match event {
+                VoiceChatEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+                VoiceChatEvent::Ended => {
+                    this.speaking.chat = None;
+                    this.rehint(window, cx);
+                }
+            }),
+        ];
+        self.speaking.chat = Some((chat, subscriptions));
+    }
+
+    /// Why the user can't dictate now.
+    fn deaf(&self) -> Option<SharedString> {
+        match &self.speaking.hears {
+            Err(why) => Some(why.clone()),
+            Ok(_) if self.speaking.chat.is_some() => Some("Hang up to dictate".into()),
+            Ok(_) => None,
+        }
+    }
+
+    fn dictating(&self, cx: &App) -> bool {
+        let dictation = self.speaking.dictation.as_ref();
+        dictation.is_some_and(|(_, dictation, _)| dictation.read(cx).listening())
+    }
+
+    fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(thread) = self.speaking.hears.clone() else {
+            return;
+        };
+        if self.deaf().is_some() {
+            return;
+        }
+        if self
+            .speaking
+            .dictation
+            .as_ref()
+            .is_none_or(|(had, ..)| *had != thread)
+        {
+            let runtime = store::runtime(cx);
+            let dictation = cx.new(|cx| Dictation::new(runtime, thread.clone(), cx));
+            let subscriptions = [
+                cx.observe(&dictation, |_, _, cx| cx.notify()),
+                cx.subscribe_in(
+                    &dictation,
+                    window,
+                    |this, _, event, window, cx| match event {
+                        DictationEvent::Words(words) => this.insert(words, window, cx),
+                        DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+                    },
+                ),
+            ];
+            self.speaking.dictation = Some((thread, dictation, subscriptions));
+        }
+        let microphone = kept(cx).microphone.clone();
+        if let Some((_, dictation, _)) = &self.speaking.dictation {
+            dictation.update(cx, |dictation, cx| dictation.start(microphone, cx));
+        }
+    }
+
+    pub fn stop_dictating(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, dictation, _)) = &self.speaking.dictation {
+            dictation.update(cx, |dictation, cx| dictation.stop(cx));
+        }
+    }
+
+    fn toggle_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dictating(cx) {
+            self.stop_dictating(cx);
+        } else {
+            self.dictate(window, cx);
+        }
+    }
+
+    /// The keys that dictate went down, or repeat while they are.
+    pub fn press_dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.speaking.pressed.is_some() {
+            return;
+        }
+        self.toggle_dictation(window, cx);
+        self.speaking.pressed = Some(Instant::now());
+    }
+
+    /// One of them went up, or the window was left.
+    pub fn release_dictation(&mut self, cx: &mut Context<Self>) {
+        if let Some(pressed) = self.speaking.pressed.take()
+            && pressed.elapsed() > HELD
+        {
+            self.stop_dictating(cx);
+        }
+    }
+
+    /// Ends dictation as the user leaves the thread: what they said is still
+    /// written there.
+    pub fn leave(&mut self, cx: &mut App) {
+        let Some((_, dictation, _)) = self.speaking.dictation.take() else {
+            return;
+        };
+        let thread = self.thread.clone();
+        let writes = cx.subscribe(&dictation, move |_, event, cx| match event {
+            DictationEvent::Words(words) => write_later(&thread, words, cx),
+            DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+        });
+        dictation.update(cx, |dictation, cx| dictation.stop(cx));
+        cx.spawn(async move |cx| {
+            while dictation.read_with(cx, |dictation, _| dictation.writing()) {
+                let while_written = Duration::from_millis(200);
+                cx.background_executor().timer(while_written).await;
+            }
+            drop(writes);
+        })
+        .detach();
+    }
+
+    /// The composer's controls for speaking: to dictate and to start a voice
+    /// chat, or to mute and hang up while there is one.
+    pub fn speech(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let round = |button: Button| button.size(px(30.)).rounded(px(15.));
+        let row = h_flex().gap(px(2.));
+        if let Some(chat) = self.chat() {
+            let muted = chat.read(cx).muted();
+            let (mark, label) = if muted {
+                (IconName::MicOff, "Unmute")
+            } else {
+                (IconName::Mic, "Mute")
+            };
+            let red = cx.palette().red;
+            return row
+                .child(
+                    round(icon_button("mute", mark, label)).on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            if let Some(chat) = this.chat() {
+                                chat.update(cx, |chat, cx| chat.mute(!muted, cx));
+                            }
+                        },
+                    )),
+                )
+                .child(
+                    round(icon_button("hang-up", IconName::PhoneOff, "Hang up"))
+                        .text_color(red)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(chat) = this.chat().cloned() {
+                                chat.update(cx, |chat, cx| chat.hang_up(cx));
+                            }
+                        })),
+                );
+        }
+        let listening = self.dictating(cx);
+        let writing = self
+            .speaking
+            .dictation
+            .as_ref()
+            .is_some_and(|(_, dictation, _)| dictation.read(cx).writing());
+        let label = if listening {
+            "Stop voice input"
+        } else if writing {
+            "Writing down what you said"
+        } else {
+            "Start voice input"
+        };
+        let dictate = round(icon_button("dictate", IconName::Mic, label))
+            .tooltip_with_action(label, &Dictate, None)
+            .loading(writing && !listening)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_dictation(window, cx)));
+        let dictate = if listening {
+            dictate.child(self.levels(cx))
+        } else {
+            dictate
+        };
+        let call = round(icon_button(
+            "voice-chat",
+            IconName::AudioLines,
+            "Start voice chat",
+        ))
+        .loading(self.speaking.starting.is_some())
+        .on_click(cx.listener(|this, _, window, cx| this.call(window, cx)));
+        row.child(dictate.held(self.deaf()))
+            .child(call.held(self.speaking.chats.clone().err()))
+    }
+
+    /// How loud the microphone is.
+    fn levels(&self, cx: &App) -> impl IntoElement + use<> {
+        let level = self
+            .speaking
+            .dictation
+            .as_ref()
+            .map_or(0., |(_, dictation, _)| dictation.read(cx).level());
+        let level = (level * 6.).min(1.);
+        let color = cx.palette().red;
+        h_flex()
+            .gap(px(2.))
+            .children([0.6, 1., 0.8, 0.5].map(|reach| {
+                div()
+                    .w(px(2.))
+                    .h(px(4. + 12. * level * reach))
+                    .rounded_full()
+                    .bg(color)
+            }))
+    }
+}

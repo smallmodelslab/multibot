@@ -10,6 +10,7 @@ use std::{
 
 use gpui::{App, AppContext as _, BorrowAppContext as _, Global, Task};
 use multibot_client::connect::data_folder;
+use multibot_live::Device;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -28,7 +29,8 @@ pub struct Kept {
     pub seen: HashMap<String, Seen>,
     pub flags: HashMap<String, bool>,
     pub channel: Option<Channel>,
-    pub microphone: Option<String>,
+    /// The one the user picked, none for the system's own.
+    pub microphone: Option<Device>,
     /// The window's place and size: x, y, width and height.
     pub window: Option<[f32; 4]>,
 }

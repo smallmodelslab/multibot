@@ -2,8 +2,9 @@
 //! line high until it opens on its transcript.
 
 use gpui::{
-    AnyElement, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_base::SelectableText;
 use gpui_component::{
@@ -13,6 +14,7 @@ use gpui_component::{
     h_flex, v_flex,
 };
 use multibot_client::protocol::feature_command;
+use multibot_live::{MemoPlayer, MemoProblem, Playing};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -92,17 +94,16 @@ fn opening(
 
 #[derive(Deserialize)]
 pub(super) struct Sound {
+    id: String,
     text: String,
     seconds: Option<f64>,
     levels: Option<Vec<f32>>,
 }
 
-/// Memos are still to be played by this window.
-const TO_COME: &str = "Voice memos can't be played here yet.";
-
-#[derive(Default)]
 pub(super) struct Memo {
     open: bool,
+    player: Entity<MemoPlayer>,
+    _subscriptions: [Subscription; 2],
 }
 
 /// How loud the memo is along it, the part that played over the rest.
@@ -131,8 +132,19 @@ impl Look for Memo {
     const FEATURE: &'static str = "voice";
     type Data = Sound;
 
-    fn new(_: &Sound, _: &Place, _: &mut Window, _: &mut Context<CardView<Self>>) -> Self {
-        Self::default()
+    fn new(sound: &Sound, of: &Place, _: &mut Window, cx: &mut Context<CardView<Self>>) -> Self {
+        let runtime = store::runtime(cx);
+        let player = cx.new(|_| MemoPlayer::new(runtime, of.talk.id.clone(), sound.id.clone()));
+        Self {
+            open: false,
+            _subscriptions: [
+                cx.observe(&player, |_, _, cx| cx.notify()),
+                cx.subscribe(&player, |_, _, MemoProblem(problem), cx| {
+                    toast::failed(problem.clone(), cx);
+                }),
+            ],
+            player,
+        }
     }
 
     fn draw(
@@ -142,7 +154,14 @@ impl Look for Memo {
     ) -> AnyElement {
         let colors = cx.palette();
         let open = this.look.open;
-        let hold = this.hold(cx).unwrap_or_else(|| TO_COME.into());
+        let player = this.look.player.read(cx);
+        let (state, played) = (player.state(), player.played());
+        let (mark, label) = if state == Playing::Playing {
+            (IconName::Pause, "Pause voice memo")
+        } else {
+            (IconName::Play, "Play voice memo")
+        };
+        let hold = this.hold(cx).filter(|_| state == Playing::Stopped);
         let round = ButtonCustomVariant::new(cx)
             .color(colors.accent)
             .foreground(colors.accent_text)
@@ -150,16 +169,25 @@ impl Look for Memo {
             .active(colors.accent.opacity(0.75));
         let play = Button::new("play")
             .custom(round)
-            .icon(icon(IconName::Play).size(px(14.)))
+            .icon(icon(mark).size(px(14.)))
             .size(px(32.))
             .rounded(px(16.))
-            .accessibility_label("Play voice memo")
-            .held(Some(hold));
+            .accessibility_label(label)
+            .loading(state == Playing::Loading)
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.look
+                    .player
+                    .update(cx, |player, cx| match player.state() {
+                        Playing::Playing => player.pause(cx),
+                        _ => player.play(None, cx),
+                    });
+            }))
+            .held(hold);
         let row = h_flex()
             .gap(px(10.))
             .min_w_0()
             .child(play)
-            .child(levels(this.data.levels.as_deref(), 0., cx))
+            .child(levels(this.data.levels.as_deref(), played, cx))
             .children(this.data.seconds.map(|seconds| {
                 div()
                     .text_color(colors.text_secondary)
