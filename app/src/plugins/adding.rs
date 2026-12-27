@@ -302,11 +302,7 @@ impl Adding {
             Kind::Remote => {
                 fields.push(one("Server URL", &self.url, cx));
                 let headers = self.headers(busy, cx);
-                fields.push(
-                    labeled("Headers", headers, cx)
-                        .items_start()
-                        .into_any_element(),
-                );
+                fields.push(labeled("Headers", headers, cx).into_any_element());
                 fields.push(one("Client ID", &self.client, cx));
                 if !self.client.read(cx).value().trim().is_empty() {
                     fields.push(one("Client secret", &self.secret, cx));
@@ -317,12 +313,12 @@ impl Adding {
                 let args = Textarea::new(&self.args)
                     .aria_label("Arguments")
                     .disabled(busy)
-                    .text_size(px(13.));
-                fields.push(
-                    labeled("Arguments", args, cx)
-                        .items_start()
-                        .into_any_element(),
-                );
+                    .xsmall()
+                    .px(px(6.))
+                    .py(px(4.))
+                    .text_size(px(13.))
+                    .line_height(px(20.));
+                fields.push(labeled("Arguments", args, cx).into_any_element());
             }
         }
         fields

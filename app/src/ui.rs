@@ -4,14 +4,17 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, Div, ElementId, FocusHandle, IntoElement, ParentElement, Pixels, RenderOnce,
-    SharedString, Styled, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, Empty, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, Overflow, ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement,
+    Styled, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::{Transition, transition};
 use gpui_component::{
-    Icon, Sizable as _, WindowExt as _,
+    Icon, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariant, ButtonVariants as _},
-    h_flex, v_flex,
+    h_flex,
+    text::{TextView, TextViewStyle},
+    v_flex,
 };
 pub use gpui_kit_assets::IconName;
 
@@ -41,7 +44,45 @@ pub fn moving(
 }
 
 pub fn icon(name: IconName) -> Icon {
-    Icon::new(name).size_4()
+    Icon::new(name).size(px(16.))
+}
+
+/// An icon before the words of an entry in a menu.
+pub fn menu_icon(name: IconName) -> Icon {
+    icon(name).mr(px(4.))
+}
+
+/// The bot's words and documents, whose wide tables scroll sideways.
+pub fn prose_style() -> TextViewStyle {
+    let mut table = StyleRefinement::default();
+    table.overflow.x = Some(Overflow::Scroll);
+    TextViewStyle::default()
+        .table(table)
+        .code_block(StyleRefinement::default().px(px(12.)).py(px(10.)))
+}
+
+/// Text in that style. The language of its code goes unsaid, which would take a
+/// line of its own over it.
+pub fn prose(text: TextView) -> TextView {
+    text.style(prose_style())
+        .code_block_actions(|_, _, _| Empty)
+}
+
+/// What goes by under the top of its view, or its foot, fades out there: hidden
+/// up to `full` of the way.
+pub fn fade(foot: bool, color: Hsla, height: f32, full: f32) -> Div {
+    let fade = div()
+        .absolute()
+        .left_0()
+        // Clear of the scrollbar.
+        .right(px(12.))
+        .h(px(height))
+        .bg(linear_gradient(
+            if foot { 0. } else { 180. },
+            linear_color_stop(color, full),
+            linear_color_stop(color.opacity(0.), 1.),
+        ));
+    if foot { fade.bottom_0() } else { fade.top_0() }
 }
 
 /// A round button of an icon alone, which its hint names.
@@ -97,14 +138,95 @@ pub fn red_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: 
         .text_color(cx.palette().red)
 }
 
+/// One of a row of parts or kinds to pick from, the one shown filled.
+pub fn pill(label: &'static str, shown: bool, cx: &App) -> Button {
+    let colors = cx.palette();
+    Button::new(label)
+        .ghost()
+        .h(px(28.))
+        .px(px(10.))
+        .rounded(px(14.))
+        .selected(shown)
+        .text_color(if shown {
+            colors.text
+        } else {
+            colors.text_secondary
+        })
+        .label(label)
+}
+
 /// A titled part of a panel or page.
 pub fn section(title: impl Into<SharedString>) -> Div {
-    v_flex().gap_2().child(
-        div()
-            .text_size(px(12.))
-            .font_weight(SEMIBOLD)
-            .child(title.into()),
+    headed(title, div())
+}
+
+/// One with what acts on all of it at its title's end.
+pub fn headed(title: impl Into<SharedString>, end: impl IntoElement) -> Div {
+    v_flex().gap(px(8.)).child(
+        h_flex()
+            .h(px(18.))
+            .justify_between()
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(SEMIBOLD)
+                    .child(title.into()),
+            )
+            .child(end),
     )
+}
+
+/// A row of a box that opens what it names, all of it lit under the pointer.
+/// What is at its end works on its own.
+pub fn opening(
+    id: impl Into<ElementId>,
+    title: impl Into<SharedString>,
+    note: Option<AnyElement>,
+    end: Option<AnyElement>,
+    open: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> AnyElement {
+    let title = title.into();
+    let colors = cx.palette();
+    div()
+        .relative()
+        .child(
+            Button::new(id)
+                .ghost()
+                .w_full()
+                .h(px(if note.is_some() { 52. } else { 38. }))
+                .px(px(12.))
+                .rounded(px(9.))
+                .accessibility_label(title.clone())
+                .child(
+                    v_flex()
+                        .w_full()
+                        .min_w_0()
+                        .items_start()
+                        .when(end.is_some(), |text| text.pr(px(44.)))
+                        .text_size(px(13.))
+                        .line_height(px(18.))
+                        .child(strong(title).w_full().truncate().text_left())
+                        .children(note.map(|note| {
+                            div()
+                                .w_full()
+                                .text_left()
+                                .text_size(px(12.))
+                                .text_color(colors.text_muted)
+                                .child(note)
+                        })),
+                )
+                .on_click(move |_, window, cx| open(window, cx)),
+        )
+        .children(end.map(|end| {
+            h_flex()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .right(px(12.))
+                .child(div().id("end").occlude().child(end))
+        }))
+        .into_any_element()
 }
 
 /// Rows that belong together, in one box with a line between each.
@@ -179,8 +301,8 @@ impl RenderOnce for Row {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.palette();
         h_flex()
-            .gap_3()
-            .px_3()
+            .gap(px(12.))
+            .px(px(12.))
             .py(px(9.))
             .children(
                 self.icon
@@ -215,7 +337,7 @@ pub fn failure(
     cx: &App,
 ) -> Div {
     v_flex()
-        .gap_2()
+        .gap(px(8.))
         .items_start()
         .child(div().text_color(cx.palette().red).child(message.into()))
         .child(quiet_button(id, "Try again").on_click(move |_, window, cx| retry(window, cx)))
@@ -276,7 +398,9 @@ pub fn confirm(
 /// What a dialog is about, over what it holds.
 pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
-        .pb_1()
+        // In line with the button that closes it.
+        .mt(px(-7.))
+        .pb(px(4.))
         .text_size(px(15.))
         .font_weight(SEMIBOLD)
         .child(text.into())

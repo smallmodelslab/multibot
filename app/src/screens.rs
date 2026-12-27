@@ -226,7 +226,7 @@ impl Stage {
         h_flex()
             .flex_shrink_0()
             .gap(px(6.))
-            .pl_4()
+            .pl(px(16.))
             .pr(px(10.))
             .py(px(10.))
             .child(
@@ -345,7 +345,7 @@ impl RenderOnce for Live {
         let (thread, host) = (self.thread.clone(), self.host.clone());
         let (over, on) = (thread.clone(), host.clone());
         v_flex()
-            .gap_2()
+            .gap(px(8.))
             .items_start()
             .child(
                 div()

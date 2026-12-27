@@ -5,7 +5,6 @@ mod notebook;
 mod pdf;
 mod picture;
 mod prose;
-mod sheet;
 mod text;
 
 use std::{
@@ -16,12 +15,14 @@ use std::{
 use encoding_rs::{Encoding, UTF_8, WINDOWS_1252};
 use futures::channel::oneshot;
 use gpui::{
-    AnyView, App, AppContext as _, Focusable as _, RenderImage, SharedString, SvgRenderer, Window,
+    AnyView, App, AppContext as _, Entity, Focusable, Render, RenderImage, SharedString,
+    SvgRenderer, Window,
 };
+use multibot_office::{Pages, Sheet};
 
 pub use picture::{Beside, Picture, read as read_picture};
 
-use super::kinds::{Format, ending};
+use super::kinds::Format;
 use crate::{ui::focus_soon, words::bytes};
 
 const DAMAGED: &str = "This file can’t be read. It may be damaged.";
@@ -67,7 +68,8 @@ pub enum Read {
     Text(String, Option<SharedString>),
     Markdown(String),
     Html(String),
-    Sheet(sheet::Table),
+    /// An Office file, which its view reads.
+    Office(Format, Vec<u8>),
     Email(Box<email::Letter>),
     Notebook(Vec<notebook::Cell>),
 }
@@ -84,7 +86,9 @@ fn read(
         Format::Pdf => pdf::read(data).map(Read::Pdf),
         Format::Markdown if data.len() <= LONGEST_MARKED => decode(&data).map(Read::Markdown),
         Format::Html => decode(&data).map(Read::Html),
-        Format::Sheet => sheet::read(&decode(&data)?, ending(name) == "tsv").map(Read::Sheet),
+        Format::Word | Format::Table | Format::Sheet | Format::Slides => {
+            Ok(Read::Office(format, data))
+        }
         Format::Email => email::read(&data).map(|letter| Read::Email(Box::new(letter))),
         Format::Notebook => notebook::read(&decode(&data)?).map(Read::Notebook),
         _ => {
@@ -122,15 +126,17 @@ pub fn read_apart(
     }
 }
 
+/// A view that takes the keys as it opens.
+fn focused<V: Focusable + Render>(view: Entity<V>, window: &mut Window, cx: &App) -> AnyView {
+    focus_soon(view.focus_handle(cx), window);
+    view.into()
+}
+
 impl Read {
     pub fn show(self, window: &mut Window, cx: &mut App) -> AnyView {
         match self {
             Self::Picture(image) => cx.new(|cx| Picture::new(image, cx)).into(),
-            Self::Pdf(paper) => {
-                let pages = cx.new(|cx| pdf::Pages::new(paper, cx));
-                focus_soon(pages.focus_handle(cx), window);
-                pages.into()
-            }
+            Self::Pdf(paper) => focused(cx.new(|cx| pdf::Pages::new(paper, cx)), window, cx),
             Self::Text(text, note) => cx
                 .new(|cx| text::Lines::new(&text, note, window, cx))
                 .into(),
@@ -138,7 +144,18 @@ impl Read {
             Self::Html(html) => cx
                 .new(|cx| prose::Prose::html(&html, prose::Pictures::default(), cx))
                 .into(),
-            Self::Sheet(table) => cx.new(|cx| sheet::Grid::new(table, cx)).into(),
+            Self::Office(Format::Word, data) => {
+                focused(cx.new(|cx| Pages::word(data, window, cx)), window, cx)
+            }
+            Self::Office(Format::Slides, data) => {
+                focused(cx.new(|cx| Pages::slides(data, window, cx)), window, cx)
+            }
+            Self::Office(Format::Table, data) => {
+                focused(cx.new(|cx| Sheet::delimited(data, window, cx)), window, cx)
+            }
+            Self::Office(_, data) => {
+                focused(cx.new(|cx| Sheet::workbook(data, window, cx)), window, cx)
+            }
             Self::Email(letter) => cx.new(|cx| email::Email::new(*letter, window, cx)).into(),
             Self::Notebook(cells) => cx.new(|cx| notebook::Notebook::new(cells, cx)).into(),
         }

@@ -197,6 +197,7 @@ impl Computers {
             .children((!self.changing).then(|| {
                 quiet_button("change-code", "Change")
                     .ghost()
+                    .mr(px(-8.))
                     .on_click(cx.listener(|this, _, window, cx| this.change(window, cx)))
             }));
         let buttons = h_flex()

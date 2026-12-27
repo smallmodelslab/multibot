@@ -27,20 +27,20 @@ use multibot_client::protocol::Attachment;
 
 use super::{
     formats::{self, Beside, Picture, Read},
-    kinds::{Format, ending, format_of, icon_of, is_media},
+    kinds::{Format, format_of, icon_of, is_media},
     thumbs::{thumbnail, thumbs},
 };
 use crate::{
     files,
     theme::{ActivePalette as _, MEDIUM},
     toast,
-    ui::{IconName, focus_soon, icon, icon_button, main_button, muted, quiet_button},
+    ui::{IconName, focus_soon, icon, icon_button, main_button, menu_icon, muted, quiet_button},
+    window::STRIP,
     words::bytes,
 };
 
 const WIDEST: f32 = 1120.;
-/// The window's top strip, and the space kept elsewhere around the viewer.
-const TOP: f32 = 34.;
+/// The space kept around the viewer below the window's top strip.
 const EDGE: f32 = 24.;
 const HEAD: f32 = 44.;
 const THUMBNAIL: f32 = 56.;
@@ -64,12 +64,7 @@ pub struct Shown {
 
 /// How a file is shown here; none where the system's apps are left to.
 fn shows(file: &Attachment) -> Option<Format> {
-    let format = format_of(&file.name, &file.kind)?;
-    match format {
-        Format::Word | Format::Slides => None,
-        Format::Sheet if !["csv", "tsv"].contains(&&*ending(&file.name)) => None,
-        _ => Some(format),
-    }
+    format_of(&file.name, &file.kind)
 }
 
 fn plays(file: &Attachment) -> bool {
@@ -171,14 +166,14 @@ pub fn open(among: Vec<Shown>, at: usize, window: &mut Window, cx: &mut App) {
     let focus = viewer.focus_handle(cx);
     window.open_dialog(cx, move |dialog, window, _| {
         let viewer = viewer.clone();
-        let tall = window.viewport_size().height - px(TOP + EDGE);
+        let tall = window.viewport_size().height - STRIP - px(EDGE);
         dialog
             .p_0()
             .close_button(false)
             .entrance(DialogEntrance::FadeSlide)
             .w(width(window))
             .h(tall)
-            .margin_top(px(TOP))
+            .margin_top(STRIP)
             .rounded(px(14.))
             .content(move |content, _, _| content.size_full().child(viewer.clone()))
     });
@@ -350,7 +345,7 @@ impl Viewer {
         h_flex()
             .h(px(HEAD))
             .flex_shrink_0()
-            .pl_4()
+            .pl(px(16.))
             .pr(px(9.))
             .gap(px(2.))
             .child(
@@ -411,10 +406,10 @@ impl Viewer {
             .size_full()
             .items_center()
             .justify_center()
-            .gap_3()
+            .gap(px(12.))
             .child(
                 icon(icon_of(&file.name, &file.kind))
-                    .size_8()
+                    .size(px(32.))
                     .text_color(cx.palette().text_muted),
             )
             .children(says.map(|says| muted(says, cx).text_center().max_w(px(420.))))
@@ -447,10 +442,12 @@ impl Viewer {
                         let (copied, saved) = (copied.clone(), saved.clone());
                         menu.item(
                             PopupMenuItem::new("Copy image")
+                                .icon(menu_icon(IconName::Copy))
                                 .on_click(move |_, _, cx| copy_picture(&copied, cx)),
                         )
                         .item(
                             PopupMenuItem::new("Save image…")
+                                .icon(menu_icon(IconName::Download))
                                 .on_click(move |_, _, cx| saved.save(cx)),
                         )
                     })
@@ -492,7 +489,7 @@ impl Viewer {
             .collect();
         h_flex()
             .justify_center()
-            .px_4()
+            .px(px(16.))
             .pb(px(14.))
             .pt(px(6.))
             .child(

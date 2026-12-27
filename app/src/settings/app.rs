@@ -4,10 +4,7 @@
 use gpui::{
     App, Context, IntoElement, ParentElement as _, Render, Styled as _, Subscription, Window, px,
 };
-use gpui_component::{
-    button::{Button, ButtonVariants as _},
-    v_flex,
-};
+use gpui_component::{button::Button, v_flex};
 use serde_json::{Value, json};
 
 use super::parts::{Doing, follow, pick, stands, switch};
@@ -71,7 +68,7 @@ impl Render for AppSettings {
             Channel::Nightly => "A new build most days, with features still in progress",
         };
         let followed = pick(
-            Button::new("channel").ghost(),
+            Button::new("channel"),
             "Update channel",
             vec![
                 (Channel::Stable, "Stable".into()),

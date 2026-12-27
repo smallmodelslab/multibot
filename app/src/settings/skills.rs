@@ -14,11 +14,10 @@ use multibot_client::protocol::feature_command;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::opening;
+use super::parts::{feature_hold, switch};
 use crate::{
-    settings::parts::{feature_hold, switch},
     store::{self, Key},
-    ui::{boxed, confirm, failure, heading, muted, red_button, section},
+    ui::{boxed, confirm, failure, heading, muted, opening, prose, red_button, section},
 };
 
 /// `src/shared/features/skills.ts`.
@@ -163,7 +162,9 @@ impl Render for SkillView {
             self.says = Some(cx.new(|cx| TextViewState::markdown(&says, cx)));
         }
         if let Some(says) = &self.says {
-            return TextView::new(says).selectable(true).into_any_element();
+            return prose(TextView::new(says))
+                .selectable(true)
+                .into_any_element();
         }
         if let Some(why) = store::failure(&self.key, cx) {
             let key = self.key.clone();

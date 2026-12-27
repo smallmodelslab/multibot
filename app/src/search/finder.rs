@@ -279,12 +279,12 @@ impl Render for Finder {
                     .flex_1()
                     .min_w_0()
                     .pl(px(14.))
-                    .pr_1(),
+                    .pr(px(4.)),
             )
             .children(count.map(|count| {
                 div()
                     .flex_shrink_0()
-                    .pl_1()
+                    .pl(px(4.))
                     .pr(px(10.))
                     .text_size(px(12.))
                     .text_color(colors.text_muted)
@@ -296,7 +296,7 @@ impl Render for Finder {
                     .flex_shrink_0()
                     .h_full()
                     .gap(px(2.))
-                    .px_1()
+                    .px(px(4.))
                     .border_l_1()
                     .border_color(colors.border)
                     .children(steps.map(|(id, name, says, older)| {

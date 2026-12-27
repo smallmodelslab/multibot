@@ -6,8 +6,8 @@ use std::{collections::HashMap, sync::LazyLock};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
 };
 use gpui_base::SelectableText;
@@ -73,7 +73,8 @@ fn writes(state: &Entity<TextareaState>, label: impl Into<SharedString>) -> Text
         .line_height(px(20.))
 }
 
-fn line(name: &str, cx: &App) -> gpui::Div {
+/// A line of what is in it, its name as wide as those over and under it.
+fn line(name: &str, wide: Pixels, cx: &App) -> gpui::Div {
     h_flex()
         .items_start()
         .gap(px(8.))
@@ -82,14 +83,15 @@ fn line(name: &str, cx: &App) -> gpui::Div {
         .child(
             div()
                 .flex_shrink_0()
+                .min_w(wide)
                 .text_color(cx.palette().text_muted)
                 .child(name.to_owned()),
         )
 }
 
 /// A line that can't be changed.
-fn told(name: &str, value: &str, cx: &App) -> gpui::Div {
-    line(name, cx).child(div().flex_1().min_w_0().child(SelectableText::new(
+fn told(name: &str, value: &str, wide: Pixels, cx: &App) -> gpui::Div {
+    line(name, wide, cx).child(div().flex_1().min_w_0().child(SelectableText::new(
         SharedString::from(format!("{name}-value")),
         value.to_owned(),
     )))
@@ -161,7 +163,7 @@ impl Look for Copying {
         let text = body.read(cx).value();
         let lit = body.focus_handle(cx).is_focused(window);
         let head = h_flex()
-            .gap_2()
+            .gap(px(8.))
             .pb(px(4.))
             .text_size(px(14.))
             .text_color(cx.palette().text)
@@ -180,7 +182,12 @@ impl Look for Copying {
             .child(
                 field(lit, !editing, cx)
                     .gap(px(2.))
-                    .children(this.data.destination.as_ref().map(|to| told("For", to, cx)))
+                    .children(
+                        this.data
+                            .destination
+                            .as_ref()
+                            .map(|to| told("For", to, px(0.), cx)),
+                    )
                     .child(words),
             )
             .action(
@@ -244,6 +251,16 @@ struct Carried {
 impl Letter {
     fn can(&self, part: &str) -> bool {
         !self.fixed.iter().any(|fixed| fixed == part)
+    }
+
+    /// How wide the names of its lines are: that of the subject, where it has
+    /// one.
+    fn names(&self) -> Pixels {
+        if self.subject.is_empty() && !self.can("subject") {
+            px(0.)
+        } else {
+            px(43.)
+        }
     }
 }
 
@@ -448,9 +465,10 @@ impl CardView<Outgoing> {
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         let value = state.read(cx).value();
+        let wide = self.data.names();
         if self.data.can(part) {
             Some(
-                line(name, cx).items_center().child(
+                line(name, wide, cx).items_center().child(
                     Input::new(state)
                         .appearance(false)
                         .xsmall()
@@ -463,7 +481,7 @@ impl CardView<Outgoing> {
                 ),
             )
         } else {
-            (!value.is_empty()).then(|| told(name, &value, cx))
+            (!value.is_empty()).then(|| told(name, &value, wide, cx))
         }
     }
 
@@ -495,10 +513,12 @@ impl CardView<Outgoing> {
             .group(group.clone())
             .relative()
             .my(px(3.))
+            // On the card itself, only its hover shows its edges.
+            .when(!removes, |file| file.mx(px(-8.)))
             .child(
                 h_flex()
                     .id(("file", index))
-                    .gap_2()
+                    .gap(px(8.))
                     .px(px(8.))
                     .py(px(5.))
                     .rounded(px(8.))
@@ -543,7 +563,7 @@ impl CardView<Outgoing> {
                     .child(
                         Button::new(("remove", index))
                             .ghost()
-                            .icon(icon(IconName::X).size_3())
+                            .icon(icon(IconName::X).size(px(12.)))
                             .size(px(22.))
                             .rounded(px(11.))
                             .tooltip("Remove")
@@ -573,7 +593,7 @@ impl CardView<Outgoing> {
                     } else {
                         "Needs approval"
                     })
-                    .child(icon(IconName::ChevronDown).size_3()),
+                    .child(icon(IconName::ChevronDown).size(px(12.))),
             )
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                 let thread = thread.clone();
@@ -684,7 +704,7 @@ impl Look for Outgoing {
         let more: Vec<_> = data
             .more
             .iter()
-            .map(|(name, value)| told(name, value, cx))
+            .map(|(name, value)| told(name, value, data.names(), cx))
             .collect();
         if !this.waiting() {
             let outcome = data.outcome.as_deref().unwrap_or("sent");
@@ -695,7 +715,7 @@ impl Look for Outgoing {
             };
             let approval = off.then(|| this.approval(off, cx).into_any_element());
             let list = |name: &str, all: &[String], cx: &App| {
-                (!all.is_empty()).then(|| told(name, &all.join(", "), cx))
+                (!all.is_empty()).then(|| told(name, &all.join(", "), data.names(), cx))
             };
             let subject = [data.subject.clone()];
             let subject = if data.subject.is_empty() {

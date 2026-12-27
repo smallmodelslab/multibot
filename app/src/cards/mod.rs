@@ -32,7 +32,7 @@ use crate::{
     talk::Talk,
     theme::{ActivePalette as _, SEMIBOLD},
     toast,
-    ui::{Held as _, main_button, quiet_button},
+    ui::{Held as _, main_button, prose, quiet_button},
 };
 
 /// How every kind of card is laid out: what it is about, over what it says,
@@ -114,10 +114,15 @@ impl RenderOnce for Frame {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = cx.palette();
         v_flex()
-            .min_w(px(220.))
             .max_w_full()
-            .when_some(self.width, |frame, width| frame.w(px(width)))
             .gap(px(4.))
+            // As wide as it is at least, where there is room.
+            .child(
+                div()
+                    .w(px(self.width.unwrap_or(220.)))
+                    .max_w_full()
+                    .mb(px(-4.)),
+            )
             .children(self.head.map(|head| {
                 div()
                     .id("card-head")
@@ -131,7 +136,7 @@ impl RenderOnce for Frame {
             }))
             .child(
                 v_flex()
-                    .gap_2()
+                    .gap(px(8.))
                     .when(self.muted, |text| text.text_color(colors.text_muted))
                     .children(self.children),
             )
@@ -144,10 +149,11 @@ impl RenderOnce for Frame {
             .when(!self.actions.is_empty() || self.aside.is_some(), |frame| {
                 frame.child(
                     h_flex()
-                        .gap_2()
-                        .pt_1()
-                        .children(self.aside)
-                        .child(div().flex_1())
+                        .flex_wrap()
+                        .justify_end()
+                        .gap(px(8.))
+                        .pt(px(4.))
+                        .children(self.aside.map(|aside| div().mr_auto().child(aside)))
                         .children(self.actions),
                 )
             })
@@ -446,7 +452,7 @@ impl Look for Plain {
     ) -> AnyElement {
         let text = this.of.card.text.clone();
         if !this.waiting() {
-            return TextView::markdown("text", text)
+            return prose(TextView::markdown("text", text))
                 .selectable(true)
                 .into_any_element();
         }

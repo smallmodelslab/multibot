@@ -614,7 +614,7 @@ impl Palette {
                             detail: Some(talk.title.clone().into_any_element()),
                             ..Row::new(Group::Routines, glyph(IconName::Clock), move |_, _, cx| {
                                 open_thread(thread.clone(), cx);
-                                open_details(Some(Tab::Details), cx);
+                                open_details(Some(Tab::Settings), cx);
                                 go(cx, |nav| nav.reveal = Some(place.clone()));
                             })
                         })
@@ -811,7 +811,7 @@ impl Render for Palette {
             }))
             .on_action(|_: &Search, window, cx| close(window, cx))
             .child(
-                div().flex_shrink_0().p_2().pb_1().child(
+                div().flex_shrink_0().p(px(8.)).pb(px(4.)).child(
                     Input::new(&self.field)
                         .aria_label("Search")
                         .focus_bordered(false)
@@ -827,8 +827,8 @@ impl Render for Palette {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .px_2()
-                    .pb_2()
+                    .px(px(8.))
+                    .pb(px(8.))
                     .flex()
                     .flex_col()
                     .children(

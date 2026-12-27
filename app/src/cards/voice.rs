@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::SelectableText;
 use gpui_component::{
     Sizable as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    button::{Button, ButtonVariants as _},
     collapsible::Collapsible,
     h_flex, v_flex,
 };
@@ -71,7 +71,8 @@ fn opening(
         .max_w_full()
         .child(
             h_flex()
-                .gap(px(12.))
+                .flex_wrap()
+                .gap(px(8.))
                 .justify_between()
                 .text_size(px(13.))
                 .child(row)
@@ -162,13 +163,8 @@ impl Look for Memo {
             (IconName::Play, "Play voice memo")
         };
         let hold = this.hold(cx).filter(|_| state == Playing::Stopped);
-        let round = ButtonCustomVariant::new(cx)
-            .color(colors.accent)
-            .foreground(colors.accent_text)
-            .hover(colors.accent.opacity(0.85))
-            .active(colors.accent.opacity(0.75));
         let play = Button::new("play")
-            .custom(round)
+            .primary()
             .icon(icon(mark).size(px(14.)))
             .size(px(32.))
             .rounded(px(16.))

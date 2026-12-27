@@ -3,7 +3,7 @@
 use std::{ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, ContentMask, Context, FocusHandle, Focusable, Font, FontFeatures, Hsla,
+    App, Bounds, ContentMask, Context, Corners, FocusHandle, Focusable, Font, FontFeatures, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     ScrollHandle, ShapedLine, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
     Task, TextAlign, TextRun, Window, WindowTextSystem, canvas, div, fill, point,
@@ -328,14 +328,15 @@ impl Sheet {
     ) -> impl IntoElement + use<> {
         let scale = self.scale;
         let across = px((GUTTER + laid.width()) * scale);
-        let content = size(across, px(ROW * (laid.grid.rows.len() + 1) as f32 * scale));
-        let content = content.max(&self.room);
+        let down = px(ROW * (laid.grid.rows.len() + 1) as f32 * scale);
+        let content = size(across, down + zoom::UNDER).max(&self.room);
         let cells = self.cells(laid, window, cx);
         let [over, beside] = self.names(laid, window, cx);
         let corner = point(px(GUTTER * scale), px(ROW * scale));
         let first = corner + self.scroll.offset();
         let end = first.x + px(laid.width() * scale);
         let (rows, _) = self.in_sight(laid);
+        let is_cut = laid.grid.is_cut;
         let bottom = first.y + px(ROW * laid.grid.rows.len() as f32 * scale);
 
         // All of a long text, where it is cut or not.
@@ -404,7 +405,15 @@ impl Sheet {
                 let top = Bounds::from_corners(bounds.origin, point(bounds.right(), edge.y));
                 let bottom = bounds.bottom().min(bounds.top() + bottom);
                 let left = Bounds::from_corners(bounds.origin, point(edge.x, bottom));
-                window.paint_quad(fill(left, side));
+                let rounding = if bottom < bounds.bottom() || is_cut {
+                    px(0.)
+                } else {
+                    zoom::CORNER
+                };
+                window.paint_quad(fill(left, side).corner_radii(Corners {
+                    bottom_left: rounding,
+                    ..Default::default()
+                }));
                 window.with_content_mask(mask(left), |window| {
                     for (y, _, line) in &beside {
                         let at = point(bounds.origin.x, first.y + px(y * scale));
@@ -440,26 +449,21 @@ impl Sheet {
                     .inset_0()
                     .child(Scrollbar::new(&self.scroll).axis(ScrollbarAxis::Both)),
             )
-            .child(zoom::controls(self, cx))
     }
 
-    fn tabs(&self, grids: &[Rc<Laid>], cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .id("tabs")
-            .flex()
-            .flex_none()
-            .gap(px(2.))
-            .px(px(10.))
-            .py(px(6.))
-            .border_t_1()
-            .border_color(cx.theme().border)
-            .overflow_x_scroll()
-            .children(grids.iter().enumerate().map(|(index, laid)| {
+    /// The sheets to go to, where there are more.
+    fn tabs(&self, grids: &[Rc<Laid>], cx: &mut Context<Self>) -> Vec<Button> {
+        if grids.len() < 2 {
+            return Vec::new();
+        }
+        grids
+            .iter()
+            .enumerate()
+            .map(|(index, laid)| {
                 let is_chosen = index == self.chosen;
                 Button::new(("tab", index))
                     .ghost()
                     .small()
-                    .flex_none()
                     .label(laid.grid.name.clone())
                     .selected(is_chosen)
                     .map(|button| match is_chosen {
@@ -467,7 +471,8 @@ impl Sheet {
                         false => button.text_color(cx.theme().muted_foreground),
                     })
                     .on_click(cx.listener(move |this, _, _, cx| this.go_to(index, cx)))
-            }))
+            })
+            .collect()
     }
 }
 
@@ -541,6 +546,7 @@ impl Render for Sheet {
             .size_full()
             .flex()
             .flex_col()
+            .rounded_b(zoom::CORNER)
             .bg(cx.theme().background)
             .text_size(px(13.))
             .track_focus(&self.focus)
@@ -552,10 +558,10 @@ impl Render for Sheet {
                     .min_h_0()
                     .overflow_hidden()
                     .child(zoom::watch(cx))
-                    .child(middle),
+                    .child(middle)
+                    .child(zoom::controls(self, self.tabs(&grids, cx), cx)),
             )
             .children(note)
-            .children((grids.len() > 1).then(|| self.tabs(&grids, cx)))
             .into_any_element()
     }
 }

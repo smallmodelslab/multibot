@@ -3,9 +3,10 @@
 //! apart by their backgrounds.
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, CursorStyle, Entity, FocusHandle, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Render,
-    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, FocusHandle,
+    Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{TitleBar, WindowExt as _};
 
@@ -34,10 +35,34 @@ use crate::{
     ui::{IconName, icon_button, moving},
 };
 
-const NARROWEST: f32 = 200.;
+/// The strip across the top of the window, which each of its columns has a part
+/// of and which moves the window.
+pub const STRIP: Pixels = px(48.);
+
+/// Where the button that closes the sidebar is, from the window's left: past
+/// the Mac's own buttons, which a full screen has none of.
+pub fn toggle_at(window: &Window) -> f32 {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        80.
+    } else {
+        11.
+    }
+}
+
+/// How much of the strip's right end the window's own buttons take.
+fn own_buttons(window: &Window) -> f32 {
+    let theirs = matches!(window.window_decorations(), Decorations::Server);
+    if cfg!(target_os = "macos") || cfg!(target_os = "linux") && theirs {
+        0.
+    } else {
+        102.
+    }
+}
+
+const NARROWEST: f32 = 220.;
 const WIDEST: f32 = 420.;
 /// Dragged narrower than this, the sidebar goes.
-const GOES: f32 = 142.;
+const GOES: f32 = 150.;
 
 pub struct MainView {
     focus: FocusHandle,
@@ -85,7 +110,7 @@ impl MainView {
         ];
         Self {
             focus: cx.focus_handle(),
-            sidebar: cx.new(Sidebar::new),
+            sidebar: cx.new(|cx| Sidebar::new(window, cx)),
             conversation: None,
             details: None,
             beside: None,
@@ -221,8 +246,7 @@ impl Render for MainView {
             .size_full()
             .relative()
             .bg(cx.palette().background_0)
-            .text_color(cx.palette().text)
-            .text_size(px(13.));
+            .text_color(cx.palette().text);
         // Until the runtime first answers; after, what the window showed stays
         // as the connection comes and goes.
         if store::state(cx).is_none() {
@@ -285,7 +309,11 @@ impl Render for MainView {
             }
             (None, Some(talk)) => {
                 self.pane = None;
-                Some(self.conversation(talk, window, cx).into())
+                let view = self.conversation(talk, window, cx);
+                let from = (toggle_at(window) + 38. - sidebar).max(12.);
+                let to = (own_buttons(window) + 8. - beside).max(11.);
+                view.update(cx, |view, _| view.strip = [from, to].map(px));
+                Some(view.into())
             }
             _ => None,
         };
@@ -303,6 +331,10 @@ impl Render for MainView {
                 page.map(|(.., view)| AnyView::from(view.clone()))
             }
         };
+        if let Some((.., page)) = &self.beside {
+            let inset = px((own_buttons(window) + 8.).max(11.));
+            page.update(cx, |page, _| page.inset = inset);
+        }
         let paged = self.beside.is_some();
         let aside_width = if paged { page_width } else { details::WIDTH };
         let composer = self
@@ -362,7 +394,7 @@ impl Render for MainView {
             .on_action(|_: &OpenPlugins, _, cx| open_pane(Pane::Plugins, cx))
             .on_action(|_: &OpenSettings, _, cx| open_pane(Pane::Settings, cx))
             .on_action(|_: &ToggleDetails, _, cx| toggle_details(None, cx))
-            .on_action(|_: &ThreadSettings, _, cx| toggle_details(Some(Tab::Details), cx))
+            .on_action(|_: &ThreadSettings, _, cx| toggle_details(Some(Tab::Settings), cx))
             .on_action(cx.listener(|this, _: &CommentOnPage, _, cx| {
                 if let Some((.., page)) = &this.beside {
                     page.update(cx, |page, cx| page.toggle_commenting(cx));
@@ -385,6 +417,17 @@ impl Render for MainView {
                 }),
             )
             .when(self.resizing, |root| root.cursor(CursorStyle::ResizeColumn))
+            // Under what is in the strip, so that a button there takes its own
+            // press.
+            .child(
+                div()
+                    .id("drag")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .child(TitleBar::new().window_controls(false).h(STRIP)),
+            )
             .child(
                 div()
                     .size_full()
@@ -418,15 +461,8 @@ impl Render for MainView {
                                                 .border_l_1()
                                                 .border_color(colors.border)
                                                 .bg(colors.background_0)
-                                                .when(!cfg!(target_os = "macos"), |column| {
-                                                    column.pt(px(34.))
-                                                })
                                         } else {
-                                            column
-                                                .when(!cfg!(target_os = "macos"), |column| {
-                                                    column.pt(px(34.))
-                                                })
-                                                .bg(colors.background_1)
+                                            column.bg(colors.background_1)
                                         }
                                     })
                                     .child(view)
@@ -435,28 +471,35 @@ impl Render for MainView {
             )
             .child(
                 div()
+                    .id("own-buttons")
                     .absolute()
                     .top_0()
-                    .left(px(sidebar))
                     .right_0()
-                    .child(TitleBar::new()),
+                    .child(TitleBar::new().h(STRIP).pl_0().bg(transparent_black())),
             )
-            .when(hidden, |root| {
-                root.child(
-                    div()
-                        .absolute()
-                        .top(px(9.))
-                        .left(px(if cfg!(target_os = "macos") { 84. } else { 10. }))
-                        .child(
-                            icon_button("show-sidebar", IconName::PanelLeft, "Show the sidebar")
-                                .size(px(30.))
-                                .on_click(cx.listener(|_, _, _, cx| {
-                                    keep(cx, |kept| kept.sidebar_hidden = false);
-                                    cx.notify();
-                                })),
-                        ),
-                )
-            })
+            .child(
+                div()
+                    .absolute()
+                    .top(px(9.))
+                    .left(px(toggle_at(window)))
+                    .child(
+                        icon_button(
+                            "toggle-sidebar",
+                            IconName::PanelLeft,
+                            if hidden {
+                                "Show the sidebar"
+                            } else {
+                                "Hide the sidebar"
+                            },
+                        )
+                        .size(px(30.))
+                        .rounded(px(15.))
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+                            cx.notify();
+                        })),
+                    ),
+            )
             .when(!hidden, |root| root.child(self.resizer(sidebar, cx)))
             .when(status != Status::Connected, |root| {
                 root.children(starting::notice(&status, cx))

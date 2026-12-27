@@ -59,7 +59,7 @@ impl Look for Found {
             .child(
                 div()
                     .text_color(colors.text_secondary)
-                    .child(icon(mark).size_5()),
+                    .child(icon(mark).size(px(20.))),
             )
             .child(
                 v_flex()

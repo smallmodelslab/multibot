@@ -22,7 +22,7 @@ pub enum Tab {
     #[default]
     Computer,
     Library,
-    Details,
+    Settings,
     /// What a team bot learned, for its owner.
     Knowledge,
 }
@@ -52,6 +52,8 @@ pub struct Nav {
     /// The threads open before this one, and those gone back from.
     back: Vec<SharedString>,
     forward: Vec<SharedString>,
+    /// The thread the user is to name, in its row.
+    pub renaming: Option<SharedString>,
     /// What to light up once a page shows it, such as a file.
     pub reveal: Option<SharedString>,
 }
@@ -119,6 +121,18 @@ pub fn revisit(back: bool, known: impl Fn(&str) -> bool, cx: &mut App) {
             }
         }
     });
+}
+
+/// Whether there is somewhere to go back to, or forward.
+pub fn revisits(back: bool, cx: &App) -> bool {
+    let nav = nav(cx).read(cx);
+    !if back { &nav.back } else { &nav.forward }.is_empty()
+}
+
+/// Has the user name a thread, in its row of the sidebar.
+pub fn rename(id: SharedString, cx: &mut App) {
+    keep(cx, |kept| kept.sidebar_hidden = false);
+    go(cx, |nav| nav.renaming = Some(id));
 }
 
 /// Opens an empty thread, which its first message starts.

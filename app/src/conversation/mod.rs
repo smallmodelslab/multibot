@@ -1,5 +1,5 @@
-//! A thread's conversation: who it is with floating over its top, opening its
-//! details, what was said, and the composer.
+//! A thread's conversation: which it is over its top, what was said, and the
+//! composer.
 
 mod attachments;
 mod message;
@@ -9,32 +9,41 @@ use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, ExternalPaths, FollowMode, InteractiveElement as _,
     IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, Subscription, Window, div, list, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, text::TextViewState, tooltip::Tooltip, v_flex};
+use gpui_component::{
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    menu::DropdownMenu as _,
+    text::TextViewState,
+    v_flex,
+};
 use multibot_client::protocol::{Message, Role, command};
 use serde_json::{Value, json};
 
 use crate::{
     cards::Cards,
     composer::{Composer, ComposerEvent},
-    nav::{go, nav, open_details},
+    nav::{go, nav, toggle_details},
     search::{Finder, FinderEvent},
     sending::{self, sending},
+    sidebar,
     store::{self, Key},
     talk::{self, Talk},
-    theme::{ActivePalette as _, DISPLAY},
+    theme::{ActivePalette as _, DISPLAY, MEDIUM},
     toast,
-    ui::{Floating as _, IconName, icon, icon_button, moving, muted, quiet_button},
+    ui::{
+        Floating as _, Held as _, IconName, fade, icon, icon_button, moving, muted, quiet_button,
+    },
+    window::STRIP,
 };
 
 /// A gap this long between messages starts a new stretch, headed by its time.
 const STRETCH_MS: f64 = 30. * 60_000.;
 /// Messages of one sender this close together join.
 const JOINS_MS: f64 = 5. * 60_000.;
-/// What floats over the conversation's top needs this much room above it.
-const HEAD_ROOM: f32 = 104.;
+/// How far down the first message starts, past the strip and its fade.
+const HEAD_ROOM: f32 = 64.;
 
 /// What the list holds, one below the other.
 #[derive(Clone, Debug, PartialEq)]
@@ -73,6 +82,8 @@ pub struct Conversation {
     /// out.
     finder: Option<(Entity<Finder>, Subscription)>,
     finding: bool,
+    /// How much of the strip's ends the window's own buttons take.
+    pub strip: [Pixels; 2],
     _subscriptions: Vec<Subscription>,
 }
 
@@ -114,6 +125,7 @@ impl Conversation {
             lit: None,
             finder: None,
             finding: false,
+            strip: [px(0.); 2],
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -190,12 +202,10 @@ impl Conversation {
             }
         }
         let (finder, _) = self.finder.as_ref()?;
-        // Under the window's own buttons, where they are at this end.
-        let top = if cfg!(target_os = "macos") { 10. } else { 40. };
         Some(
             div()
                 .absolute()
-                .top(px(top - 6. * (1. - near)))
+                .top(STRIP + px(6. - 6. * (1. - near)))
                 .right(px(14.))
                 .w(px(300.))
                 .max_w(gpui::relative(0.95))
@@ -212,11 +222,12 @@ impl Conversation {
         }
         let talk = &self.talk;
         self.composer.update(cx, |composer, cx| {
-            composer.set_name(talk.name.clone(), window, cx);
-            composer.hue = talk.hue;
+            composer.name = talk.name.clone();
+            composer.starts = talk.starts;
             composer.working = talk.thread.working.is_some();
             composer.hold = talk.hold();
-            cx.notify();
+            composer.speaks(talk, cx);
+            composer.rehint(window, cx);
         });
         let rows = self.collect(cx);
         let (old, new) = (&self.rows, &rows);
@@ -373,60 +384,78 @@ impl Conversation {
         .detach();
     }
 
-    fn head(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let colors = cx.palette();
-        let label = format!("{}'s details", self.talk.title);
+    /// The conversation's part of the window's strip: which thread it is, with
+    /// what can be done with it, and the way to its details.
+    fn head(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let talk = &self.talk;
+        let [left, right] = self.strip;
         let listening = self.composer.read(cx).busy(cx);
-        let hovered = window.use_keyed_state("head-hovered", cx, |_, _| false);
-        let light = moving(
-            "head-light",
-            f32::from(u8::from(*hovered.read(cx))),
-            160,
-            window,
-            cx,
-        );
-        v_flex()
-            .id("chat-head")
-            .occlude()
-            .items_center()
-            .gap(px(2.))
-            .cursor_pointer()
-            .child(
-                self.talk
-                    .avatar("chat-head-avatar", 40.)
-                    .listening(listening),
-            )
+        let talking = self.composer.read(cx).talking(cx);
+        let name = Button::new("thread-menu")
+            .ghost()
+            .h(px(34.))
+            .px(px(8.))
+            .rounded(px(10.))
+            .accessibility_label(talk.title.clone())
             .child(
                 h_flex()
-                    .gap(px(2.))
-                    .pl(px(10.))
-                    .pr(px(6.))
-                    .h(px(24.))
-                    .floating(px(12.), cx)
-                    .bg(colors.float.blend(colors.tint(0.06 * light)))
-                    .shadow_sm()
+                    .gap(px(8.))
                     .child(
-                        div()
-                            .max_w(px(260.))
-                            .truncate()
-                            .font_family(DISPLAY)
-                            .text_size(px(13.))
-                            .child(self.talk.title.clone()),
+                        talk.avatar("head", 24.)
+                            .listening(listening)
+                            .talking(talking),
                     )
                     .child(
-                        icon(IconName::ChevronRight)
-                            .size_3()
-                            .text_color(colors.text_muted),
-                    ),
+                        div()
+                            .max_w(px(320.))
+                            .truncate()
+                            .font_family(DISPLAY)
+                            .font_weight(MEDIUM)
+                            .text_size(px(14.))
+                            .child(talk.title.clone()),
+                    )
+                    .when(!talk.starts, |name| {
+                        name.child(
+                            icon(IconName::ChevronDown)
+                                .size(px(12.))
+                                .text_color(cx.palette().text_muted),
+                        )
+                    }),
+            );
+        let name = if talk.starts {
+            name.into_any_element()
+        } else {
+            let talk = talk.clone();
+            name.dropdown_menu(move |menu, _, _| sidebar::menu(&talk, menu))
+                .into_any_element()
+        };
+        let place = nav(cx).read(cx);
+        let open = place.details && place.beside.is_none() && !talk.starts;
+        h_flex()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(STRIP)
+            .pl(left)
+            .pr(right)
+            .justify_between()
+            .child(div().min_w_0().child(name))
+            .child(
+                icon_button(
+                    "toggle-details",
+                    IconName::PanelRight,
+                    if open {
+                        "Hide the details"
+                    } else {
+                        "Show the details"
+                    },
+                )
+                .size(px(30.))
+                .rounded(px(15.))
+                .on_click(|_, _, cx| toggle_details(None, cx))
+                .held(talk.starts.then_some("Write something first")),
             )
-            .on_hover(move |over, _, cx| {
-                hovered.update(cx, |hovered, cx| {
-                    *hovered = *over;
-                    cx.notify();
-                });
-            })
-            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
-            .on_click(|_, _, cx| open_details(None, cx))
     }
 
     fn row(
@@ -489,9 +518,9 @@ impl Conversation {
                 div()
                     .w_full()
                     .max_w(px(760.))
-                    .px_6()
+                    .px(px(24.))
                     .pt(px(top))
-                    .when(last, |row| row.pb_6())
+                    .when(last, |row| row.pb(px(24.)))
                     .child(content),
             )
             .into_any_element()
@@ -502,9 +531,9 @@ impl Conversation {
         let line = |cx: &Context<Self>| {
             h_flex()
                 .justify_center()
-                .gap_2()
-                .px_6()
-                .pb_2()
+                .gap(px(8.))
+                .px(px(24.))
+                .pb(px(8.))
                 .text_color(cx.palette().text_secondary)
         };
         if let Some(hold) = self.talk.hold() {
@@ -624,32 +653,12 @@ impl Render for Conversation {
                                 )),
                         )
                     })
-                    // What goes by under the head fades out before the
-                    // window's top.
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right(px(12.))
-                            .h(px(92.))
-                            .bg(linear_gradient(
-                                180.,
-                                linear_color_stop(page, 0.25),
-                                linear_color_stop(page.opacity(0.), 1.),
-                            )),
-                    )
+                    // What goes by under the strip fades out below it.
+                    .child(fade(false, page, HEAD_ROOM, 0.7))
+                    .child(fade(true, page, 20., 0.))
                     .children(self.to_newest(window, cx)),
             )
-            .child(
-                h_flex()
-                    .absolute()
-                    .top(px(10.))
-                    .left_0()
-                    .right_0()
-                    .justify_center()
-                    .child(self.head(window, cx)),
-            )
+            .child(self.head(cx))
             .children(self.finder(window, cx))
             .children(self.notice(cx))
             .child(self.composer.clone())

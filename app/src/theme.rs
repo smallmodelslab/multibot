@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, FontWeight, Global, Hsla, SharedString, WindowAppearance, hsla, px, rgb};
+use gpui::{App, FontWeight, Global, Hsla, Pixels, SharedString, WindowAppearance, hsla, px, rgb};
 use gpui_component::{Theme, ThemeMode};
 use serde_json::json;
 
@@ -102,6 +102,9 @@ pub const BOT_COLORS: [(&str, f32, f32); 10] = [
     ("Indigo", 240., 0.55),
 ];
 
+/// How big the window's words are.
+pub const TEXT: Pixels = px(13.);
+
 pub fn bot_color(hue: f32) -> Hsla {
     let (_, hue, lightness) = BOT_COLORS
         .into_iter()
@@ -134,7 +137,9 @@ pub fn set(appearance: WindowAppearance, cx: &mut App) {
     let colors = palette(dark);
     Theme::update(cx, |theme| {
         theme.font_family = FONT.into();
-        theme.font_size = px(13.);
+        // The components write at 0.875 of it: at `TEXT`. What the window is laid
+        // out by is in pixels.
+        theme.font_size = TEXT / 0.875;
         theme.mono_font_size = px(12.);
         theme.radius = px(8.);
         theme.radius_lg = px(12.);

@@ -10,6 +10,8 @@ pub enum Format {
     Audio,
     Pdf,
     Word,
+    /// Cells as text, parted by a sign.
+    Table,
     Sheet,
     Slides,
     Markdown,
@@ -20,7 +22,7 @@ pub enum Format {
 }
 
 /// By the name's ending.
-const ENDINGS: [(Format, &str); 12] = [
+const ENDINGS: [(Format, &str); 13] = [
     (
         Format::Image,
         "png jpg jpeg jfif gif webp avif apng svg bmp ico",
@@ -29,7 +31,8 @@ const ENDINGS: [(Format, &str); 12] = [
     (Format::Audio, "mp3 wav m4a aac ogg oga opus flac weba"),
     (Format::Pdf, "pdf"),
     (Format::Word, "docx docm dotx dotm"),
-    (Format::Sheet, "xlsx xlsm xlsb xltx xls ods csv tsv"),
+    (Format::Table, "csv tsv"),
+    (Format::Sheet, "xlsx xlsm xlsb xltx xls ods"),
     (Format::Slides, "pptx pptm ppsx ppsm potx"),
     (Format::Markdown, "md markdown mdx"),
     (
@@ -47,7 +50,7 @@ const ENDINGS: [(Format, &str); 12] = [
 ];
 
 /// By its type, for a name that doesn't say.
-const TYPES: [(Format, &str); 12] = [
+const TYPES: [(Format, &str); 13] = [
     (
         Format::Image,
         "image/png image/jpeg image/gif image/webp image/avif image/svg+xml image/bmp",
@@ -62,11 +65,11 @@ const TYPES: [(Format, &str); 12] = [
         Format::Word,
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ),
+    (Format::Table, "text/csv text/tab-separated-values"),
     (
         Format::Sheet,
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
-         application/vnd.ms-excel application/vnd.oasis.opendocument.spreadsheet text/csv \
-         text/tab-separated-values",
+         application/vnd.ms-excel application/vnd.oasis.opendocument.spreadsheet",
     ),
     (
         Format::Slides,
@@ -127,7 +130,7 @@ pub fn icon_of(name: &str, kind: &str) -> IconName {
         Some(Format::Video) => IconName::Video,
         Some(Format::Audio) => IconName::Music,
         Some(Format::Pdf | Format::Word | Format::Markdown | Format::Text) => IconName::FileText,
-        Some(Format::Sheet) => IconName::Sheet,
+        Some(Format::Table | Format::Sheet) => IconName::Sheet,
         Some(Format::Slides) => IconName::Presentation,
         Some(Format::Html) => IconName::CodeXml,
         Some(Format::Email) => IconName::Mail,

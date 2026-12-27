@@ -14,13 +14,15 @@ use gpui_component::{
 use serde_json::{Value, json};
 
 use super::parts::{
-    Doing, follow, form, headed, hidden, info, input, labeled, on_escape, stands, start_in, under,
-    written,
+    Doing, follow, form, hidden, info, input, labeled, on_escape, stands, start_in, under, written,
 };
 use crate::{
     flags::{self, Flag},
     store,
-    ui::{Held as _, IconName, boxed, confirm, icon, main_button, quiet_button, red_button, row},
+    ui::{
+        Held as _, IconName, boxed, confirm, headed, icon, main_button, quiet_button, red_button,
+        row,
+    },
 };
 
 pub struct Cloud {

@@ -6,7 +6,7 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     v_flex,
@@ -194,7 +194,7 @@ impl BotSettings {
         let hat = {
             let worn = worn.clone();
             pick(
-                Button::new("hat").ghost(),
+                Button::new("hat"),
                 "Hat",
                 options(&HATS),
                 &worn.hat.clone(),
@@ -208,7 +208,7 @@ impl BotSettings {
         let glasses = {
             let worn = worn.clone();
             pick(
-                Button::new("glasses").ghost(),
+                Button::new("glasses"),
                 "Glasses",
                 options(&GLASSES),
                 &worn.glasses.clone(),
@@ -222,11 +222,13 @@ impl BotSettings {
         section("Look")
             .child(
                 boxed()
-                    .child(row(strong("Color")).child(div().w(px(276.)).child(colors(
-                        bot.hue,
-                        |hue, cx| change(json!({ "hue": hue }), |bot| bot.hue = hue, cx),
-                        cx,
-                    ))))
+                    .child(
+                        row(strong("Color")).child(div().w(px(276.)).mr(px(-5.)).child(colors(
+                            bot.hue,
+                            |hue, cx| change(json!({ "hue": hue }), |bot| bot.hue = hue, cx),
+                            cx,
+                        ))),
+                    )
                     .child(row(strong("Hat")).child(hat))
                     .child(row(strong("Glasses")).child(glasses)),
             )
@@ -248,7 +250,7 @@ impl BotSettings {
         });
         let voice = {
             let set = set.clone();
-            let button = Button::new("voice").ghost();
+            let button = Button::new("voice");
             if let Some(own) = own {
                 let chosen = set.own_voice.clone().filter(|voice| own.contains(voice));
                 let mut voices = vec![(None, "Default".into())];
@@ -290,7 +292,7 @@ impl BotSettings {
         let speed = {
             let set = set.clone();
             pick(
-                Button::new("speed").ghost(),
+                Button::new("speed"),
                 "Speed",
                 options(&SPEEDS),
                 &set.speed.clone(),
@@ -306,7 +308,7 @@ impl BotSettings {
             let mut languages = vec![(None, "Auto-detect".into())];
             languages.extend(LANGUAGES.map(|each| (Some(each.to_owned()), each.into())));
             pick(
-                Button::new("language").ghost(),
+                Button::new("language"),
                 "Language",
                 languages,
                 &set.language.clone(),
@@ -344,7 +346,7 @@ impl BotSettings {
         }));
         row(stands("Microphone", note, None, cx))
             .child(pick(
-                Button::new("microphone").ghost(),
+                Button::new("microphone"),
                 "Microphone",
                 microphones,
                 &picked,
@@ -368,10 +370,12 @@ impl Render for BotSettings {
             .gap(px(28.))
             .child(
                 v_flex()
-                    .gap_4()
+                    .gap(px(16.))
                     .child(
                         h_flex()
-                            .gap_4()
+                            .gap(px(8.))
+                            // Its face starts where the boxes do.
+                            .ml(px(-8.))
                             .child(Avatar::new("itself", &threads.bot, px(72.)))
                             .child(
                                 Input::new(&self.name)

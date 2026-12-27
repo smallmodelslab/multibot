@@ -904,6 +904,7 @@ impl Render for Whiteboard {
             .relative()
             .size_full()
             .overflow_hidden()
+            .rounded(px(11.))
             .bg(background)
             .text_size(px(13.))
             .text_color(cx.theme().foreground)

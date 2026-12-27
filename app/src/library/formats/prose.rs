@@ -12,11 +12,14 @@ use gpui::{
     ParentElement as _, Pixels, Render, SharedString, SharedUri, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
-use gpui_component::text::{TextView, TextViewState, TextViewStyle};
+use gpui_component::text::{TextView, TextViewState};
 use regex::Regex;
 
 use super::super::viewer::width;
-use crate::links::browse;
+use crate::{
+    links::browse,
+    ui::{prose, prose_style},
+};
 
 const COLUMN: f32 = 760.;
 
@@ -76,10 +79,10 @@ impl Pictures {
 /// How a document's text is drawn, here and in the cells of a notebook.
 pub fn drawn(state: &Entity<TextViewState>, pictures: &Pictures) -> TextView {
     let pictures = pictures.clone();
-    TextView::new(state)
+    prose(TextView::new(state))
         .selectable(true)
         .style(
-            TextViewStyle::default()
+            prose_style()
                 .paragraph_gap(rems(0.75))
                 .heading_font_size(|level, _| match level {
                     1 => px(24.),

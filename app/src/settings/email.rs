@@ -17,12 +17,12 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parts::{
-    Doing, copy, follow, form, headed, hidden, info, input, labeled, respell, stands, written,
+    Doing, copy, follow, form, hidden, info, input, labeled, respell, stands, written,
 };
 use crate::{
     store::{self, Key},
     theme::ActivePalette as _,
-    ui::{Held as _, IconName, boxed, icon, main_button, row},
+    ui::{Held as _, IconName, boxed, headed, icon, main_button, row},
 };
 
 /// `src/shared/features/email.ts`.

@@ -54,6 +54,7 @@ mail-parser = "1.1"
 mime_guess = "2"
 multibot-client = { path = "crates/client" }
 multibot-live = { path = "crates/live" }
+multibot-office = { path = "crates/office" }
 multibot-whiteboard = { path = "crates/whiteboard" }
 regex = "1"
 serde.workspace = true

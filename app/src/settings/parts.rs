@@ -3,7 +3,7 @@
 use anyhow::Result;
 use gpui::{
     Anchor, AnyElement, AnyView, App, AppContext as _, Context, Div, ElementId, Entity,
-    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use gpui_base::MotionReveal;
@@ -22,7 +22,7 @@ use gpui_component::{
 use multibot_client::protocol::RuntimeState;
 
 use crate::{
-    theme::{ActivePalette as _, SEMIBOLD},
+    theme::ActivePalette as _,
     ui::{Held as _, IconName, focus_soon, icon, moving, muted, strong},
 };
 
@@ -96,22 +96,6 @@ pub fn feature_hold(feature: &str, state: &RuntimeState) -> Option<SharedString>
         .then(|| format!("Update Multibot on {first} first.").into())
 }
 
-/// A card's title, with what acts on all of the card at its end.
-pub fn headed(title: impl Into<SharedString>, end: impl IntoElement) -> Div {
-    v_flex().gap_1().child(
-        h_flex()
-            .h(px(26.))
-            .justify_between()
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .font_weight(SEMIBOLD)
-                    .child(title.into()),
-            )
-            .child(end),
-    )
-}
-
 /// What a row is of, over why that failed, or else how it stands.
 pub fn stands(
     name: impl Into<SharedString>,
@@ -160,7 +144,8 @@ pub fn pick<T: Clone + PartialEq + 'static>(
 ) -> AnyElement {
     pick_from(
         Anchor::TopRight,
-        button,
+        // Its words end where the row does.
+        button.ghost().mr(px(-9.)),
         label,
         options,
         chosen,
@@ -256,26 +241,38 @@ pub fn hidden<V>(
     })
 }
 
+/// How tall a form's field is, and so what is beside one.
+const FIELD: Pixels = px(30.);
+
 pub fn input(field: &Entity<InputState>, label: impl Into<SharedString>, busy: bool) -> Input {
     Input::new(field)
         .aria_label(label)
         .disabled(busy)
-        .h(px(30.))
+        .h(FIELD)
         .text_size(px(13.))
 }
 
 /// A form's field or menu, beside what it is called.
 pub fn labeled(label: impl Into<SharedString>, control: impl IntoElement, cx: &App) -> Div {
     h_flex()
-        .gap_3()
+        .items_start()
+        .gap(px(12.))
         .child(
             div()
                 .w(px(132.))
                 .flex_shrink_0()
+                .line_height(FIELD)
                 .text_color(cx.palette().text_secondary)
                 .child(label.into()),
         )
-        .child(div().flex_1().min_w_0().child(control))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .min_h(FIELD)
+                .justify_center()
+                .child(control),
+        )
 }
 
 /// A form in a card: its fields, why it failed, and its buttons.
@@ -286,12 +283,12 @@ pub fn form(
     cx: &App,
 ) -> Div {
     v_flex()
-        .px_3()
+        .px(px(12.))
         .py(px(10.))
-        .gap_2()
+        .gap(px(8.))
         .children(fields)
         .children(problem.map(|problem| div().text_color(cx.palette().red).child(problem.clone())))
-        .child(h_flex().pt_1().gap(px(6.)).justify_end().child(buttons))
+        .child(h_flex().pt(px(4.)).gap(px(6.)).justify_end().child(buttons))
 }
 
 /// The form open in a card, by what it is of, and the one that closes as it
@@ -418,5 +415,5 @@ pub fn info(id: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
 
 /// What a card says in place of its rows.
 pub fn nothing(text: impl Into<SharedString>, cx: &App) -> Div {
-    muted(text, cx).px_3().py(px(9.))
+    muted(text, cx).px(px(12.)).py(px(9.))
 }

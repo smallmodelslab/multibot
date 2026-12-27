@@ -14,13 +14,13 @@ use serde_json::{Value, json};
 
 use super::{
     models::{host_of, other_voice},
-    parts::{headed, info},
+    parts::info,
 };
 use crate::{
     store,
     theme::ActivePalette as _,
     toast,
-    ui::{Held as _, IconName, boxed, icon_button, moving, muted},
+    ui::{Held as _, IconName, boxed, headed, icon_button, moving, muted},
 };
 
 const ROW: f32 = 30.;
@@ -389,8 +389,8 @@ impl Order {
                     .left_0()
                     .right_0()
                     .h(px(ROW))
-                    .gap_2()
-                    .pr_2()
+                    .gap(px(8.))
+                    .pr(px(8.))
                     .rounded(px(8.))
                     .when(held, |row| row.bg(colors.hover))
                     .when(!alone, |row| {
@@ -455,8 +455,8 @@ impl Order {
 fn lines(name: &'static str, what: AnyElement, cx: &App) -> AnyElement {
     h_flex()
         .items_start()
-        .gap_3()
-        .px_3()
+        .gap(px(12.))
+        .px(px(12.))
         .py(px(5.))
         .child(
             div()
@@ -485,7 +485,8 @@ impl Render for Order {
             .map(|list| {
                 let sources = self.sources(list, &state);
                 let what = if sources.iter().all(|source| source.skipped) {
-                    muted(list.missing(), cx).py(px(5.)).into_any_element()
+                    let missing = muted(list.missing(), cx);
+                    missing.line_height(px(ROW)).into_any_element()
                 } else {
                     self.list(list, sources, window, cx)
                 };

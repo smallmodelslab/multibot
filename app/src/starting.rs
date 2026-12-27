@@ -32,8 +32,8 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
         .size_full()
         .items_center()
         .justify_center()
-        .gap_3()
-        .px_6()
+        .gap(px(12.))
+        .px(px(24.))
         .bg(cx.palette().background_0);
     match status {
         Status::Failed(error) => screen.child(title("Multibot couldn't start")).child(
@@ -91,11 +91,11 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
     let content = match status {
         Status::Connected => return None,
         Status::Doing(progress) => h_flex()
-            .gap_2()
+            .gap(px(8.))
             .child(Spinner::new().color(cx.palette().text_muted))
             .child(doing(progress, true)),
         Status::Failed(error) => v_flex()
-            .gap_1()
+            .gap(px(4.))
             .child(strong("Multibot couldn't reconnect"))
             .child(failure(
                 "connect-retry",
@@ -111,7 +111,13 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
             .left_0()
             .right_0()
             .justify_center()
-            .child(content.max_w(px(420.)).px_3().py_2().floating(px(12.), cx))
+            .child(
+                content
+                    .max_w(px(420.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .floating(px(12.), cx),
+            )
             .into_any_element(),
     )
 }

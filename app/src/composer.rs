@@ -1,15 +1,18 @@
 //! Where the user writes to a thread: a pill, one line high until more is
-//! written, with what goes along before the text and send after it.
+//! written, with what goes along before the text, and after it the microphone
+//! and one filled button: a voice chat until something is written, then send.
 
 use std::sync::Arc;
 
 use gpui::{
     AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths,
-    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
-    SharedString, Styled as _, Subscription, Window, div, img, prelude::FluentBuilder as _, px,
+    InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent, ParentElement as _,
+    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    Sizable as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
     v_flex,
@@ -20,9 +23,11 @@ use crate::{
     comments,
     kept::{keep, kept},
     sending::{From, Outgoing, Picked, take_unsent},
-    theme::{ActivePalette as _, bot_focus},
+    shortcuts::Dictate,
+    speaking::Speaking,
+    theme::ActivePalette as _,
     toast,
-    ui::{Held as _, IconName, icon, icon_button, moving},
+    ui::{Held as _, IconName, icon, icon_button},
     words::{bytes, excerpt, excerpt_of},
 };
 
@@ -42,14 +47,18 @@ pub enum ComposerEvent {
 }
 
 pub struct Composer {
-    thread: SharedString,
+    pub thread: SharedString,
     pub field: Entity<TextareaState>,
     pub draft: Option<Draft>,
     files: Vec<Picked>,
     /// Who it is to.
     pub name: SharedString,
-    pub hue: f32,
+    /// What the empty field says.
+    hinted: SharedString,
     pub working: bool,
+    /// The servers don't have the thread yet.
+    pub starts: bool,
+    pub speaking: Speaking,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
     _subscriptions: [Subscription; 2],
@@ -65,12 +74,12 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Self {
         let written = kept(cx).written.get(&*thread).cloned().unwrap_or_default();
-        let placeholder = format!("Message {name}");
+        let placeholder = SharedString::from(format!("Message {name}"));
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 10)
                 .submit_on_enter(true)
-                .placeholder(placeholder)
+                .placeholder(placeholder.clone())
                 .default_value(written)
         });
         let changes = cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
@@ -87,26 +96,33 @@ impl Composer {
             cx.emit(ComposerEvent::Changed);
             cx.notify();
         });
+        cx.on_release(Self::leave).detach();
+        cx.observe_window_activation(window, |this, _, cx| this.release_dictation(cx))
+            .detach();
         Self {
             thread,
             field,
             draft: None,
             files: Vec::new(),
+            hinted: placeholder,
             name,
-            hue: 215.,
             working: false,
+            starts: false,
+            speaking: Speaking::default(),
             hold: None,
             _subscriptions: [changes, commented],
         }
     }
 
-    pub fn set_name(&mut self, name: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        if self.name != name {
-            self.field.update(cx, |field, cx| {
-                field.set_placeholder(format!("Message {name}"), window, cx);
-            });
-            self.name = name;
+    /// Says again what the field is for.
+    pub fn rehint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = self.hint(cx);
+        if self.hinted != hint {
+            self.hinted = hint.clone().into();
+            self.field
+                .update(cx, |field, cx| field.set_placeholder(hint, window, cx));
         }
+        cx.notify();
     }
 
     pub fn text(&self, cx: &gpui::App) -> SharedString {
@@ -153,18 +169,6 @@ impl Composer {
         self.keep(cx);
         cx.emit(ComposerEvent::Changed);
         cx.notify();
-    }
-
-    /// Adds to what is written, apart from what is there.
-    pub fn add(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let had = self.text(cx);
-        let had = had.trim_end();
-        let all = if had.is_empty() {
-            text.to_owned()
-        } else {
-            format!("{had}\n\n{text}")
-        };
-        self.write(all, window, cx);
     }
 
     /// Puts words where the caret is, over what is selected, as dictation does.
@@ -307,6 +311,7 @@ impl Composer {
         if !self.can_send(cx) {
             return;
         }
+        self.stop_dictating(cx);
         let text = self.text(cx).trim().to_owned();
         let event = match self.draft.take() {
             Some(Draft::Edit(message)) => ComposerEvent::Edit { message, text },
@@ -331,8 +336,7 @@ impl Composer {
         detail: SharedString,
         file: Option<&Picked>,
         cx: &mut Context<Self>,
-        remove: fn(&mut Self, usize, &mut Window, &mut Context<Self>),
-        index: usize,
+        remove: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
         let colors = cx.palette();
         let picture = file.filter(|file| file.is_image()).map(|file| {
@@ -364,13 +368,11 @@ impl Composer {
             .child(
                 Button::new(id)
                     .ghost()
-                    .icon(icon(IconName::X).size_3())
+                    .icon(icon(IconName::X).size(px(12.)))
                     .size(px(18.))
                     .rounded(px(9.))
                     .tooltip("Remove")
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| remove(this, index, window, cx)),
-                    ),
+                    .on_click(cx.listener(move |this, _, window, cx| remove(this, window, cx))),
             )
             .into_any_element()
     }
@@ -394,13 +396,12 @@ impl Composer {
                 detail.into(),
                 None,
                 cx,
-                |this, _, window, cx| {
+                |this, window, cx| {
                     if let Some(Draft::Edit(_)) = this.draft.take() {
                         this.write("", window, cx);
                     }
                     cx.notify();
                 },
-                0,
             ));
         }
         for (index, comment) in comments::of(&self.thread, cx).to_vec().iter().enumerate() {
@@ -410,10 +411,9 @@ impl Composer {
                 excerpt(&comment.text).into(),
                 None,
                 cx,
-                |this, index, _, cx| {
+                move |this, _, cx| {
                     comments::change(&this.thread, cx, |all| all.remove(index));
                 },
-                index,
             ));
         }
         for (index, file) in self.files.iter().enumerate() {
@@ -423,58 +423,93 @@ impl Composer {
                 bytes(file.size).into(),
                 Some(file),
                 cx,
-                |this, index, _, cx| {
+                move |this, _, cx| {
                     this.files.remove(index);
                     cx.emit(ComposerEvent::Changed);
                     cx.notify();
                 },
-                index,
             ));
         }
         chips
     }
+
+    /// What ends the pill, the last of them filled: stop while the bot is at
+    /// work, send once something is written, or else what a voice chat takes.
+    fn actions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = Button> + use<> {
+        let editing = matches!(self.draft, Some(Draft::Edit(_)));
+        let quiet = !self.working && !editing && self.hold.is_none() && !self.can_send(cx);
+        let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
+        let start = if quiet { self.start_chat(cx) } else { None };
+        let buttons = match (hang_up, start) {
+            (Some(hang_up), _) if quiet => vec![hang_up.danger()],
+            (None, Some(start)) => vec![start.primary()],
+            (hang_up, _) => {
+                let red = cx.palette().red;
+                let hang_up = hang_up.map(|button| button.text_color(red));
+                hang_up.into_iter().chain([self.stop_or_send(cx)]).collect()
+            }
+        };
+        let round = |button: Button| button.size(px(30.)).rounded(px(15.));
+        buttons.into_iter().map(round)
+    }
+
+    fn stop_or_send(&self, cx: &mut Context<Self>) -> Button {
+        let can_send = self.can_send(cx);
+        if self.working && !can_send {
+            return Button::new("stop")
+                .primary()
+                .icon(icon(IconName::Square).size(px(12.)))
+                .tooltip(format!("Stop {}", self.name))
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)));
+        }
+        let hold = || {
+            let hold = self.hold.clone();
+            hold.unwrap_or_else(|| "Write something first".into())
+        };
+        Button::new("send")
+            .primary()
+            .icon(icon(IconName::ArrowUp))
+            .tooltip("Send")
+            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+            .held((!can_send).then(hold))
+    }
 }
 
 impl Render for Composer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui::Focusable as _;
-        let focused = self.field.focus_handle(cx).is_focused(window);
-        let lit = moving(
-            "composer-focus",
-            f32::from(u8::from(focused)),
-            200,
-            window,
-            cx,
-        );
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chips = self.chips(cx);
-        let can_send = self.can_send(cx);
         let this = cx.entity().downgrade();
         let colors = cx.palette();
-        let outline = colors
-            .field_border
-            .blend(bot_focus(self.hue, cx).opacity(lit));
-        let round = ButtonCustomVariant::new(cx)
-            .color(colors.accent)
-            .foreground(colors.accent_text)
-            .hover(colors.accent.opacity(0.85))
-            .active(colors.accent.opacity(0.75));
-        let stops = self.working && !can_send;
-        let tool = |button: Button| button.size(px(30.)).rounded(px(15.)).bg(colors.bubble);
         v_flex()
             .id("composer")
+            .on_action(cx.listener(|this, _: &Dictate, window, cx| {
+                this.press_dictation(window, cx);
+            }))
+            // macOS says nothing of a key let go while Command is down, so
+            // letting go of either ends it.
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, _, cx| {
+                if event.keystroke.key == "d" {
+                    this.release_dictation(cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(|this, event: &ModifiersChangedEvent, _, cx| {
+                if !event.modifiers.secondary(cx) {
+                    this.release_dictation(cx);
+                }
+            }))
             .w_full()
             .max_w(px(760.))
             .mx_auto()
-            .px_6()
+            .px(px(24.))
             .pb(px(10.))
             .child(
                 v_flex()
                     .p(px(6.))
-                    .gap_2()
+                    .gap(px(8.))
                     .rounded(px(22.))
                     .bg(colors.field)
                     .border_1()
-                    .border_color(outline)
+                    .border_color(colors.field_border)
                     .shadow_sm()
                     .drag_over::<ExternalPaths>({
                         let focus = colors.focus;
@@ -489,9 +524,11 @@ impl Render for Composer {
                     .child(
                         h_flex()
                             .items_end()
-                            .gap(px(6.))
+                            .gap(px(2.))
                             .child(
-                                tool(icon_button("attach", IconName::Plus, "Attach files"))
+                                icon_button("attach", IconName::Plus, "Attach files")
+                                    .size(px(30.))
+                                    .rounded(px(15.))
                                     .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
                             )
                             .child(
@@ -500,7 +537,8 @@ impl Render for Composer {
                                     .aria_label(format!("Message {}", self.name))
                                     .flex_1()
                                     .min_w_0()
-                                    .px(px(4.))
+                                    .xsmall()
+                                    .py(px(5.))
                                     .text_size(px(14.))
                                     .line_height(px(20.))
                                     .on_paste(move |item, _, cx| {
@@ -508,36 +546,8 @@ impl Render for Composer {
                                             .unwrap_or(false)
                                     }),
                             )
-                            .child(if stops {
-                                Button::new("stop")
-                                    .custom(round)
-                                    .icon(icon(IconName::Square).size_3())
-                                    .size(px(30.))
-                                    .rounded(px(15.))
-                                    .tooltip(format!("Stop {}", self.name))
-                                    .on_click(cx.listener(|_, _, _, cx| {
-                                        cx.emit(ComposerEvent::Stop);
-                                    }))
-                            } else {
-                                Button::new("send")
-                                    .custom(round)
-                                    .icon(icon(IconName::ArrowUp))
-                                    .size(px(30.))
-                                    .rounded(px(15.))
-                                    .tooltip("Send")
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.send(window, cx)),
-                                    )
-                                    .held(if can_send {
-                                        None
-                                    } else {
-                                        Some(
-                                            self.hold
-                                                .clone()
-                                                .unwrap_or_else(|| "Write something first".into()),
-                                        )
-                                    })
-                            }),
+                            .child(self.microphone(cx))
+                            .children(self.actions(cx)),
                     ),
             )
     }

@@ -552,7 +552,7 @@ impl Pages {
     }
 
     fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let fit = format!("Fit the width  {}", label("secondary-0", cx));
+        let fit = format!("Fit  {}", label("secondary-0", cx));
         h_flex()
             .absolute()
             .bottom(px(14.))
@@ -632,6 +632,8 @@ impl Render for Pages {
             .size_full()
             .relative()
             .overflow_hidden()
+            // As the viewer is, whose bottom this fills.
+            .rounded_b(px(13.))
             .bg(cx.palette().background_1)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))

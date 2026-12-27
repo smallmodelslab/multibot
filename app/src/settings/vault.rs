@@ -24,7 +24,7 @@ use serde_json::{Map, Value, json};
 use super::{
     csv::{Imported, LARGEST, logins_of},
     parts::{
-        Doing, Forms, feature_hold, follow, form, headed, info, input, labeled, nothing, on_escape,
+        Doing, Forms, feature_hold, follow, form, info, input, labeled, nothing, on_escape,
         respell, stands, start_in, written,
     },
 };
@@ -32,8 +32,8 @@ use crate::{
     store::{self, Key},
     theme::ActivePalette as _,
     ui::{
-        Held as _, IconName, boxed, confirm, icon, icon_button, main_button, quiet_button,
-        red_button, row,
+        Held as _, IconName, boxed, confirm, headed, icon, icon_button, main_button, menu_icon,
+        quiet_button, red_button, row,
     },
 };
 
@@ -582,7 +582,7 @@ impl Render for Import {
                 let muted = || div().text_color(colors.text_muted);
                 h_flex()
                     .h(px(26.))
-                    .gap_2()
+                    .gap(px(8.))
                     .when(why.is_some(), |row| row.text_color(colors.text_muted))
                     .child(
                         div()
@@ -772,16 +772,16 @@ impl VaultSettings {
             .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
                 let add = |name: &'static str, kind: Kind| {
                     let this = this.clone();
-                    PopupMenuItem::new(name).icon(icon(kind.icon())).on_click(
-                        move |_, window, cx| {
+                    PopupMenuItem::new(name)
+                        .icon(menu_icon(kind.icon()))
+                        .on_click(move |_, window, cx| {
                             this.update(cx, |this, cx| this.open(kind, None, window, cx));
-                        },
-                    )
+                        })
                 };
                 let import = {
                     let this = this.clone();
                     PopupMenuItem::new("Import from CSV…")
-                        .icon(icon(IconName::FileUp))
+                        .icon(menu_icon(IconName::FileUp))
                         .on_click(move |_, window, cx| {
                             this.update(cx, |_, cx| choose(window, cx, Self::import));
                         })
@@ -827,7 +827,7 @@ impl Render for VaultSettings {
         let empty = shown.is_empty().then(|| match &hold {
             Some(why) => why.clone(),
             None if !wanted.is_empty() => "Nothing in your vault matches.".into(),
-            None => "Nothing yet.".into(),
+            None => "Nothing yet".into(),
         });
         let (_, form) = self.forms.of(NEW, window, cx);
         let top = form.is_none() && !many;
@@ -856,7 +856,7 @@ impl Render for VaultSettings {
                             .aria_label("Find in your vault")
                             .prefix(icon(IconName::Search).text_color(cx.palette().text_muted))
                             .h(px(36.))
-                            .px_3()
+                            .px(px(12.))
                             .text_size(px(13.))
                     }))
                     .children(rows)

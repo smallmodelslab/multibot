@@ -30,6 +30,7 @@ actions!(
         ThreadSettings,
         CommentOnPage,
         SendMessage,
+        Dictate,
         OpenSettings,
         ShowShortcuts,
         FullScreen,
@@ -72,7 +73,7 @@ const NTH: [&str; 9] = [
 ];
 
 /// Every one, as the list has them.
-const SHORTCUTS: [Shortcut; 20] = [
+const SHORTCUTS: [Shortcut; 21] = [
     Shortcut {
         label: "New thread",
         keys: &["secondary-n"],
@@ -100,6 +101,10 @@ const SHORTCUTS: [Shortcut; 20] = [
     Shortcut {
         label: "New line",
         keys: &["shift-enter"],
+    },
+    Shortcut {
+        label: "Dictate, pressed or held",
+        keys: &["secondary-d"],
     },
     Shortcut {
         label: "Open thread 1 to 9 in the sidebar",
@@ -163,6 +168,7 @@ pub fn init(cx: &mut App) {
         ("secondary-b", Box::new(ToggleSidebar)),
         ("secondary-i", Box::new(FocusComposer)),
         ("secondary-enter", Box::new(SendMessage)),
+        ("secondary-d", Box::new(Dictate)),
         ("alt-up", Box::new(PreviousThread)),
         ("alt-down", Box::new(NextThread)),
         ("ctrl-tab", Box::new(CycleThreads)),
@@ -219,7 +225,7 @@ pub fn show(window: &mut Window, cx: &mut App) {
                             shortcut.keys.iter().map(|keys| label(keys, cx)).collect();
                         h_flex()
                             .justify_between()
-                            .gap_4()
+                            .gap(px(16.))
                             .child(shortcut.label)
                             .child(
                                 div()

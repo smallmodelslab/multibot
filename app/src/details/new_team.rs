@@ -272,8 +272,8 @@ impl NewTeam {
             cx,
         );
         v_flex()
-            .gap_2()
-            .child(div().px_4().pb_2().child(colors))
+            .gap(px(8.))
+            .child(div().px(px(16.)).pb(px(8.)).child(colors))
             .child(hats)
             .child(glasses)
             .into_any_element()
@@ -291,9 +291,12 @@ impl NewTeam {
                 .line_height(px(32.))
                 .into_any_element();
         }
+        // Where the field had it.
         h_flex()
             .h(px(40.))
+            .items_start()
             .justify_center()
+            .line_height(px(32.))
             .child(
                 div()
                     .truncate()
@@ -323,14 +326,18 @@ impl NewTeam {
                         .on_click(cx.listener(|this, _, window, cx| this.back(window, cx))),
                 )
             })
-            .child(div().flex_1())
             .children(at.map(|at| {
-                h_flex().gap(px(6.)).children((0..STEPS.len()).map(|each| {
-                    div()
-                        .size(px(6.))
-                        .rounded_full()
-                        .bg(colors.tint(if each == at { 0.7 } else { 0.18 }))
-                }))
+                h_flex()
+                    .absolute()
+                    .inset_0()
+                    .justify_center()
+                    .gap(px(6.))
+                    .children((0..STEPS.len()).map(|each| {
+                        div()
+                            .size(px(6.))
+                            .rounded_full()
+                            .bg(colors.tint(if each == at { 0.7 } else { 0.18 }))
+                    }))
             }))
             .child(div().flex_1())
             .child(
@@ -367,7 +374,7 @@ impl Render for NewTeam {
             ),
             Step::Hosting => Some(
                 v_flex()
-                    .gap_2()
+                    .gap(px(8.))
                     .child(input(&self.invite, "Multibot Cloud invite code", busy))
                     .child(input(&self.key, "Anthropic API key", busy))
                     .child(muted("Everyone's chats use your key.", cx))
@@ -377,13 +384,13 @@ impl Render for NewTeam {
         let face = Avatar::of("new-team-bot", self.hue, self.worn.clone(), px(104.));
         v_flex()
             .track_focus(&self.body)
-            .pt_4()
-            .pb_2()
-            .gap_4()
+            .pt(px(16.))
+            .pb(px(8.))
+            .gap(px(16.))
             .child(
                 v_flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.))
                     .child(face)
                     .child(div().w_full().child(self.name(cx))),
             )

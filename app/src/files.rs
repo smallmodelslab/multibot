@@ -22,7 +22,7 @@ use crate::{store, toast};
 pub enum Copy {
     Coming,
     Here(Arc<Path>),
-    Failed(SharedString),
+    Failed,
 }
 
 /// Those asked for while the app is open, by thread, path and size, which a
@@ -115,7 +115,7 @@ pub fn copy(thread: &SharedString, path: &str, size: u64, cx: &mut App) -> Copy 
         cx.spawn(async move |this, cx| {
             let copy = match brought.await {
                 Ok(path) => Copy::Here(path.into()),
-                Err(error) => Copy::Failed(error.to_string().into()),
+                Err(_) => Copy::Failed,
             };
             this.update(cx, |copies, cx| {
                 copies.0.insert(key, copy);

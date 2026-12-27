@@ -14,16 +14,20 @@ mod flags;
 mod kept;
 mod library;
 mod links;
+#[cfg(target_os = "macos")]
+mod menus;
 mod nav;
 mod notifications;
 mod pages;
 mod plugins;
 mod routines;
+mod screens;
 mod search;
 mod sending;
 mod settings;
 mod shortcuts;
 mod sidebar;
+mod speaking;
 mod starting;
 mod store;
 mod talk;
@@ -40,8 +44,8 @@ use std::borrow::Cow;
 
 use futures::{StreamExt as _, channel::mpsc, stream::select};
 use gpui::{
-    App, AppContext as _, AssetSource, Bounds, SharedString, Task, WindowBounds, WindowHandle,
-    WindowOptions, point, px, size,
+    App, AppContext as _, AssetSource, Bounds, SharedString, Styled as _, Task, WindowBounds,
+    WindowHandle, WindowOptions, point, px, size,
 };
 use gpui_component::{Root, TitleBar};
 use gpui_kit_assets::AllAssets;
@@ -52,7 +56,12 @@ use multibot_client::{
 };
 use serde_json::json;
 
-use crate::{kept::kept, shortcuts::Quit, toast::MainWindow, window::MainView};
+use crate::{
+    kept::kept,
+    shortcuts::{CheckForUpdates, Quit, ReportProblem, RestartToUpdate},
+    toast::MainWindow,
+    window::MainView,
+};
 
 /// Where the user tells of a problem.
 pub const REPORT: &str = "https://logs.wrkrsh.com/report/multibots";
@@ -92,7 +101,7 @@ fn open_window(shown: bool, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Ro
         |window, cx| {
             theme::set(window.appearance(), cx);
             let view = cx.new(|cx| MainView::new(window, cx));
-            cx.new(|cx| Root::new(view, window, cx))
+            cx.new(|cx| Root::new(view, window, cx).text_size(theme::TEXT))
         },
     );
     cx.spawn(async move |cx| {
@@ -189,8 +198,12 @@ fn main() {
         comments::init(cx);
         shortcuts::init(cx);
         links::init(cx);
+        updates::init(cx);
         team::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
+        cx.on_action(|_: &CheckForUpdates, cx| updates::check(cx));
+        cx.on_action(|_: &RestartToUpdate, cx| updates::install(cx));
+        cx.on_action(|_: &ReportProblem, cx| cx.open_url(REPORT));
         #[cfg(feature = "capture")]
         if pictures {
             capture::run(&args[1..], cx);
@@ -198,6 +211,8 @@ fn main() {
         }
         cx.set_app_identity("com.multibots", "Multibot");
         notifications::init(cx);
+        #[cfg(target_os = "macos")]
+        menus::init(cx);
         links::register(cx);
         open(cx);
         let mut asked = select(heard, opening);

@@ -5,16 +5,19 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
-    input::{InputEvent, InputState},
+    input::{Input, InputEvent, InputState},
 };
 use multibot_client::protocol::Accessories;
 use serde_json::json;
 
-use super::look::{GLASSES, HATS, colors};
+use super::{
+    look::{GLASSES, HATS, colors},
+    writable,
+};
 use crate::{
-    settings::parts::{Doing, follow, hidden, input, pick},
+    settings::parts::{Doing, follow, hidden, pick},
     team::{Team, ask, change},
     theme::ActivePalette as _,
     ui::{Held as _, boxed, quiet_button, row, section, strong},
@@ -36,7 +39,7 @@ pub fn look(team: &Team, cx: &App) -> AnyElement {
         let team = team.clone();
         let label = name;
         pick(
-            Button::new(name).ghost(),
+            Button::new(name),
             label,
             options,
             worn,
@@ -128,20 +131,26 @@ impl Render for KeyField {
         let empty = self.key.read(cx).value().trim().is_empty();
         section("Anthropic API key")
             .child(
-                h_flex()
-                    .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(input(
-                        &self.key,
-                        "Anthropic API key",
-                        self.doing.busy,
-                    )))
-                    .child(
-                        quiet_button("save-key", "Save")
-                            .h(px(26.))
-                            .loading(self.doing.busy)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
-                            .held(empty.then_some("Paste a key to save it")),
-                    ),
+                writable(cx).child(
+                    h_flex()
+                        .pr(px(6.))
+                        .child(
+                            div().flex_1().min_w_0().child(
+                                Input::new(&self.key)
+                                    .aria_label("Anthropic API key")
+                                    .disabled(self.doing.busy)
+                                    .appearance(false)
+                                    .px(px(12.))
+                                    .h(px(36.)),
+                            ),
+                        )
+                        .child(
+                            quiet_button("save-key", "Save")
+                                .loading(self.doing.busy)
+                                .on_click(cx.listener(|this, _, window, cx| this.save(window, cx)))
+                                .held(empty.then_some("Paste a key to save it")),
+                        ),
+                ),
             )
             .children(
                 self.doing

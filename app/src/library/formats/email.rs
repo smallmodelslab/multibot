@@ -163,7 +163,7 @@ impl Render for Email {
                     .gap(px(2.))
                     .child(
                         div()
-                            .pb_2()
+                            .pb(px(8.))
                             .text_size(px(17.))
                             .font_weight(SEMIBOLD)
                             .line_height(relative(1.3))
@@ -172,7 +172,7 @@ impl Render for Email {
                     .children(self.details.iter().map(|(name, value)| {
                         h_flex()
                             .items_start()
-                            .gap_3()
+                            .gap(px(12.))
                             .child(
                                 div()
                                     .w(px(58.))

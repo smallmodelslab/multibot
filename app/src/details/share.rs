@@ -169,7 +169,7 @@ impl Access {
         h_flex()
             .h(px(46.))
             .gap(px(10.))
-            .pl_3()
+            .pl(px(12.))
             .pr(px(8.))
             .child(
                 h_flex()

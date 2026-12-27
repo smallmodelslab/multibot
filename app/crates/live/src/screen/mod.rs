@@ -658,8 +658,8 @@ impl Render for Screen {
                     .flex_col()
                     .items_center()
                     .justify_center()
-                    .gap_3()
-                    .px_4()
+                    .gap(px(12.))
+                    .px(px(16.))
                     .text_center()
                     // One shown large is over a dark backdrop.
                     .text_color(if small {

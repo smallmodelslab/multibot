@@ -32,7 +32,7 @@ use crate::{
     talk::{Talk, targets},
     theme::{ActivePalette as _, SEMIBOLD, bot_color},
     time::time_of,
-    ui::{Floating as _, IconName, confirm, icon, moving},
+    ui::{Floating as _, IconName, confirm, icon, menu_icon, moving, prose},
     words::preview,
 };
 
@@ -148,7 +148,7 @@ impl Acts {
         menu.min_w(px(176.))
             .item(
                 PopupMenuItem::new("Reply")
-                    .icon(icon(IconName::Reply))
+                    .icon(menu_icon(IconName::Reply))
                     .on_click(act(Self::reply)),
             )
             .when(!files.is_empty(), |menu| {
@@ -160,7 +160,7 @@ impl Acts {
                     } else {
                         "Download"
                     })
-                    .icon(icon(IconName::Download))
+                    .icon(menu_icon(IconName::Download))
                     .on_click(move |_, _, cx| files::save(&thread, paths.clone(), cx)),
                 )
             })
@@ -168,7 +168,7 @@ impl Acts {
                 let thread = self.talk.id.clone();
                 menu.item(
                     PopupMenuItem::new("Copy image")
-                        .icon(icon(IconName::Copy))
+                        .icon(menu_icon(IconName::Copy))
                         .on_click(move |_, _, cx| copy_picture(&thread, &picture, cx)),
                 )
             })
@@ -180,7 +180,7 @@ impl Acts {
                 let to = targets(&self.talk.id, cx);
                 menu.when(!to.is_empty(), |menu| {
                     menu.submenu_with_icon(
-                        Some(icon(IconName::Forward)),
+                        Some(menu_icon(IconName::Forward)),
                         "Forward",
                         window,
                         cx,
@@ -205,7 +205,7 @@ impl Acts {
                 })
                 .item(
                     PopupMenuItem::new("Copy text")
-                        .icon(icon(IconName::Copy))
+                        .icon(menu_icon(IconName::Copy))
                         .on_click(move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(words.clone()));
                         }),
@@ -216,13 +216,13 @@ impl Acts {
                     .when(message.mine(), |menu| {
                         menu.item(
                             PopupMenuItem::new("Edit")
-                                .icon(icon(IconName::Pencil))
+                                .icon(menu_icon(IconName::Pencil))
                                 .on_click(act(Self::edit)),
                         )
                     })
                     .item(
                         PopupMenuItem::new("Delete")
-                            .icon(icon(IconName::Trash))
+                            .icon(menu_icon(IconName::Trash))
                             .danger()
                             .on_click(act(Self::delete)),
                     )
@@ -234,7 +234,7 @@ impl Acts {
 /// from its text.
 fn set_in(author: impl Into<SharedString>, text: impl IntoElement) -> gpui::Div {
     v_flex()
-        .pl_2()
+        .pl(px(8.))
         .my(px(2.))
         .border_l_2()
         .border_color(white())
@@ -260,7 +260,7 @@ impl Conversation {
             finder.update(cx, |finder, cx| finder.light(&message.id, &state, cx));
         }
         let this = cx.entity().downgrade();
-        with_cards(TextView::new(&state))
+        with_cards(prose(TextView::new(&state)))
             .selectable(true)
             .on_reveal(move |line, _, cx| {
                 this.update(cx, |this, cx| this.bring(line, cx)).ok();
@@ -596,7 +596,10 @@ impl Conversation {
                 .context_menu(move |menu, window, cx| {
                     let (thread, id) = (acts.talk.id.clone(), acts.message.id.clone());
                     let menu = menu.item(PopupMenuItem::element(move |_, _| {
+                        // From where the icons below it are, to as far from the end.
                         h_flex()
+                            .ml(px(-20.))
+                            .mr(px(-6.))
                             .justify_between()
                             .children(REACTIONS.iter().map(|emoji| {
                                 let (thread, id) = (thread.clone(), id.clone());
@@ -614,7 +617,7 @@ impl Conversation {
         };
         v_flex()
             .w_full()
-            .child(h_flex().w_full().items_end().gap_2().map(|line| {
+            .child(h_flex().w_full().items_end().gap(px(8.)).map(|line| {
                 if mine {
                     line.justify_end().child(sent).child(acted)
                 } else {
@@ -625,7 +628,7 @@ impl Conversation {
                 column.child(
                     div()
                         .when(mine, |note| note.text_right())
-                        .px_1()
+                        .px(px(4.))
                         .pt(px(2.))
                         .text_size(px(11.5))
                         .text_color(cx.palette().text_muted)
@@ -653,7 +656,7 @@ impl Conversation {
                     .flex()
                     .items_center()
                     .h(px(24.))
-                    .px_2()
+                    .px(px(8.))
                     .rounded_full()
                     .bg(fill)
                     .cursor_pointer()
@@ -688,7 +691,7 @@ impl Conversation {
         let colors = cx.palette();
         let dot = colors.text_muted;
         h_flex()
-            .gap_2()
+            .gap(px(8.))
             .child(
                 h_flex()
                     .h(px(36.))

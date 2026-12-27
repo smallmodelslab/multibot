@@ -24,14 +24,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::parts::{
-    Doing, Forms, feature_hold, follow, form, headed, input, labeled, on_escape, pick, pick_from,
-    stands, start_in, switch, unfold,
+    Doing, Forms, feature_hold, follow, form, input, labeled, on_escape, pick, pick_from, stands,
+    start_in, switch, unfold,
 };
 use crate::{
     nav::{go, nav},
     store::{self, Key},
     theme::ActivePalette as _,
-    ui::{Held as _, IconName, boxed, icon, icon_button, main_button, quiet_button, row, section},
+    ui::{
+        Held as _, IconName, boxed, headed, icon, icon_button, main_button, quiet_button, row,
+        section,
+    },
 };
 
 const LONGEST_RULE: usize = 1000;
@@ -498,7 +501,7 @@ impl Approvals {
                 ""
             };
             let id = SharedString::from(format!("{}-{}", kind.title(), computer.id));
-            let button = Button::new(id).ghost();
+            let button = Button::new(id);
             let end = may.map(|may| {
                 let computer = computer.clone();
                 pick(

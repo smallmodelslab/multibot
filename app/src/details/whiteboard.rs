@@ -34,6 +34,7 @@ use crate::{
     theme::ActivePalette as _,
     toast,
     ui::{Held as _, IconName, icon, main_button},
+    window::STRIP,
 };
 
 /// How long a change waits to be sent again.
@@ -42,8 +43,7 @@ const RETRY: Duration = Duration::from_secs(5);
 const REDRAW: Duration = Duration::from_millis(300);
 const TALL: f32 = 182.;
 
-/// The window's top strip, and the space kept elsewhere around the open board.
-const TOP: f32 = 42.;
+/// The space kept around the open board below the window's top strip.
 const SIDE: f32 = 40.;
 const BOTTOM: f32 = 24.;
 
@@ -369,7 +369,7 @@ impl Render for Preview {
                 None if self.drawing.is_some() => button,
                 None => button.child(
                     icon(IconName::Pencil)
-                        .size_5()
+                        .size(px(20.))
                         .text_color(colors.text_muted),
                 ),
             })
@@ -417,8 +417,8 @@ fn open(board: Entity<Board>, window: &mut Window, cx: &mut App) {
             .close_button(false)
             .entrance(DialogEntrance::FadeSlide)
             .w(size.width - px(2. * SIDE))
-            .h(size.height - px(TOP + BOTTOM))
-            .margin_top(px(TOP))
+            .h(size.height - STRIP - px(BOTTOM))
+            .margin_top(STRIP)
             .on_ok(|_, _, _| false)
             .content(move |content, _, _| content.size_full().child(stage.clone()))
     });
@@ -437,6 +437,7 @@ impl Render for Stage {
                     .min_h_0()
                     .border_1()
                     .border_color(colors.border)
+                    .rounded(px(12.))
                     .shadow_lg()
                     .child(self.view.clone()),
             )
@@ -444,7 +445,7 @@ impl Render for Stage {
                 // The room around the button is the backdrop's.
                 h_flex()
                     .id("beside")
-                    .pt_5()
+                    .pt(px(20.))
                     .justify_center()
                     .on_click(|_, window, cx| window.close_dialog(cx))
                     .child(

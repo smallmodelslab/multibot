@@ -10,7 +10,7 @@ pub mod look;
 pub mod new_team;
 mod routines;
 mod share;
-pub mod skills;
+mod shared_copy;
 mod team;
 mod webhook;
 pub mod whiteboard;
@@ -18,10 +18,10 @@ pub mod whiteboard;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, ElementId,
-    Entity, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, TextRun, Window,
-    black, div, font, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_base::input::{InputMode, TextareaMode};
 use gpui_component::{
@@ -30,7 +30,6 @@ use gpui_component::{
     h_flex,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::{DropdownMenu as _, PopupMenuItem},
-    tab::{Tab as TabButton, TabBar},
     v_flex,
 };
 use multibot_client::protocol::{RunsOn, Thread, ThreadDetail, Threads};
@@ -46,14 +45,18 @@ use crate::{
     sidebar::{self, remove},
     store::{self, Key},
     talk::{self, Talk, UNNAMED},
-    theme::{ActivePalette as _, DISPLAY, bot_color},
+    theme::{ActivePalette as _, DISPLAY, MEDIUM, bot_focus},
     ui::{
-        Held as _, IconName, boxed, failure, icon_button, muted, quiet_button, red_button, row,
-        section, strong,
+        Held as _, boxed, fade, failure, muted, pill, quiet_button, red_button, row, section,
+        strong,
     },
+    window::STRIP,
 };
 
 pub const WIDTH: f32 = 340.;
+
+/// What stands at its sides.
+pub const SIDE: f32 = 20.;
 
 /// How long what was just gone to is lit.
 const LIT_MS: u64 = 1600;
@@ -90,59 +93,6 @@ fn change(talk: &Talk, change: Value, ahead: impl FnOnce(&mut Thread), cx: &mut 
     sidebar::update(talk, change, cx);
 }
 
-/// A row of a box that opens what it names, all of it lit under the pointer.
-/// What is at its end works on its own.
-fn opening(
-    id: impl Into<ElementId>,
-    title: impl Into<SharedString>,
-    note: Option<AnyElement>,
-    end: Option<AnyElement>,
-    open: impl Fn(&mut Window, &mut App) + 'static,
-    cx: &App,
-) -> AnyElement {
-    let title = title.into();
-    let colors = cx.palette();
-    div()
-        .relative()
-        .child(
-            Button::new(id)
-                .ghost()
-                .w_full()
-                .h(px(if note.is_some() { 52. } else { 38. }))
-                .px_3()
-                .rounded(px(9.))
-                .accessibility_label(title.clone())
-                .child(
-                    v_flex()
-                        .w_full()
-                        .min_w_0()
-                        .items_start()
-                        .when(end.is_some(), |text| text.pr(px(44.)))
-                        .text_size(px(13.))
-                        .line_height(px(18.))
-                        .child(strong(title).w_full().truncate().text_left())
-                        .children(note.map(|note| {
-                            div()
-                                .w_full()
-                                .text_left()
-                                .text_size(px(12.))
-                                .text_color(colors.text_muted)
-                                .child(note)
-                        })),
-                )
-                .on_click(move |_, window, cx| open(window, cx)),
-        )
-        .children(end.map(|end| {
-            h_flex()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right_3()
-                .child(div().id("end").occlude().child(end))
-        }))
-        .into_any_element()
-}
-
 /// Something of a computer's, such as an address or a command.
 fn mono(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
@@ -152,39 +102,33 @@ fn mono(text: impl Into<SharedString>, cx: &App) -> Div {
         .child(text.into())
 }
 
+/// Around what the user writes of a thread.
+pub(super) fn writable(cx: &App) -> Div {
+    let colors = cx.palette();
+    div()
+        .border_1()
+        .border_color(colors.border)
+        .rounded(px(10.))
+        .hover(|field| field.border_color(colors.border_strong))
+}
+
 fn tabs(talk: &Talk) -> Vec<(Tab, &'static str)> {
     match &talk.team {
         None if talk.starts => Vec::new(),
         None => vec![
             (Tab::Computer, "Computer"),
             (Tab::Library, "Library"),
-            (Tab::Details, "Details"),
+            (Tab::Settings, "Settings"),
         ],
         Some(team) if team.gone => Vec::new(),
         Some(team) => {
-            let mut tabs = vec![(Tab::Details, "Details"), (Tab::Library, "Library")];
+            let mut tabs = vec![(Tab::Settings, "Settings"), (Tab::Library, "Library")];
             if team.owned() {
                 tabs.push((Tab::Knowledge, "Knowledge"));
             }
             tabs
         }
     }
-}
-
-/// Whether a title has room on its line: one longer starts at the line's start.
-fn fits(title: &SharedString, window: &Window) -> bool {
-    let run = TextRun {
-        len: title.len(),
-        font: font(DISPLAY),
-        color: black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let line = window
-        .text_system()
-        .shape_line(title.clone(), px(20.), &[run], None);
-    line.width < px(WIDTH - 72.)
 }
 
 fn name(talk: &Talk) -> String {
@@ -353,11 +297,22 @@ impl Details {
         )
     }
 
-    fn face(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Who answers, for one that is someone: the bot itself or a team bot.
+    fn who(&self, cx: &mut Context<Self>) -> Div {
+        let talk = &self.talk;
+        let note = match &talk.team {
+            Some(team) => Some(team.shared_with()),
+            None => store::state(cx).and_then(|state| {
+                let host = talk.host(&state)?;
+                Some(if host.this {
+                    "On this computer".into()
+                } else {
+                    format!("On {}", host.name)
+                })
+            }),
+        };
         let pokes = self.pokes;
-        let face = div()
-            .relative()
-            .child(self.talk.avatar("details-avatar", 72.));
+        let face = div().relative().child(talk.avatar("details-avatar", 72.));
         let face = if pokes == 0 {
             face.into_any_element()
         } else {
@@ -371,97 +326,45 @@ impl Details {
             )
             .into_any_element()
         };
-        Button::new("poke")
-            .ghost()
-            .size(px(80.))
-            .rounded_full()
-            .tooltip(format!("Poke {}", self.talk.name))
-            .accessibility_label(format!("Poke {}", self.talk.name))
-            .child(face)
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.pokes += 1;
-                cx.notify();
-            }))
-    }
-
-    fn head(&self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let colors = cx.palette();
-        let talk = &self.talk;
-        let named = match &talk.team {
-            Some(team) => team.owned(),
-            None => !talk.main && !talk.starts,
-        };
-        let note: Option<SharedString> = if talk.starts {
-            None
-        } else if let Some(working) = &talk.thread.working {
-            Some(working.clone().into())
-        } else if let Some(team) = &talk.team {
-            Some(team.shared_with().into())
-        } else {
-            let state = store::state(cx);
-            let host = state.as_ref().and_then(|state| talk.host(state));
-            host.map(|host| {
-                if host.this {
-                    "On this computer".into()
-                } else {
-                    format!("On {}", host.name).into()
-                }
-            })
-        };
-        let title = if named {
-            h_flex()
-                .w_full()
-                .h(px(32.))
-                .rounded(px(8.))
-                .hover(|field| field.bg(colors.tint(0.06)))
-                .child(
-                    Input::new(&self.title.state)
-                        .aria_label("Name")
-                        .appearance(false)
-                        .px_2()
-                        .when(fits(&self.title.state.read(cx).value(), window), |field| {
-                            field.text_center()
-                        })
-                        .font_family(DISPLAY)
-                        .text_size(px(20.))
-                        .line_height(px(28.)),
-                )
-                .into_any_element()
-        } else {
-            h_flex()
-                .h(px(32.))
-                .max_w_full()
-                .child(
-                    div()
-                        .truncate()
-                        .font_family(DISPLAY)
-                        .text_size(px(20.))
-                        .child(talk.title.clone()),
-                )
-                .into_any_element()
-        };
+        let poke = format!("Poke {}", talk.name);
         v_flex()
             .items_center()
-            .px_6()
-            .child(self.face(cx))
-            .child(div().h_2())
-            .child(title)
-            .children(note.map(|note| {
-                div()
-                    .max_w_full()
-                    .truncate()
-                    .text_color(colors.text_muted)
-                    .child(note)
-            }))
+            .child(
+                Button::new("poke")
+                    .ghost()
+                    .size(px(80.))
+                    .rounded_full()
+                    .tooltip(poke.clone())
+                    .accessibility_label(poke)
+                    .child(face)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.pokes += 1;
+                        cx.notify();
+                    })),
+            )
+            .children(note.map(|note| muted(note, cx).mt(px(8.)).max_w_full().truncate()))
             .children(talk.team.as_ref().map(|team| {
                 quiet_button("share", "Share")
-                    .mt_3()
+                    .mt(px(12.))
                     .on_click({
                         let id = talk.id.clone();
                         move |_, window, cx| share::open(id.clone(), window, cx)
                     })
                     .held(share::hold(team))
             }))
+    }
+
+    /// What it is called, where the user can say.
+    fn called(&self, cx: &App) -> Div {
+        section("Name").child(
+            writable(cx).child(
+                Input::new(&self.title.state)
+                    .aria_label("Name")
+                    .appearance(false)
+                    .px(px(12.))
+                    .h(px(36.)),
+            ),
+        )
     }
 
     /// Where the thread runs: any of the user's servers, or the one they pick,
@@ -501,7 +404,9 @@ impl Details {
         let label = options[shown].1.clone();
         let talk = self.talk.clone();
         let button = Button::new("runs-on")
+            .ghost()
             .small()
+            .mr(px(-9.))
             .max_w(px(180.))
             .accessibility_label(format!("Runs on: {label}"))
             .label(label)
@@ -536,24 +441,18 @@ impl Details {
 
     /// What it is for, as the user writes it.
     fn purpose(&self, cx: &App) -> Div {
-        let colors = cx.palette();
         let hold = self.talk.team.as_ref().and_then(|team| team.away_hold());
         section("Instructions").child(match hold {
             Some(hold) => muted(hold, cx),
-            None => div()
-                .border_1()
-                .border_color(colors.border)
-                .rounded(px(10.))
-                .hover(|field| field.border_color(colors.border_strong))
-                .child(
-                    Textarea::new(&self.instructions.state)
-                        .aria_label("Instructions")
-                        .appearance(false)
-                        .px(px(2.))
-                        .py(px(2.))
-                        .text_size(px(13.))
-                        .line_height(px(20.)),
-                ),
+            None => writable(cx).child(
+                Textarea::new(&self.instructions.state)
+                    .aria_label("Instructions")
+                    .appearance(false)
+                    .px(px(2.))
+                    .py(px(2.))
+                    .text_size(px(13.))
+                    .line_height(px(20.)),
+            ),
         })
     }
 
@@ -616,12 +515,16 @@ impl Details {
                 parts.extend(computer::computer(&talk, cx));
                 parts.extend(computer::commands(detail, cx));
             }
-            Tab::Details => {
+            Tab::Settings => {
+                if talk.team.is_some() || talk.main {
+                    parts.push(self.who(cx).into_any_element());
+                }
                 if talk.team.is_some() {
                     parts.push(self.whiteboard(cx));
                 }
                 let owned = talk.team.as_ref().filter(|team| team.owned());
                 if owned.is_some() || talk.team.is_none() && !talk.main {
+                    parts.push(self.called(cx).into_any_element());
                     parts.push(self.purpose(cx).into_any_element());
                 }
                 if let Some(team) = owned {
@@ -638,7 +541,9 @@ impl Details {
                 }
                 if talk.team.is_none() {
                     parts.extend(self.notifications(cx));
-                    parts.extend(skills::skills(cx).map(IntoElement::into_any_element));
+                    parts.extend(
+                        shared_copy::shared_copy(&talk.id, cx).map(IntoElement::into_any_element),
+                    );
                 } else {
                     parts.extend(computer::commands(detail, cx));
                 }
@@ -655,8 +560,8 @@ impl Render for Details {
         let tabs = tabs(&talk);
         let asked = nav(cx).read(cx).tab;
         let at = tabs.iter().position(|(tab, _)| *tab == asked);
-        // A tab the other kind of bot has shows its details.
-        let at = at.or_else(|| tabs.iter().position(|(tab, _)| *tab == Tab::Details));
+        // A tab the other kind of bot has shows its settings.
+        let at = at.or_else(|| tabs.iter().position(|(tab, _)| *tab == Tab::Settings));
         let detail = at.and_then(|_| store::thread(&talk.id, cx));
         let key = Key::Thread(talk.id.clone());
         let library = at
@@ -675,8 +580,11 @@ impl Render for Details {
             let again = move |_: &mut Window, cx: &mut App| store::refresh(&key, cx);
             parts.push(failure("details-again", why, again, cx).into_any_element());
         }
+        if at.is_none() {
+            parts.push(self.who(cx).into_any_element());
+        }
         // The way out of a team bot, which its owner has for everyone.
-        if talk.team.is_some() && at.is_none_or(|at| tabs[at].0 == Tab::Details) {
+        if talk.team.is_some() && at.is_none_or(|at| tabs[at].0 == Tab::Settings) {
             let says = sidebar::removal(&talk).0;
             let leave = red_button("leave", format!("{says} {}", talk.name), cx)
                 .ml(px(-8.))
@@ -688,58 +596,57 @@ impl Render for Details {
         }
         let reviews = talk.team.as_ref().is_some_and(|team| team.to_review() > 0);
         let bar = at.map(|at| {
-            let shown: Vec<_> = tabs.iter().map(|(tab, _)| *tab).collect();
-            let buttons = tabs.iter().map(|(tab, label)| {
-                TabButton::new()
-                    .label(*label)
-                    .when(*tab == Tab::Knowledge && reviews, |button| {
-                        button.suffix(
-                            div()
-                                .mr_2()
-                                .size(px(6.))
-                                .rounded_full()
-                                .bg(bot_color(talk.hue)),
-                        )
-                    })
-            });
-            h_flex().justify_center().px_6().pt_4().child(
-                TabBar::new("details-tabs")
-                    .segmented()
-                    .selected_index(at)
-                    .children(buttons)
-                    .on_click(move |at, _, cx| {
-                        let tab = shown[*at];
-                        go(cx, |nav| nav.tab = tab);
-                    }),
-            )
+            let shown = tabs[at].0;
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(4.))
+                .px(px(SIDE))
+                .pb(px(12.))
+                .children(tabs.iter().map(|(tab, label)| {
+                    let tab = *tab;
+                    pill(label, tab == shown, cx)
+                        .when(tab == Tab::Knowledge && reviews, |button| {
+                            let news = bot_focus(talk.hue, cx);
+                            button.child(div().size(px(6.)).rounded_full().bg(news))
+                        })
+                        .on_click(move |_, _, cx| go(cx, |nav| nav.tab = tab))
+                }))
         });
         v_flex()
             .size_full()
             .bg(colors.background_1)
-            .relative()
-            .child(div().h(px(10.)).flex_shrink_0())
-            .child(self.head(window, cx).flex_shrink_0())
-            .children(bar.map(|bar| bar.flex_shrink_0()))
-            .child(match library {
-                Some(library) => div().flex_1().min_h_0().child(library).into_any_element(),
-                None => v_flex()
-                    .id("details-scroll")
-                    .track_scroll(&self.scroll)
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .h(STRIP)
+                    .px(px(SIDE))
+                    .font_family(DISPLAY)
+                    .font_weight(MEDIUM)
+                    .text_size(px(14.))
+                    .child("Details"),
+            )
+            .children(bar)
+            .child(
+                div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .px_6()
-                    .pt_5()
-                    .pb_6()
-                    .gap_6()
-                    .children(parts)
-                    .into_any_element(),
-            })
-            .child(
-                div().absolute().top(px(6.)).right(px(8.)).child(
-                    icon_button("close-details", IconName::X, "Close")
-                        .on_click(|_, _, cx| go(cx, |nav| nav.details = false)),
-                ),
+                    .child(match library {
+                        Some(library) => library,
+                        None => v_flex()
+                            .id("details-scroll")
+                            .track_scroll(&self.scroll)
+                            .size_full()
+                            .overflow_y_scroll()
+                            .px(px(SIDE))
+                            .pt(px(8.))
+                            .pb(px(24.))
+                            .gap(px(24.))
+                            .children(parts)
+                            .into_any_element(),
+                    })
+                    // What scrolls goes under the tabs.
+                    .child(fade(false, colors.background_1, 10., 0.)),
             )
     }
 }

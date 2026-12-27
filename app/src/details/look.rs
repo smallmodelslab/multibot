@@ -103,7 +103,7 @@ pub fn wearing(
     });
     h_flex()
         .justify_center()
-        .gap_1()
+        .gap(px(4.))
         .children(cards)
         .into_any_element()
 }

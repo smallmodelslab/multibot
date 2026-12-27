@@ -25,15 +25,16 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::parts::{
-    Doing, Forms, copy, follow, form, headed, hidden, input, labeled, on_escape, pick_from,
-    spinner, stands, start_in, under, written,
+    Doing, Forms, copy, follow, form, hidden, input, labeled, on_escape, pick_from, spinner,
+    stands, start_in, under, written,
 };
 use crate::{
     links::browse,
     store,
     theme::{ActivePalette as _, MEDIUM},
     ui::{
-        Held as _, IconName, boxed, icon, icon_button, main_button, quiet_button, red_button, row,
+        Held as _, IconName, boxed, headed, icon, icon_button, main_button, quiet_button,
+        red_button, row,
     },
 };
 
@@ -192,10 +193,10 @@ impl Render for Account {
         let code = account.pending.clone().map(|pending| {
             let url = pending.url.clone();
             v_flex()
-                .gap_1()
+                .gap(px(4.))
                 .child(
                     h_flex()
-                        .gap_1()
+                        .gap(px(4.))
                         .text_color(colors.text_secondary)
                         .child("Enter this code at")
                         .child(
@@ -212,7 +213,7 @@ impl Render for Account {
                 )
                 .child(
                     h_flex()
-                        .gap_2()
+                        .gap(px(8.))
                         .child(
                             div()
                                 .font_family(mono)
@@ -231,9 +232,9 @@ impl Render for Account {
             |cx| {
                 v_flex()
                     .pl(px(40.))
-                    .pr_3()
+                    .pr(px(12.))
                     .pb(px(10.))
-                    .gap_1()
+                    .gap(px(4.))
                     .children(code)
                     .child(
                         h_flex()
@@ -570,7 +571,7 @@ impl Render for Connect {
             self.kind == "bots",
             |cx| {
                 div()
-                    .pt_2()
+                    .pt(px(8.))
                     .child(labeled("Context window", size, cx))
                     .into_any_element()
             },

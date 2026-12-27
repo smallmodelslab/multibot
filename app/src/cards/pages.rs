@@ -6,7 +6,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, tooltip::Tooltip};
+use gpui_component::{h_flex, tooltip::Tooltip, v_flex};
 use serde::Deserialize;
 
 use super::{CardView, Look, Place};
@@ -74,16 +74,19 @@ impl Look for Page {
             .id("page")
             .gap(px(10.))
             .child(icon(IconName::FileChartColumn).text_color(colors.text_secondary))
-            .child(strong(title).min_w_0())
-            .when(updated, |card| {
-                card.child(
-                    div()
-                        .flex_shrink_0()
-                        .text_size(px(12.))
-                        .text_color(colors.text_muted)
-                        .child("Updated below"),
-                )
-            })
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .child(strong(title).truncate())
+                    .when(updated, |card| {
+                        card.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(colors.text_muted)
+                                .child("Updated below"),
+                        )
+                    }),
+            )
             .map(|card| match why {
                 Some(why) => card
                     .opacity(0.5)

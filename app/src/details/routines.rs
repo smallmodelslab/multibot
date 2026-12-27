@@ -22,10 +22,7 @@ use multibot_client::protocol::{
 };
 use serde_json::{Value, json};
 
-use super::{
-    opening,
-    webhook::{WebhookFields, sender},
-};
+use super::webhook::{WebhookFields, sender};
 use crate::{
     cards,
     nav::go,
@@ -37,8 +34,8 @@ use crate::{
     time::{moment, now},
     toast,
     ui::{
-        Held as _, IconName, boxed, confirm, heading, icon, main_button, muted, quiet_button,
-        red_button, section,
+        Held as _, IconName, boxed, confirm, heading, icon, main_button, menu_icon, muted, opening,
+        quiet_button, red_button, section,
     },
 };
 
@@ -252,13 +249,13 @@ fn actions(
         (IconName::Play, "Resume")
     };
     menu.min_w(px(150.))
-        .item(PopupMenuItem::new(does).icon(icon(name)).on_click({
+        .item(PopupMenuItem::new(does).icon(menu_icon(name)).on_click({
             let (thread, id) = (thread.clone(), routine.id.clone());
             move |_, _, cx| enable(&thread, &id, !on, cx)
         }))
         .item(
             PopupMenuItem::new("Test")
-                .icon(icon(IconName::Zap))
+                .icon(menu_icon(IconName::Zap))
                 .disabled(test_held)
                 .on_click({
                     let (thread, id) = (thread.clone(), routine.id.clone());
@@ -267,7 +264,7 @@ fn actions(
         )
         .item(
             PopupMenuItem::new("Edit")
-                .icon(icon(IconName::Pencil))
+                .icon(menu_icon(IconName::Pencil))
                 .on_click({
                     let routine = routine.clone();
                     move |_, _, cx| edit(&routine, cx)
@@ -486,7 +483,7 @@ impl RoutineView {
                         .child(
                             h_flex()
                                 .justify_between()
-                                .gap_3()
+                                .gap(px(12.))
                                 .child(says)
                                 .child(muted(format!("{by}{}", moment(run.at)), cx)),
                         )
@@ -519,9 +516,10 @@ fn line(mark: impl IntoElement) -> Div {
     h_flex()
         .items_start()
         .gap(px(10.))
-        .px_3()
+        .px(px(12.))
         .py(px(9.))
-        .child(h_flex().h(px(18.)).flex_shrink_0().child(mark))
+        .line_height(px(20.))
+        .child(h_flex().h(px(20.)).flex_shrink_0().child(mark))
 }
 
 impl Render for RoutineView {

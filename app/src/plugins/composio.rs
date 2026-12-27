@@ -18,11 +18,11 @@ use serde_json::{Value, json};
 
 use crate::{
     links::browse,
-    settings::parts::{Doing, follow, headed, hidden, input, labeled, stands},
+    settings::parts::{Doing, follow, hidden, input, labeled, stands},
     store,
     theme::ActivePalette as _,
     toast,
-    ui::{Held as _, boxed, main_button, quiet_button, red_button, row},
+    ui::{Held as _, boxed, headed, main_button, quiet_button, red_button, row},
 };
 
 #[derive(Clone, Deserialize)]
@@ -319,15 +319,16 @@ impl Render for ApiKey {
             );
         let get = quiet_button("get-key", "Get a key")
             .ghost()
+            .mr(px(-8.))
             .on_click(|_, _, cx| browse("https://platform.composio.dev", cx));
         let problem = self.saving.problem.clone();
         let problem = problem.map(|problem| div().text_color(cx.palette().red).child(problem));
         headed("Composio", get).child(
             boxed().child(
                 v_flex()
-                    .px_3()
+                    .px(px(12.))
                     .py(px(10.))
-                    .gap_2()
+                    .gap(px(8.))
                     .child(labeled("API key", field, cx))
                     .children(problem),
             ),

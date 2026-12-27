@@ -37,7 +37,7 @@ pub fn computer(talk: &Talk, cx: &App) -> Option<AnyElement> {
         };
         row(strong(name)).note(model).icon(
             h_flex()
-                .size_4()
+                .size(px(16.))
                 .justify_center()
                 .child(div().size(px(7.)).rounded_full().bg(green)),
         )
@@ -70,7 +70,7 @@ fn screen(talk: &Talk, host: &Host) -> Option<AnyElement> {
     match host.screen.as_deref() {
         Some("ready") if !host.this => {
             let live = screens::live(talk.id.clone(), host.clone());
-            Some(div().p_3().child(live).into_any_element())
+            Some(div().p(px(12.)).child(live).into_any_element())
         }
         Some("blocked") if host.this => Some(
             row.note(if cfg!(target_os = "linux") {

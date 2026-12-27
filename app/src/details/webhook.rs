@@ -6,7 +6,7 @@ use gpui::{
     Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::{
-    button::{Button, ButtonVariants as _},
+    button::Button,
     h_flex,
     input::{InputEvent, InputState},
 };
@@ -166,8 +166,8 @@ impl WebhookFields {
     fn line(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
         h_flex()
             .h(px(42.))
-            .gap_2()
-            .pl_3()
+            .gap(px(8.))
+            .pl(px(12.))
             .pr(px(8.))
             .child(muted(label, cx).w(px(94.)).flex_shrink_0())
             .child(div().flex_1().min_w_0().child(value))
@@ -216,7 +216,7 @@ impl Render for WebhookFields {
             .collect();
         let this = cx.entity();
         let chosen = pick(
-            Button::new("sender").ghost().ml(px(-8.)),
+            Button::new("sender").ml(px(-8.)),
             "Sender",
             options,
             &sender.id,

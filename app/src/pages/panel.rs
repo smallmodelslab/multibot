@@ -32,12 +32,10 @@ use crate::{
     shortcuts::CommentOnPage,
     store,
     talk::{self, Talk},
-    theme::{ActivePalette as _, SEMIBOLD},
+    theme::{ActivePalette as _, DISPLAY, MEDIUM},
     toast,
-    ui::{
-        Floating as _, Held as _, IconName, confirm, failure, icon, icon_button, muted,
-        quiet_button,
-    },
+    ui::{Floating as _, Held as _, IconName, confirm, failure, icon, icon_button, muted},
+    window::STRIP,
 };
 
 const LONGEST_TITLE: usize = 100;
@@ -64,6 +62,8 @@ pub struct Panel {
     setting: Option<&'static str>,
     /// How large the page is, for what is over it.
     room: Bounds<Pixels>,
+    /// How much of its end of the strip the window's own buttons take.
+    pub inset: Pixels,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -163,6 +163,7 @@ impl Panel {
             sharing: false,
             setting: None,
             room: Bounds::default(),
+            inset: px(0.),
             _subscriptions: subscriptions,
         };
         this.take(window, cx);
@@ -609,10 +610,12 @@ impl Panel {
         let there = self.known.is_some();
         let this = cx.entity();
         h_flex()
-            .h(px(44.))
+            .h(STRIP)
             .flex_shrink_0()
-            .gap(px(6.))
-            .px(px(12.))
+            .gap(px(4.))
+            .pl(px(11.))
+            .pr(self.inset)
+            .child(icon_button("close-page", IconName::X, "Close").on_click(|_, _, cx| close(cx)))
             .child(
                 div()
                     .id("title")
@@ -634,8 +637,9 @@ impl Panel {
                                     .small()
                                     .h(px(28.))
                                     .px(px(8.))
-                                    .text_size(px(13.))
-                                    .font_weight(SEMIBOLD)
+                                    .font_family(DISPLAY)
+                                    .font_weight(MEDIUM)
+                                    .text_size(px(14.))
                                     .aria_label("Title")
                                     .disabled(held),
                             ),
@@ -656,7 +660,7 @@ impl Panel {
                     "Comment"
                 };
                 head.child(
-                    quiet_button("comment", label)
+                    icon_button("comment", IconName::MessageSquarePlus, label)
                         .selected(self.commenting)
                         .tooltip_with_action("Comment on a part of the page", &CommentOnPage, None)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_commenting(cx))),
@@ -669,13 +673,12 @@ impl Panel {
                             this.sharing = *open;
                             cx.notify();
                         }))
-                        .trigger(quiet_button("share-button", "Share"))
+                        .trigger(icon_button("share-button", IconName::Share, "Share"))
                         .p(px(4.))
                         .w(px(230.))
                         .content(move |_, _, cx| this.update(cx, |this, cx| this.choices(cx))),
                 )
             })
-            .child(icon_button("close-page", IconName::X, "Close").on_click(|_, _, cx| close(cx)))
     }
 
     /// What the user says of the part they picked, under it.

@@ -109,7 +109,7 @@ fn locked(title: String, kept: Option<String>) -> impl IntoElement {
             .ghost()
             .size(px(18.))
             .rounded(px(5.))
-            .icon(icon(IconName::Lock).size_3())
+            .icon(icon(IconName::Lock).size(px(12.)))
             .accessibility_label(kept.clone())
             .tooltip(kept)
     }))

@@ -12,12 +12,13 @@ mod memory;
 mod models;
 mod order;
 pub mod parts;
+mod skills;
 mod vault;
 
 use gpui::{
     AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
-    linear_color_stop, linear_gradient, px,
+    px,
 };
 use gpui_component::v_flex;
 
@@ -26,7 +27,7 @@ use self::{
     connections::Connections, email::Email, memory::Memory, models::Models, order::Order,
     vault::VaultSettings,
 };
-use crate::{store, theme::ActivePalette as _};
+use crate::{store, theme::ActivePalette as _, ui::fade};
 
 pub struct Settings {
     first: Vec<AnyView>,
@@ -85,7 +86,7 @@ impl Render for Settings {
                             .w_full()
                             .max_w(px(720.))
                             .mx_auto()
-                            .px_6()
+                            .px(px(24.))
                             .pt(px(56.))
                             .pb(px(48.))
                             .gap(px(28.))
@@ -94,24 +95,13 @@ impl Render for Settings {
                                     .iter()
                                     .chain(cloud.then_some(&self.cloud))
                                     .chain(server.then_some(&self.server).into_iter().flatten())
-                                    .chain(&self.last)
                                     .cloned(),
-                            ),
+                            )
+                            .children(skills::skills(cx))
+                            .children(self.last.iter().cloned()),
                     ),
             )
             // What scrolls goes under the window's top.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right(px(12.))
-                    .h(px(56.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(page, 0.4),
-                        linear_color_stop(page.opacity(0.), 1.),
-                    )),
-            )
+            .child(fade(false, page, 56., 0.4))
     }
 }

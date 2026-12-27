@@ -64,8 +64,10 @@ impl Stage {
     /// Presses a button at the first place, and lets go of it at the last.
     async fn press(&self, button: MouseButton, at: &[f32], cx: &mut AsyncApp) -> Result<()> {
         let places: Vec<_> = at
-            .chunks_exact(2)
-            .map(|at| point(px(at[0]), px(at[1])))
+            .as_chunks()
+            .0
+            .iter()
+            .map(|[x, y]| point(px(*x), px(*y)))
             .collect();
         let [first, .., last] = &[places.clone(), places].concat()[..] else {
             bail!("say where");
@@ -133,7 +135,7 @@ impl Stage {
             "details" => {
                 let tab = match rest {
                     "library" => Tab::Library,
-                    "details" => Tab::Details,
+                    "settings" => Tab::Settings,
                     "knowledge" => Tab::Knowledge,
                     _ => Tab::Computer,
                 };

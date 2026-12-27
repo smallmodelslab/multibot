@@ -106,8 +106,10 @@ struct Kept {
 pub struct Pages {
     document: Reading<Rc<Document>>,
     scale: f32,
-    /// Whether it keeps to the width of what it is in.
+    /// Whether it keeps to the room it is in.
     fits: bool,
+    /// Whether that is for a whole page to be in sight, or only its width.
+    whole: bool,
     scroll: ScrollHandle,
     /// The room there was when last painted.
     room: Size<Pixels>,
@@ -121,7 +123,7 @@ pub struct Pages {
 impl Pages {
     /// Reads a Word document: `.docx`, `.docm`, `.dotx` or `.dotm`.
     pub fn word(bytes: impl Into<Arc<[u8]>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        Self::new(bytes.into(), crate::word::read, window, cx)
+        Self::new(bytes.into(), crate::word::read, false, window, cx)
     }
 
     /// Reads slides: `.pptx`, `.pptm`, `.ppsx`, `.ppsm` or `.potx`.
@@ -130,12 +132,13 @@ impl Pages {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(bytes.into(), crate::slides::read, window, cx)
+        Self::new(bytes.into(), crate::slides::read, true, window, cx)
     }
 
     fn new(
         bytes: Arc<[u8]>,
         read: impl FnOnce(Arc<[u8]>, Arc<TextSystem>) -> Result<Document, Unreadable> + Send + 'static,
+        whole: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -155,6 +158,7 @@ impl Pages {
             document: Reading::Under,
             scale: 1.,
             fits: true,
+            whole,
             scroll: ScrollHandle::new(),
             room: Size::default(),
             pictures: Rc::default(),
@@ -189,15 +193,20 @@ impl Pages {
         self.reveal(page, 0., cx);
     }
 
-    /// Back to fitting the width, which it then keeps to.
+    /// Back to fitting the room, which it then keeps to.
     pub fn fit(&mut self, cx: &mut Context<Self>) {
         self.fits = true;
         if let Some(document) = self.document.done().cloned()
             && self.room.width > px(0.)
         {
-            let wide = document.width * document.unit;
-            let scale = ((f32::from(self.room.width) - 2. * EDGE) / wide).clamp(0.1, WIDEST);
-            self.set(scale, None);
+            let part =
+                |room: Pixels, page: f32| (f32::from(room) - 2. * EDGE) / (page * document.unit);
+            let mut scale = part(self.room.width, document.width);
+            if self.whole {
+                let tall = document.pages.iter().map(|page| page.height);
+                scale = scale.min(part(self.room.height, tall.fold(1., f32::max)));
+            }
+            self.set(scale.clamp(0.1, WIDEST), None);
         }
         cx.notify();
     }
@@ -395,7 +404,7 @@ impl Pages {
 }
 
 impl Zoomed for Pages {
-    const HOME: &'static str = "Fit the width";
+    const HOME: &'static str = "Fit";
 
     fn scale(&self) -> f32 {
         self.scale
@@ -520,6 +529,7 @@ impl Render for Pages {
             .size_full()
             .relative()
             .overflow_hidden()
+            .rounded_b(zoom::CORNER)
             .bg(cx.theme().secondary)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(zoom::on_key))
@@ -531,7 +541,7 @@ impl Render for Pages {
                     .inset_0()
                     .child(Scrollbar::new(&self.scroll).axis(ScrollbarAxis::Both)),
             )
-            .child(zoom::controls(self, cx))
+            .child(zoom::controls(self, Vec::new(), cx))
             .into_any_element()
     }
 }

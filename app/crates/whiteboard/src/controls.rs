@@ -74,7 +74,7 @@ const HEADS: [(Option<Arrowhead>, &str); 12] = [
 ];
 
 fn glyph(name: IconName) -> Icon {
-    Icon::new(name).size_4()
+    Icon::new(name).size(px(16.))
 }
 
 /// A button of an icon alone, which its hint names.
@@ -104,7 +104,7 @@ fn held(button: Button, why: Option<&'static str>) -> Button {
 fn floating(cx: &App) -> Div {
     div()
         .occlude()
-        .p_1()
+        .p(px(4.))
         .rounded(px(11.))
         .bg(cx.theme().popover)
         .border_1()
@@ -177,17 +177,17 @@ impl Whiteboard {
         }
         let top = h_flex()
             .absolute()
-            .top_3()
-            .left_3()
-            .right_3()
-            .gap_2()
+            .top(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .gap(px(8.))
             .items_start()
             .justify_between()
             .child(self.main_menu(cx))
             .child(
                 v_flex()
                     .items_center()
-                    .gap_2()
+                    .gap(px(8.))
                     .child(self.toolbar(cx))
                     .children(self.hint().map(|hint| {
                         div()
@@ -200,10 +200,10 @@ impl Whiteboard {
             .child(div().w(px(SIDE + 10.)));
         let bottom = h_flex()
             .absolute()
-            .bottom_3()
-            .left_3()
-            .right_3()
-            .gap_2()
+            .bottom(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .gap(px(8.))
             .child(div().flex_1().child(self.footer(cx)))
             .children(self.editor.is_out_of_view().then(|| {
                 floating(cx).child(
@@ -320,7 +320,7 @@ impl Whiteboard {
         let undo = self.command("undo", glyph(IconName::Undo2), "Undo", Command::Undo, cx);
         let redo = self.command("redo", glyph(IconName::Redo2), "Redo", Command::Redo, cx);
         h_flex()
-            .gap_2()
+            .gap(px(8.))
             .child(
                 floating(cx)
                     .flex()
@@ -548,7 +548,7 @@ impl Whiteboard {
         Popover::new((id, 100usize))
             .anchor(Anchor::LeftCenter)
             .offset(px(12.))
-            .p_2()
+            .p(px(8.))
             .trigger(button)
             .open(self.picker == Some(picker))
             .on_open_change(cx.listener(move |this, open: &bool, window, cx| {
@@ -586,7 +586,7 @@ impl Whiteboard {
             .filter(|shades| shades[0] != shades[1]);
         v_flex()
             .w(px(SIDE * 5. + 8.))
-            .gap_2()
+            .gap(px(8.))
             .child(
                 div()
                     .flex()
@@ -802,7 +802,7 @@ impl Whiteboard {
 
         let panel = floating(cx)
             .id("looks")
-            .p_2()
+            .p(px(8.))
             .max_h_full()
             .overflow_y_scroll()
             .child(
@@ -819,7 +819,7 @@ impl Whiteboard {
             });
         v_flex()
             .absolute()
-            .left_3()
+            .left(px(12.))
             .top(px(60.))
             .bottom(px(60.))
             .child(panel)
@@ -910,7 +910,7 @@ impl Whiteboard {
         h_flex()
             .w_full()
             .h(px(SIDE))
-            .gap_2()
+            .gap(px(8.))
             .px(px(6.))
             .child(
                 div()
@@ -1128,7 +1128,7 @@ impl Whiteboard {
 
 fn heading(text: &'static str) -> Div {
     div()
-        .pb_1()
+        .pb(px(4.))
         .text_size(px(15.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .child(text)
@@ -1156,11 +1156,11 @@ pub fn show_help(window: &mut Window, cx: &mut App) {
                 .gap(px(6.))
                 .text_size(px(13.))
                 .children(rows.iter().map(|(name, keys)| {
-                    h_flex()
-                        .justify_between()
-                        .gap_4()
-                        .child(*name)
-                        .child(h_flex().gap_1().children(keys.iter().map(|keys| key(keys))))
+                    h_flex().justify_between().gap(px(16.)).child(*name).child(
+                        h_flex()
+                            .gap(px(4.))
+                            .children(keys.iter().map(|keys| key(keys))),
+                    )
                 }))
         };
         let (left, right) = HELP.split_at(HELP.len() / 2);
@@ -1170,7 +1170,7 @@ pub fn show_help(window: &mut Window, cx: &mut App) {
             .child(
                 h_flex()
                     .items_start()
-                    .gap_8()
+                    .gap(px(32.))
                     .child(column(left))
                     .child(column(right)),
             )

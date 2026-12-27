@@ -53,7 +53,7 @@ fn suggestion(team: &Team, lesson: &Lesson, cx: &App) -> impl IntoElement + use<
     };
     let id = |does: &str| SharedString::from(format!("{}-{does}", lesson.id));
     v_flex()
-        .px_3()
+        .px(px(12.))
         .py(px(10.))
         .gap(px(6.))
         .child(lesson.text.clone())
@@ -71,15 +71,16 @@ fn learned(team: &Team, lesson: &Lesson) -> impl IntoElement + use<> {
     let (whose, what) = (team.clone(), lesson.clone());
     h_flex()
         .items_start()
-        .gap_2()
-        .pl_3()
+        .gap(px(8.))
+        .pl(px(12.))
         .pr(px(6.))
         .py(px(6.))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .py(px(4.))
+                .py(px(3.))
+                .line_height(px(20.))
                 .child(lesson.text.clone()),
         )
         .child(

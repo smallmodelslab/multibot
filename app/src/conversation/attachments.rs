@@ -24,7 +24,7 @@ use crate::{
     sending::is_pending,
     store,
     theme::{ActivePalette as _, MEDIUM},
-    ui::{IconName, icon},
+    ui::{IconName, icon, menu_icon},
     words::bytes,
 };
 
@@ -69,12 +69,12 @@ fn picture_menu(menu: PopupMenu, thread: &SharedString, file: &Attachment) -> Po
     let (thread, path) = (thread.clone(), file.path.clone());
     menu.item(
         PopupMenuItem::new("Copy image")
-            .icon(icon(IconName::Copy))
+            .icon(menu_icon(IconName::Copy))
             .on_click(move |_, _, cx| library::copy_picture(&from, &copied, cx)),
     )
     .item(
         PopupMenuItem::new("Save image…")
-            .icon(icon(IconName::Download))
+            .icon(menu_icon(IconName::Download))
             .on_click(move |_, _, cx| files::save(&thread, vec![path.clone()], cx)),
     )
 }
@@ -119,7 +119,7 @@ impl Conversation {
             }
         };
         let colors = cx.palette();
-        if file.kind.starts_with("image/") && !matches!(copy, Copy::Failed(_)) {
+        if file.kind.starts_with("image/") && !matches!(copy, Copy::Failed) {
             let (width, height) = picture_size(file);
             let frame = div()
                 .id(id)
@@ -162,7 +162,7 @@ impl Conversation {
             .child(
                 div()
                     .text_color(colors.text_secondary)
-                    .child(icon(icon_of(&file.name, &file.kind)).size_5()),
+                    .child(icon(icon_of(&file.name, &file.kind)).size(px(20.))),
             )
             .child(
                 v_flex()

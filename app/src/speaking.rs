@@ -31,8 +31,9 @@ const HELD: Duration = Duration::from_millis(400);
 const HEARS: &str = "voice:hears";
 
 pub struct Speaking {
-    /// What the thread's voice chats run on, or why it has none.
-    chats: Result<VoiceKind, SharedString>,
+    /// What the thread's voice chats run on, or why there is nothing now; none
+    /// for a team bot, which has no voice chats.
+    chats: Option<Result<VoiceKind, SharedString>>,
     /// The thread whose server writes down what the user dictates, or why none
     /// does.
     hears: Result<SharedString, SharedString>,
@@ -48,7 +49,7 @@ impl Default for Speaking {
     fn default() -> Self {
         let connecting = SharedString::from("Multibot isn't connected.");
         Self {
-            chats: Err(connecting.clone()),
+            chats: Some(Err(connecting.clone())),
             hears: Err(connecting),
             chat: None,
             starting: None,
@@ -58,10 +59,7 @@ impl Default for Speaking {
     }
 }
 
-fn chats(talk: &Talk, host: Option<&Host>) -> Result<VoiceKind, SharedString> {
-    if talk.team.is_some() {
-        return Err("A team bot has no voice chats".into());
-    }
+fn chats(host: Option<&Host>) -> Result<VoiceKind, SharedString> {
     let host = host.ok_or("The computer running this thread can't be reached")?;
     if host.cloud {
         return Err(
@@ -126,7 +124,8 @@ impl Composer {
         let Some(state) = store::state(cx) else {
             return;
         };
-        self.speaking.chats = chats(talk, talk.host(&state));
+        let own = talk.team.is_none();
+        self.speaking.chats = own.then(|| chats(talk.host(&state)));
         // What is said to a team bot, or in a thread that hasn't started, is
         // written down by the server of the bot's main one.
         let main = (talk.team.is_some() || talk.starts)
@@ -162,7 +161,7 @@ impl Composer {
     }
 
     fn call(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(kind) = self.speaking.chats.clone() else {
+        let Some(Ok(kind)) = self.speaking.chats.clone() else {
             return;
         };
         self.stop_dictating(cx);
@@ -301,11 +300,9 @@ impl Composer {
         .detach();
     }
 
-    /// The composer's controls for speaking: to dictate and to start a voice
-    /// chat, or to mute and hang up while there is one.
-    pub fn speech(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Mutes the microphone while there is a voice chat, or else dictates.
+    pub fn microphone(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let round = |button: Button| button.size(px(30.)).rounded(px(15.));
-        let row = h_flex().gap(px(2.));
         if let Some(chat) = self.chat() {
             let muted = chat.read(cx).muted();
             let (mark, label) = if muted {
@@ -313,26 +310,13 @@ impl Composer {
             } else {
                 (IconName::Mic, "Mute")
             };
-            let red = cx.palette().red;
-            return row
-                .child(
-                    round(icon_button("mute", mark, label)).on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            if let Some(chat) = this.chat() {
-                                chat.update(cx, |chat, cx| chat.mute(!muted, cx));
-                            }
-                        },
-                    )),
-                )
-                .child(
-                    round(icon_button("hang-up", IconName::PhoneOff, "Hang up"))
-                        .text_color(red)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(chat) = this.chat().cloned() {
-                                chat.update(cx, |chat, cx| chat.hang_up(cx));
-                            }
-                        })),
-                );
+            return round(icon_button("mute", mark, label)).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(chat) = this.chat() {
+                        chat.update(cx, |chat, cx| chat.mute(!muted, cx));
+                    }
+                },
+            ));
         }
         let listening = self.dictating(cx);
         let writing = self
@@ -356,15 +340,28 @@ impl Composer {
         } else {
             dictate
         };
-        let call = round(icon_button(
-            "voice-chat",
-            IconName::AudioLines,
-            "Start voice chat",
+        dictate.held(self.deaf())
+    }
+
+    pub fn hang_up(&self, cx: &mut Context<Self>) -> Button {
+        icon_button("hang-up", IconName::PhoneOff, "Hang up").on_click(cx.listener(
+            |this, _, _, cx| {
+                if let Some(chat) = this.chat().cloned() {
+                    chat.update(cx, |chat, cx| chat.hang_up(cx));
+                }
+            },
         ))
-        .loading(self.speaking.starting.is_some())
-        .on_click(cx.listener(|this, _, window, cx| this.call(window, cx)));
-        row.child(dictate.held(self.deaf()))
-            .child(call.held(self.speaking.chats.clone().err()))
+    }
+
+    /// Starts a voice chat, where the thread can have one.
+    pub fn start_chat(&self, cx: &mut Context<Self>) -> Option<Button> {
+        let chats = self.speaking.chats.clone()?;
+        Some(
+            icon_button("voice-chat", IconName::AudioLines, "Start voice chat")
+                .loading(self.speaking.starting.is_some())
+                .on_click(cx.listener(|this, _, window, cx| this.call(window, cx)))
+                .held(chats.err()),
+        )
     }
 
     /// How loud the microphone is.

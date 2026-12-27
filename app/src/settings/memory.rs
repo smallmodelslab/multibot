@@ -5,6 +5,7 @@ use gpui::{
     Subscription, Window, div, px,
 };
 use gpui_component::{
+    Sizable as _,
     button::ButtonVariants as _,
     h_flex,
     input::{InputEvent, Textarea, TextareaState},
@@ -113,10 +114,11 @@ impl Render for Memory {
         let ask = bordered().child(
             h_flex()
                 .items_start()
-                .gap_2()
+                .gap(px(8.))
                 .pl(px(10.))
                 .pr(px(4.))
-                .py(px(6.))
+                .py(px(4.))
+                .line_height(px(20.))
                 .child(
                     div()
                         .flex_1()
@@ -124,25 +126,26 @@ impl Render for Memory {
                         .text_color(colors.text_secondary)
                         .child(ASK),
                 )
-                .child(copy("copy-ask", "Copy what to ask", ASK)),
+                .child(
+                    div()
+                        .my(px(-2.))
+                        .child(copy("copy-ask", "Copy what to ask", ASK)),
+                ),
         );
         let answer = bordered().child(
             Textarea::new(&self.answer)
                 .aria_label("Its answer")
                 .appearance(false)
                 .disabled(busy)
-                .px(px(2.))
-                .py(px(2.))
+                .xsmall()
+                .px(px(6.))
+                .py(px(4.))
                 .text_size(px(13.))
                 .line_height(px(20.)),
         );
         let fields = [
-            labeled("Ask it this", ask, cx)
-                .items_start()
-                .into_any_element(),
-            labeled("Its answer", answer, cx)
-                .items_start()
-                .into_any_element(),
+            labeled("Ask it this", ask, cx).into_any_element(),
+            labeled("Its answer", answer, cx).into_any_element(),
         ];
         let buttons = h_flex()
             .gap(px(6.))

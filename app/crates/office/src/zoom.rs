@@ -12,6 +12,10 @@ use gpui_component::{
 };
 
 const STEP: f32 = 1.2;
+/// The corners of the viewer, whose bottom a view fills.
+pub const CORNER: Pixels = px(13.);
+/// The room under what is scrolled that has the buttons, for its end to clear them.
+pub const UNDER: Pixels = px(56.);
 
 pub trait Zoomed: Sized + 'static {
     /// What the button between the others goes back to.
@@ -130,8 +134,27 @@ pub fn on_key<V: Zoomed>(view: &mut V, event: &KeyDownEvent, _: &mut Window, cx:
     cx.notify();
 }
 
-/// The buttons, in the corner of what they are over.
-pub fn controls<V: Zoomed>(view: &V, cx: &mut Context<V>) -> impl IntoElement + use<V> {
+/// What buttons float in.
+fn pill(cx: &App) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(2.))
+        .p(px(3.))
+        .rounded(px(16.))
+        .bg(cx.theme().popover)
+        .border_1()
+        .border_color(cx.theme().border)
+        .shadow_md()
+        .occlude()
+}
+
+/// The buttons, over the bottom of what they are of, with the view's own beside.
+pub fn controls<V: Zoomed>(
+    view: &V,
+    beside: Vec<Button>,
+    cx: &mut Context<V>,
+) -> impl IntoElement + use<V> {
     let icon = |path: &str| {
         Icon::empty().data(
             format!(
@@ -145,6 +168,7 @@ pub fn controls<V: Zoomed>(view: &V, cx: &mut Context<V>) -> impl IntoElement + 
         Button::new(id)
             .ghost()
             .small()
+            .rounded(CORNER)
             .icon(icon(path))
             .accessibility_label(label)
             .on_click(cx.listener(move |view: &mut V, _, _, cx| view.zoom_by(factor, None, cx)))
@@ -157,23 +181,12 @@ pub fn controls<V: Zoomed>(view: &V, cx: &mut Context<V>) -> impl IntoElement + 
     let home = Button::new("zoom-home")
         .ghost()
         .small()
+        .rounded(CORNER)
         .label(format!("{}%", (view.scale() * 100.).round()))
         .tooltip(format!("{}  {keys}", V::HOME))
         .on_click(cx.listener(|view: &mut V, _, _, cx| view.zoom_home(cx)));
-    div()
-        .absolute()
-        .bottom(px(14.))
-        .right(px(18.))
-        .flex()
-        .items_center()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(px(16.))
-        .bg(cx.theme().popover)
-        .border_1()
-        .border_color(cx.theme().border)
-        .shadow_md()
-        .occlude()
+    let zoom = pill(cx)
+        .flex_none()
         .child(button(
             "zoom-out",
             "Zoom out",
@@ -186,5 +199,26 @@ pub fn controls<V: Zoomed>(view: &V, cx: &mut Context<V>) -> impl IntoElement + 
             "Zoom in",
             "<path d=\"M5 12h14M12 5v14\"/>",
             STEP,
-        ))
+        ));
+    let beside = (!beside.is_empty()).then(|| {
+        pill(cx)
+            .id("beside")
+            .min_w_0()
+            .overflow_x_scroll()
+            .children(
+                beside
+                    .into_iter()
+                    .map(|button| button.rounded(CORNER).flex_none()),
+            )
+    });
+    div()
+        .absolute()
+        .bottom(px(14.))
+        .left(px(18.))
+        .right(px(18.))
+        .flex()
+        .gap(px(8.))
+        .children(beside)
+        .child(div().flex_1())
+        .child(zoom)
 }

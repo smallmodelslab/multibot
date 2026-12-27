@@ -17,14 +17,13 @@ use std::{
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Context, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, canvas, div, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, canvas, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
+    Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     menu::{DropdownMenu as _, PopupMenuItem},
-    tab::{Tab as TabButton, TabBar},
     tooltip::Tooltip,
     v_flex,
 };
@@ -40,6 +39,7 @@ use self::{
 };
 use crate::{
     cards::{hold, hosts},
+    details::SIDE,
     files,
     links::browse,
     nav::{go, nav},
@@ -48,7 +48,7 @@ use crate::{
     talk::{Talk, talk, targets},
     theme::ActivePalette as _,
     time::{days_ago, now},
-    ui::{IconName, confirm, icon, icon_button, muted, section},
+    ui::{IconName, confirm, fade, headed, icon, icon_button, menu_icon, muted, pill},
 };
 
 /// How many a heading shows at first, and more at a time.
@@ -464,7 +464,7 @@ impl Library {
                 h_flex()
                     .id(place)
                     .h(px(34.))
-                    .px_2()
+                    .px(px(8.))
                     .gap(px(10.))
                     .rounded(px(8.))
                     .cursor_pointer()
@@ -505,7 +505,7 @@ impl Library {
 /// An entry of a menu, whose hint says why where it can't be used.
 fn entry(label: &'static str, mark: IconName, why: Option<&SharedString>) -> PopupMenuItem {
     let Some(why) = why.cloned() else {
-        return PopupMenuItem::new(label).icon(icon(mark));
+        return PopupMenuItem::new(label).icon(menu_icon(mark));
     };
     PopupMenuItem::element(move |_, _| {
         let why = why.clone();
@@ -515,11 +515,44 @@ fn entry(label: &'static str, mark: IconName, why: Option<&SharedString>) -> Pop
             .child(label)
             .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
     })
-    .icon(icon(mark))
+    .icon(menu_icon(mark))
     .disabled(true)
 }
 
 impl Library {
+    fn show(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        self.filter = filter;
+        self.shown.clear();
+        cx.notify();
+    }
+
+    /// The kinds to pick from in a panel, whose own parts have the row over
+    /// it.
+    fn kinds(
+        there: Vec<(Filter, &'static str)>,
+        filter: Filter,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let shown = there.iter().find(|(each, _)| *each == filter);
+        Button::new("kinds")
+            .ghost()
+            .small()
+            .label(shown.map_or("All", |(_, label)| label))
+            .dropdown_caret(true)
+            .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+                there.iter().fold(menu, |menu, (each, label)| {
+                    let (this, each) = (this.clone(), *each);
+                    menu.item(PopupMenuItem::new(*label).checked(each == filter).on_click(
+                        move |_, _, cx| {
+                            this.update(cx, |this, cx| this.show(each, cx)).ok();
+                        },
+                    ))
+                })
+            })
+            .into_any_element()
+    }
+
     /// What it shows, under its filters.
     fn list(&mut self, held: Vec<Held>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut all: Vec<Listed> = Vec::new();
@@ -592,28 +625,19 @@ impl Library {
             groups[place].1.push(each);
         }
         let mut parts = Vec::new();
-        if there.len() > 2 {
-            let at = there.iter().position(|(each, _)| *each == filter);
-            let shown: Vec<_> = there.iter().map(|(filter, _)| *filter).collect();
+        let mut kinds = None;
+        if there.len() > 2 && self.thread.is_none() {
             parts.push(
                 h_flex()
-                    .child(
-                        TabBar::new("library-filters")
-                            .segmented()
-                            .selected_index(at.unwrap_or(0))
-                            .children(
-                                there
-                                    .iter()
-                                    .map(|(_, label)| TabButton::new().label(*label)),
-                            )
-                            .on_click(cx.listener(move |this, at: &usize, _, cx| {
-                                this.filter = shown[*at];
-                                this.shown.clear();
-                                cx.notify();
-                            })),
-                    )
+                    .gap(px(4.))
+                    .children(there.into_iter().map(|(each, label)| {
+                        pill(label, each == filter, cx)
+                            .on_click(cx.listener(move |this, _, _, cx| this.show(each, cx)))
+                    }))
                     .into_any_element(),
             );
+        } else if there.len() > 2 {
+            kinds = Some(Self::kinds(there, filter, cx));
         }
         for (title, items) in groups {
             if items.is_empty() {
@@ -635,15 +659,15 @@ impl Library {
                 .map(|(item, from, pinned)| self.row(item, &held[*from].talk, *pinned, &media, cx))
                 .collect();
             parts.push(
-                section(title)
+                headed(title, div().children(kinds.take()))
                     .child(v_flex().children(rows))
                     .when(items.len() > shown, |group| {
                         group.child(
                             h_flex().child(
                                 Button::new(title)
                                     .ghost()
-                                    .ml_neg_2()
-                                    .px_2()
+                                    .ml(px(-8.))
+                                    .px(px(8.))
                                     .h(px(28.))
                                     .label("Show more")
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -676,7 +700,14 @@ impl Render for Library {
             .track_scroll(&self.scroll);
         if !page {
             return scrolled
-                .child(v_flex().px_6().pt_5().pb_6().gap_6().children(parts))
+                .child(
+                    v_flex()
+                        .px(px(SIDE))
+                        .pt(px(8.))
+                        .pb(px(24.))
+                        .gap(px(24.))
+                        .children(parts),
+                )
                 .into_any_element();
         }
         let back = colors.background_0;
@@ -690,7 +721,7 @@ impl Render for Library {
                         .w_full()
                         .max_w(px(720.))
                         .mx_auto()
-                        .px_6()
+                        .px(px(24.))
                         .pt(px(56.))
                         .pb(px(48.))
                         .gap(px(28.))
@@ -698,19 +729,7 @@ impl Render for Library {
                 ),
             )
             // What scrolls goes under the window's top.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right(px(12.))
-                    .h(px(56.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(back, 0.4),
-                        linear_color_stop(back.opacity(0.), 1.),
-                    )),
-            )
+            .child(fade(false, back, 56., 0.4))
             .into_any_element()
     }
 }

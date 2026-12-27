@@ -108,7 +108,7 @@ impl Join {
 impl Render for Join {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         v_flex()
-            .gap_2()
+            .gap(px(8.))
             .child(input(&self.link, "Invitation link", self.doing.busy))
             .children(
                 self.doing

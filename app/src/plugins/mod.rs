@@ -12,8 +12,7 @@ use std::{collections::HashMap, time::Duration};
 use gpui::{
     AnyElement, AppContext as _, Context, ElementId, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px,
+    Styled as _, Subscription, Window, div, point, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -37,7 +36,7 @@ use crate::{
     settings::parts::{Forms, written},
     store,
     theme::ActivePalette as _,
-    ui::{IconName, boxed, icon, icon_button, muted},
+    ui::{IconName, boxed, fade, icon, icon_button, muted},
 };
 
 /// The least a tile is wide, and what is between them.
@@ -362,7 +361,7 @@ impl Render for Plugins {
         }
         let (_, form) = self.forms.of("adding", window, cx);
         let head = h_flex()
-            .gap_2()
+            .gap(px(8.))
             .child(
                 h_flex()
                     .flex_1()
@@ -412,37 +411,25 @@ impl Render for Plugins {
                             .w_full()
                             .max_w(px(WIDEST))
                             .mx_auto()
-                            .px_6()
+                            .px(px(24.))
                             .pt(px(56.))
                             .pb(px(48.))
                             .child(head)
-                            .children(form.map(|form| div().pt_3().child(boxed().child(form))))
+                            .children(form.map(|form| div().pt(px(12.)).child(boxed().child(form))))
                             .child(
                                 div()
-                                    .pt_3()
+                                    .pt(px(12.))
                                     .grid()
                                     .grid_cols(self.columns())
                                     .items_start()
                                     .gap(px(GAP))
                                     .children(tiles),
                             )
-                            .children(notes.into_iter().map(|note| note.px(px(10.)).pt_2()))
+                            .children(notes.into_iter().map(|note| note.px(px(10.)).pt(px(8.))))
                             .child(div().pt(px(28.)).child(self.key.clone())),
                     ),
             )
             // What scrolls goes under the window's top.
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right(px(12.))
-                    .h(px(56.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(page, 0.4),
-                        linear_color_stop(page.opacity(0.), 1.),
-                    )),
-            )
+            .child(fade(false, page, 56., 0.4))
     }
 }

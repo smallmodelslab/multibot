@@ -11,7 +11,7 @@ fn drawn(width: f64, body: &str) -> Icon {
     let svg = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="black" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
     );
-    Icon::empty().data(svg.as_bytes()).size_5()
+    Icon::empty().data(svg.as_bytes()).size(gpui::px(20.))
 }
 
 pub fn fill(style: FillStyle) -> Icon {
