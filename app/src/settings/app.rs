@@ -81,16 +81,18 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
             window.refresh();
         },
     );
-    let runtime = store::runtime_hint(cx).map(|hint| {
-        let action = store::runtime_switch(cx);
-        let note = if action.is_some() {
-            "Changes the runtime shared by Multibot and Multiwork on this computer.".into()
-        } else {
-            hint
+    let runtime = store::runtime_update(cx).map(|status| {
+        let title = "Multibot runtime";
+        let runtime = match status {
+            store::RuntimeUpdate::Progress(note) => row(stands(title, note, None, cx)),
+            store::RuntimeUpdate::Failed(problem) => row(stands(title, "", Some(&problem), cx)),
+            store::RuntimeUpdate::Switch { from, to } => {
+                let note =
+                    format!("Switching from {from} also affects Multiwork on this computer.");
+                row(stands(title, note, None, cx)).child(runtime_button(to))
+            }
         };
-        row(stands("Multibot runtime", note, None, cx)).children(action.map(|label| {
-            quiet_button("switch-runtime", label).on_click(|_, _, cx| store::switch_runtime(cx))
-        }))
+        runtime.icon(icon(IconName::Server))
     });
     boxed()
         .child(release(cx))
@@ -100,6 +102,11 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
                 .child(followed),
         )
         .children(runtime)
+}
+
+pub(crate) fn runtime_button(channel: &str) -> Button {
+    quiet_button("switch-runtime", format!("Use {channel} runtime"))
+        .on_click(|_, _, cx| store::switch_runtime(cx))
 }
 
 impl Render for AppSettings {

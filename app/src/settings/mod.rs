@@ -15,7 +15,7 @@ pub mod parts;
 mod skills;
 mod vault;
 
-pub(crate) use app::update_controls;
+pub(crate) use app::{runtime_button, update_controls};
 
 use gpui::{
     AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,

@@ -270,6 +270,7 @@ pub async fn catch_up(
     {
         return Ok(CatchUp::AnotherChannel { from, to });
     }
+    progress(Progress::Updating);
     let release = published(PRODUCT, &version).await?;
     install(&release, true, true, &progress).await?;
     Ok(CatchUp::Staged)

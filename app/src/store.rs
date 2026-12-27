@@ -155,8 +155,7 @@ pub struct Store {
     following: Task<()>,
     /// One task for the whole app, including across reconnects.
     staging: Option<Task<()>>,
-    runtime_hint: Option<SharedString>,
-    runtime_switch: Option<SharedString>,
+    runtime_update: Option<RuntimeUpdate>,
 }
 
 /// The connection there is now, for what outlives one of them.
@@ -189,8 +188,7 @@ pub fn init(cx: &mut App) {
         entries: HashMap::new(),
         following: Store::follow(cx),
         staging: None,
-        runtime_hint: None,
-        runtime_switch: None,
+        runtime_update: None,
     });
     cx.set_global(Handle(store));
 }
@@ -214,23 +212,41 @@ pub fn state(cx: &App) -> Option<Rc<RuntimeState>> {
     store(cx).read(cx).state.clone()
 }
 
+#[derive(Clone)]
+pub enum RuntimeUpdate {
+    Progress(SharedString),
+    Failed(SharedString),
+    Switch {
+        from: &'static str,
+        to: &'static str,
+    },
+}
+
+pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
+    store(cx).read(cx).runtime_update.clone()
+}
+
 /// Why an action requiring a newer local runtime is still waiting.
 pub fn runtime_hint(cx: &App) -> Option<SharedString> {
-    store(cx).read(cx).runtime_hint.clone()
+    runtime_update(cx).map(|status| match status {
+        RuntimeUpdate::Progress(note) | RuntimeUpdate::Failed(note) => note,
+        RuntimeUpdate::Switch { from, to } => {
+            format!("To switch from {from}, choose “Use {to} runtime” in Settings → Updates.")
+                .into()
+        }
+    })
 }
 
 /// A managed runtime can be shared with Multiwork. Only change its channel
 /// when the user chooses the offered update for this particular release.
-pub fn runtime_switch(cx: &App) -> Option<SharedString> {
-    store(cx).read(cx).runtime_switch.clone()
-}
-
 pub fn switch_runtime(cx: &mut App) {
     store(cx).update(cx, |this, cx| {
         if let Some(connection) = &this.connection
-            && this.runtime_switch.take().is_some()
+            && matches!(this.runtime_update, Some(RuntimeUpdate::Switch { .. }))
         {
+            this.runtime_update = None;
             this.stage_runtime(Some(connection.runtime.version.clone()), cx);
+            cx.notify();
         }
     });
 }
@@ -462,13 +478,12 @@ impl Store {
     }
 
     fn connect(&mut self, connection: Option<Connection>) {
-        self.runtime_switch = None;
         if self.staging.is_none()
             || connection
                 .as_ref()
                 .is_some_and(|c| c.runtime.version == updates::VERSION)
         {
-            self.runtime_hint = None;
+            self.runtime_update = None;
         }
         *self.link.0.lock().unwrap() = connection.clone();
         self.connection = connection;
@@ -493,8 +508,6 @@ impl Store {
                     if running == updates::VERSION {
                         return None;
                     }
-                    this.runtime_hint = Some("Checking for a compatible Multibot runtime…".into());
-                    cx.notify();
                     Some((running, options(cx)))
                 }) else {
                     break;
@@ -518,12 +531,13 @@ impl Store {
                             last = Some(percent);
                             format!("Downloading the Multibot runtime… {percent}%").into()
                         }
+                        Progress::Updating => "Checking for a compatible Multibot runtime…".into(),
                         Progress::Installing => "Installing the Multibot runtime…".into(),
                         _ => continue,
                     };
                     this.update(cx, |this, cx| {
                         if this.connection.as_ref().is_some_and(|c| c.runtime.version == running) {
-                            this.runtime_hint = Some(hint);
+                            this.runtime_update = Some(RuntimeUpdate::Progress(hint));
                             cx.notify();
                         }
                     }).ok();
@@ -538,15 +552,12 @@ impl Store {
                     cx.notify();
                     match result {
                         Ok(outcome) => {
-                            this.runtime_hint = match outcome {
+                            this.runtime_update = match outcome {
                                 CatchUp::Current => None,
-                                CatchUp::Unmanaged => Some("Update the runtime you use, then reopen Multibot.".into()),
-                                CatchUp::AnotherChannel { from, to } => {
-                                    this.runtime_switch = Some(format!("Use {to} runtime").into());
-                                    Some(format!("To switch from {from}, choose “Use {to} runtime” in Settings → Updates.").into())
-                                }
-                                CatchUp::Rejected => Some("This runtime couldn’t start. Install a newer Multibot release.".into()),
-                                CatchUp::Staged => Some("Multibot will finish updating once all threads are idle.".into()),
+                                CatchUp::Unmanaged => Some(RuntimeUpdate::Failed("Update the runtime you use, then reopen Multibot.".into())),
+                                CatchUp::AnotherChannel { from, to } => Some(RuntimeUpdate::Switch { from, to }),
+                                CatchUp::Rejected => Some(RuntimeUpdate::Failed("This runtime couldn't start. Install a newer Multibot release.".into())),
+                                CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
                             };
                             None
                         }
@@ -557,15 +568,15 @@ impl Store {
                                 json!({ "error": format!("{error:#}") }),
                             );
                             if !install::interrupted(&error) {
-                                this.runtime_hint = Some("Couldn’t install the runtime. Check for a newer Multibot release.".into());
+                                this.runtime_update = Some(RuntimeUpdate::Failed("Couldn't install the runtime. Check for a newer Multibot release.".into()));
                                 return None;
                             }
                             let delay = backoff.next();
-                            this.runtime_hint = Some(if delay.is_some() {
+                            this.runtime_update = Some(RuntimeUpdate::Failed(if delay.is_some() {
                                 "Download interrupted. Multibot will try again automatically."
                             } else {
                                 "Download failed. Check your connection. Multibot will retry when it reconnects or reopens."
-                            }.into());
+                            }.into()));
                             delay
                         }
                     }
