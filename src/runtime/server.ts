@@ -60,7 +60,7 @@ import {
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
-import { Multiwork } from "./multiwork";
+import { linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
 import { features } from "./features/index";
@@ -553,7 +553,11 @@ export const serve = async (again: string[]) => {
   );
   const multiwork = new Multiwork(join(home, "multiwork.json"), {
     computerName: name,
-    onChange: () => void pushState(),
+    // The main thread goes to a computer that is linked.
+    onChange: () => {
+      hostChanged();
+      threads?.serversChanged();
+    },
     openUrl,
   });
   // This computer's Chrome, which its threads use when this is a server.
@@ -581,7 +585,11 @@ export const serve = async (again: string[]) => {
           (entry !== "chatgpt" || chatgptIn) && (entry !== "grok" || grokIn),
       );
     return {
-      can: voice.hears() ? [...canDo, hearsName] : canDo,
+      can: [
+        ...canDo,
+        ...(voice.hears() ? [hearsName] : []),
+        ...(multiwork.state().linked ? [linkedName] : []),
+      ],
       id: hostId,
       model:
         first === "chatgpt"

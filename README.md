@@ -253,25 +253,26 @@ detail:
   `ARCHITECTURE.md`, "Bots"). A server is linked to the user's account through
   OAuth with PKCE, which Multiwork's desktop or Multibot's settings start and
   the user allows in their browser; it is linked once Multiwork has taken its
-  bot, and names the account. While linked it publishes the bot every 100
-  seconds, with a hook at the relay and a Standard Webhooks secret, kept with the
-  main thread so every server that writes it publishes the same, and withdraws
-  them when unlinked. Threads that were bots of their own keep their hooks, for
-  what the relay still holds for them. Multiwork wakes the main thread with a
-  signed request to its hook, about an email the bot is asked about, mail it
-  watches, a pipeline's step, a question answered or the coding agents it
-  started in Multifactory having stopped; the runtime checks the signature again
-  and that the wake is from the linked account, and takes it in the same write
-  as the thread's inbox, once, to run alone. The bot reaches Multiwork's tools
-  from any thread, each call of such a run naming the wake it answers, so that
-  Multiwork wakes it again in the same conversation for what the run asked the
-  user or started in Multifactory. What it answers is kept with the wake and
-  sent as mail into that conversation, again until Multiwork has it, by a server
-  linked to that account, not to the thread. A text the bot writes for the user
-  to send while it answers one keeps that account and that mail: the runtime
-  shows it there, who it is to and what it says, and tells what became of it, in
-  a call Multiwork's catalog leaves out so no bot is given it
-  (`publish_drafts`). A run that wrote one and ends with no reply is answered
+  bot, and names the account. The main thread goes to a linked server while one
+  is online, unless the user has it run on another, and that server publishes
+  the bot every 100 seconds, with a hook at the relay and a Standard Webhooks
+  secret, kept with the main thread so every server that writes it publishes the
+  same, and withdraws them when unlinked. Threads that were bots of their own
+  keep their hooks, for what the relay still holds for them. Multiwork wakes the
+  main thread with a signed request to its hook, about an email the bot is asked
+  about, mail it watches, a pipeline's step, a question answered or the coding
+  agents it started in Multifactory having stopped; the runtime checks the
+  signature again and that the wake is from the linked account, and takes it in
+  the same write as the thread's inbox, once, to run alone. The bot reaches
+  Multiwork's tools from any thread, each call of such a run naming the wake it
+  answers, so that Multiwork wakes it again in the same conversation for what
+  the run asked the user or started in Multifactory. What it answers is kept
+  with the wake and sent as mail into that conversation, again until Multiwork
+  has it, by a server linked to that account, not to the thread. A text the bot
+  writes for the user to send while it answers one keeps that account and that
+  mail: the runtime shows it there, who it is to and what it says, and tells
+  what became of it, in a call Multiwork's catalog leaves out so no bot is given
+  it (`publish_drafts`). A run that wrote one and ends with no reply is answered
   for in the runtime's words. Texts written in a thread or by a routine here
   never leave the user's computers.
 - **The whiteboard** each thread shares with the user keeps

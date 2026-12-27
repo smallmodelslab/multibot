@@ -77,6 +77,9 @@ const maxShown = 1000;
 const shown = (text: string) =>
   text.length > maxShown ? `${text.slice(0, maxShown - 1)}…` : text;
 
+// What a computer linked to Multiwork says it can do (`Host.can`).
+export const linkedName = "multiwork";
+
 // The bots this server writes, each with its hook, made the first time; the
 // hooks it listens to, which are also those of the threads that were bots of
 // their own, as the relay may still hold wakes for them; a thread's hook,
@@ -719,14 +722,16 @@ export class Multiwork {
       // Not JSON: the email stays as it was.
     }
     const email = account?.id === saved.user ? account.email : saved.email;
-    const changed =
-      !saved.published || email !== saved.email || this.publishError;
+    const first = !saved.published;
+    const changed = first || email !== saved.email || this.publishError;
     saved.published = true;
     saved.email = email;
     this.publishError = null;
     if (!changed) return;
     await this.write();
     this.options.onChange();
+    // The bot's main thread comes to a computer once that is linked.
+    if (first) this.changed();
   }
 
   // A wake from the relay, checked again, for the account this computer

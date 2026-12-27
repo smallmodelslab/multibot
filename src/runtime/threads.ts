@@ -104,7 +104,12 @@ import {
   type Identity,
 } from "./identity";
 import type { Imessage } from "./imessage";
-import type { MailDraft, Multiwork, RosterBot } from "./multiwork";
+import {
+  linkedName,
+  type MailDraft,
+  type Multiwork,
+  type RosterBot,
+} from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
 import { absent, deleted, type Replica } from "./replica";
@@ -1814,8 +1819,9 @@ export class Threads {
   }
 
   // The server that writes a thread now: the one holding it, else the one the
-  // user has it run on, else one of the user's
-  // computers, Multibot Cloud writing it only while none is online.
+  // user has it run on, else one of the user's computers, Multibot Cloud writing
+  // it only while none is online. The main one goes to a computer linked to
+  // Multiwork, which reaches the bot there alone.
   writer(threadId: string) {
     const servers = this.options.servers();
     const thread = this.threads.get(threadId);
@@ -1825,7 +1831,13 @@ export class Threads {
     if (held) return held;
     const pin = online(thread?.saved.runsOn?.id);
     if (pin) return pin;
-    return picked(threadId, servers) ?? this.options.hostId;
+    const linked =
+      threadId === this.main()
+        ? servers.filter(({ can }) => can.includes(linkedName))
+        : [];
+    return (
+      picked(threadId, linked.length ? linked : servers) ?? this.options.hostId
+    );
   }
 
   // Whether this server is the one that does what one alone should for a

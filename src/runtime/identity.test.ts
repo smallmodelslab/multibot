@@ -149,18 +149,30 @@ test("a server that was off brings back nothing the user changed or forgot since
     Object.fromEntries(
       paths.map((path) => [path, { mtime: at, size: 1, v: [at, "one"] }]),
     );
+  const cat = { ...bot, createdAt: 3, id: "cat" };
   const fact = { kind: "fact", text: "The gate's code is 12." };
+  // Two has yet to hear that Ada is Ava now, what she forgot, that the user
+  // deleted Bob and picked Cat as their primary bot, whose bot she is no more.
   await write(dirs[0]!, {
     "ada/.versions.json": kept(5, "bot.json", "memory.json"),
-    "ada/bot.json": { ...bot, name: "Ava" },
-    "ada/memory.json": [{ at: 5, gone: true, id: "code" }],
-    "shared/.versions.json": kept(5, "memory.json"),
+    "ada/bot.json": { ...bot, instructions: "Be brief.", name: "Ava" },
+    "ada/memory.json": [
+      { at: 5, gone: true, id: "code" },
+      { at: 5, id: "train", kind: "rule", text: "Go by train." },
+    ],
+    "cat/.versions.json": kept(5, "bot.json"),
+    "cat/bot.json": { ...cat, name: "Cat" },
+    "shared/.versions.json": kept(5, "memory.json", "primary.json"),
     "shared/memory.json": [{ at: 5, gone: true, id: "bob" }],
+    "shared/primary.json": { botId: "cat" },
   });
   await write(dirs[1]!, {
     "ada/.versions.json": kept(2, "bot.json", "memory.json"),
     "ada/bot.json": { ...bot, name: "Ada" },
-    "ada/memory.json": [{ ...fact, at: 2, id: "code" }],
+    "ada/memory.json": [
+      { ...fact, at: 2, id: "code" },
+      { at: 2, id: "train", kind: "rule", text: "Go by bus." },
+    ],
     "bob/bot.json": { ...bot, createdAt: 2, id: "bob", name: "Bob" },
     "bob/memory.json": [{ ...fact, at: 2, id: "his" }],
   });
@@ -192,13 +204,20 @@ test("a server that was off brings back nothing the user changed or forgot since
     online = true;
     await one.replica.meet("two");
     await two.replica.meet("one");
-    for (const { threads } of all.values())
-      assert.equal(
-        (await threads.handle({ type: "threads.list" })).bot.name,
-        "Ava",
+    for (const { threads } of all.values()) {
+      const { bot: now, threads: its } = await threads.handle({
+        type: "threads.list",
+      });
+      const ada = its.find(({ id }) => id === "ada")!;
+      assert.deepEqual(
+        [now.name, ada.title, ada.instructions],
+        ["Cat", "Ava", "Be brief."],
       );
-    for (const dir of dirs)
-      assert.ok(!(await remembered(dir)).includes("gate"), dir);
+    }
+    for (const dir of dirs) {
+      const kept = await remembered(dir);
+      assert.ok(!kept.includes("gate") && !kept.includes("bus"), kept);
+    }
   } finally {
     await one.threads.close();
     await two.threads.close();

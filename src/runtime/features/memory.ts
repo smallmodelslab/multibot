@@ -23,6 +23,9 @@ type Memory = {
   day?: string;
   // The thread it was saved in.
   by?: string;
+  // It holds there alone, as what the thread's bot was told to do while the user
+  // had several.
+  there?: true;
 };
 // What `memory.json` holds. One forgotten leaves only that it was, so that
 // another server's older copy doesn't bring it back, and the thread it was
@@ -37,13 +40,29 @@ const read = async (kept: Store) =>
     (entry): entry is Memory => !("gone" in entry),
   );
 
-const held = (host: FeatureHost) => read(host.shared);
+// What the bot remembers, with where what holds in one thread alone does: the
+// main one's holds everywhere, and a deleted one's nowhere.
+const held = async (host: FeatureHost) => {
+  const main = host.threads.main();
+  const titles = new Map(
+    host.threads.list().map(({ id, title }) => [id, title]),
+  );
+  return (await read(host.shared)).flatMap((memory) => {
+    if (!memory.there || memory.by === main) return [memory];
+    const title = titles.get(memory.by!);
+    if (title === undefined) return [];
+    return [{ ...memory, text: `In “${title ?? "a thread"}”: ${memory.text}` }];
+  });
+};
 
-// What was saved in one thread for that thread alone, saying so.
-const inThread = (memory: Memory, title: string | null): Memory =>
-  title && (memory.kind === "rule" || memory.kind === "preference")
-    ? { ...memory, text: `In “${title}”: ${memory.text}` }
-    : memory;
+// What a bot of several remembered, as its thread's.
+const ofThread = (memory: Memory, by: string): Memory => ({
+  ...memory,
+  by,
+  ...((memory.kind === "rule" || memory.kind === "preference") && {
+    there: true,
+  }),
+});
 
 // What each bot of the user's remembered alone, or forgot, kept with its thread
 // since they are one, joins what all threads share, in place of what is older
@@ -51,16 +70,12 @@ const inThread = (memory: Memory, title: string | null): Memory =>
 // one moved from its own to there, who the user is, stays. Every server finds
 // the same.
 const gather = async (host: FeatureHost) => {
-  const main = host.threads.main();
   const own: Kept[] = [];
-  for (const { id, title } of host.threads.list())
+  for (const { id } of host.threads.list())
     own.push(
-      ...(await host.thread(id).read<Kept[]>(file, [])).map((entry) => ({
-        ...("gone" in entry
-          ? entry
-          : inThread(entry, id === main ? null : title)),
-        by: id,
-      })),
+      ...(await host.thread(id).read<Kept[]>(file, [])).map((entry) =>
+        "gone" in entry ? { ...entry, by: id } : ofThread(entry, id),
+      ),
     );
   if (!own.length) return;
   const lacking = (all: Kept[]) => {
@@ -368,7 +383,6 @@ export const memory = defineFeature({
         const unread = Number.isNaN(at);
         return {
           at: unread ? now : Math.min(at, now),
-          by: threadId,
           ...(kind === "log" &&
             createdAt &&
             !unread && {
@@ -389,7 +403,7 @@ export const memory = defineFeature({
     if (brought.length)
       await host.shared.update<Kept[]>(file, [], (all) => [
         ...all,
-        ...brought.map((memory) => inThread(memory, recipe.profile.name)),
+        ...brought.map((memory) => ofThread(memory, threadId)),
       ]);
   },
   // Each memory as it was last saved or forgotten, on either server.

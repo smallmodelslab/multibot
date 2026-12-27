@@ -13,8 +13,8 @@ export type Identity = Bot & {
   at: number;
   // When the user picked that as their primary bot, or 0.
   picked: number;
-  // What the bots of servers that had yet to meet went by, by their main
-  // threads, which are threads like any other since, each with when it changed.
+  // What the user's other bots went by, by the threads that are theirs since,
+  // each with when it changed.
   former: {
     [threadId: string]: Pick<Bot, "instructions" | "name"> & { at: number };
   };
@@ -50,18 +50,24 @@ export const identityOf = (
   bots: BotBefore[],
   primary: { botId: string | null; at: number },
 ): Identity => {
-  const [bot] = bots.toSorted(
+  const [bot, ...others] = bots.toSorted(
     (a, b) =>
       Number(b.id === primary.botId) - Number(a.id === primary.botId) ||
       a.createdAt - b.createdAt ||
       a.id.localeCompare(b.id),
-  ) as [BotBefore];
+  ) as [BotBefore, ...BotBefore[]];
   return {
     ...newIdentity(bot),
     accessories: accessoriesSchema.parse(
       bot.accessories ?? defaultAccessories(bot.id),
     ),
     at: bot.at,
+    former: Object.fromEntries(
+      others.map(({ at, id, instructions, name }) => [
+        id,
+        { at, instructions, name },
+      ]),
+    ),
     hue: bot.hue,
     instructions: bot.instructions,
     name: bot.name,
