@@ -91,7 +91,9 @@ test(
     const page = createServer((_request, response) => {
       response.writeHead(up ? 200 : 503, { "content-type": "text/html" });
       response.end(
-        `<head><title>Shop</title><script>let a = 1 < 2</script></head><p>Viewed ${Math.random()}</p><b class="price"><svg><path d="M0 0"/></svg>$${price} &amp; up</b>`,
+        `<head><title>Shop</title><script>let a = 1 < 2</script>
+         <ul><li class="price"><svg><path d="M0 0"/></svg>$${price} &amp; up
+         <li class="price">$40 delivered<li>Viewed ${Math.random()}</ul>`,
       );
     });
     await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
@@ -113,7 +115,7 @@ test(
           {
             kind: "watch",
             spec: {
-              source: { kind: "page", selector: ".price", url },
+              source: { kind: "page", selector: "ul > li.price", url },
               what: "a price change in the shop",
             },
           },
@@ -135,7 +137,7 @@ test(
       await say(one, threadId);
       const [routine] = (await rested(one, threadId, 1)).routines;
       assert.ok(
-        asked.some((each) => each.includes("it found 1, which count as seen")),
+        asked.some((each) => each.includes("it found 2, which count as seen")),
       );
       assert.deepEqual(
         routine!.triggers?.map((trigger) =>
@@ -159,6 +161,7 @@ test(
       assert.ok(read.includes("Tell me the new price."));
       assert.ok(read.includes("$18 & up"));
       assert.ok(read.includes("$20 & up"));
+      assert.ok(!read.includes("$18 & up $40 delivered"));
       await look();
       assert.equal(runsOf(await seen(one, threadId, () => true)).length, 1);
 

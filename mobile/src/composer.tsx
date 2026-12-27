@@ -85,13 +85,13 @@ export const Composer = ({
   >([]);
   const hasDraft = Boolean(text.trim() || uploads.length);
   const ready = hasDraft && !sending && !hold;
+  const room = uploadLimits.count - uploads.length;
 
   const attach = () =>
     ActionSheetIOS.showActionSheetWithOptions(
       { cancelButtonIndex: 2, options: ["Photos", "Files", "Cancel"] },
       (index) => {
         if (index > 1) return;
-        const room = uploadLimits.count - uploads.length;
         (index === 0 ? pickPhotos(room) : pickFiles())
           .then((picked) => {
             if (picked.length > room)
@@ -151,7 +151,16 @@ export const Composer = ({
         paddingTop: 8,
       }}
     >
-      <GlassButton icon="plus" label="Attach" onPress={attach} />
+      <GlassButton
+        hold={
+          room <= 0
+            ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
+            : null
+        }
+        icon="plus"
+        label="Attach"
+        onPress={attach}
+      />
       <Glass
         style={{
           borderCurve: "continuous",

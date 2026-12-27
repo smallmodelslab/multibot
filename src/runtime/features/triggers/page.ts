@@ -3,7 +3,8 @@ import { plain } from "../../entities";
 // What a web page reads as, in lines of text, without opening it in a
 // browser: what its scripts add later is not there.
 
-type Element = {
+type Token = { before: (text: string, options: { html: true }) => void };
+type Element = Token & {
   tagName: string;
   onEndTag: (act: () => void) => void;
 };
@@ -14,7 +15,7 @@ declare const HTMLRewriter: new () => {
     handlers: { element: (element: Element) => void },
   ) => InstanceType<typeof HTMLRewriter>;
   onDocument: (handlers: {
-    text: (chunk: { text: string }) => void;
+    text: (chunk: Token & { text: string }) => void;
   }) => InstanceType<typeof HTMLRewriter>;
   transform: (response: Response) => Response;
 };
@@ -35,6 +36,55 @@ const atEnd = (element: Element, act: () => void) => {
   } catch {
     act();
   }
+};
+
+// HTMLRewriter ends an unclosed element at its parent's end tag, but not
+// when a sibling starts. Supply those ends before matching selectors so
+// e.g. both items in <ul><li>one<li>two</ul> match “ul > li”.
+const endsBefore = new Map([
+  ["li", /^li$/],
+  ["dt", /^(dt|dd)$/],
+  ["dd", /^(dt|dd)$/],
+  [
+    "p",
+    /^(address|article|aside|blockquote|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|ul)$/,
+  ],
+  ["rt", /^(rt|rp)$/],
+  ["rp", /^(rt|rp)$/],
+  ["option", /^(option|optgroup|hr)$/],
+  ["optgroup", /^(optgroup|hr)$/],
+  ["colgroup", /^(?!col$|template$)/],
+  ["thead", /^(tbody|tfoot)$/],
+  ["tbody", /^(tbody|tfoot)$/],
+  ["tr", /^(tr|tbody|tfoot)$/],
+  ["th", /^(th|td|tr|tbody|tfoot)$/],
+  ["td", /^(th|td|tr|tbody|tfoot)$/],
+  ["head", /^(?!(base|link|meta|noscript|script|style|template|title)$)/],
+]);
+const explicitEnds = (response: Response) => {
+  const stack: { name: string }[] = [];
+  const close = (token: Token) =>
+    token.before(`</${stack.pop()!.name}>`, { html: true });
+  return new HTMLRewriter()
+    .on("*", {
+      element: (element) => {
+        const name = element.tagName.toLowerCase();
+        while (endsBefore.get(stack.at(-1)?.name ?? "")?.test(name))
+          close(element);
+        const here = { name };
+        stack.push(here);
+        atEnd(element, () => {
+          if (stack.at(-1) === here) stack.pop();
+        });
+      },
+    })
+    .onDocument({
+      text: (chunk) => {
+        if (stack.at(-1)?.name === "head" && /\S/.test(chunk.text))
+          close(chunk);
+      },
+    })
+    .transform(response);
 };
 
 // What runs on in a line. Everything else starts one of its own.
@@ -86,7 +136,7 @@ export const pageText = async (response: Response, selector?: string) => {
     });
   await rewriter
     .onDocument({ text: ({ text }) => add(text.replace(/\s+/g, " ")) })
-    .transform(response)
+    .transform(selector ? explicitEnds(response) : response)
     .text();
   return selector
     ? picked.flatMap(({ text }) => linesOf(text.replace(/\n/g, " ")))

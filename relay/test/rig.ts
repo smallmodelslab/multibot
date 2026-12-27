@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -196,8 +196,15 @@ export const startRelay = async () => {
     }
   };
   const stop = async () => {
-    running.kill("SIGTERM");
-    if (running.exitCode === null) await once(running, "exit");
+    if (running.exitCode !== null || running.signalCode !== null) return;
+    const exited = once(running, "exit");
+    // On Windows the launcher leaves the worker holding the database.
+    if (process.platform === "win32")
+      execFileSync("taskkill", ["/PID", String(running.pid), "/T", "/F"], {
+        windowsHide: true,
+      });
+    else running.kill("SIGTERM");
+    await exited;
   };
   const url = `http://${address}`;
   let running = await start();
@@ -211,7 +218,16 @@ export const startRelay = async () => {
       anthropic.close();
       e2b.close();
       await stop();
-      await rm(kept, { force: true, recursive: true });
+      // Windows can take a moment to release the database after taskkill.
+      for (let tries = 0; ; tries++) {
+        try {
+          return await rm(kept, { force: true, recursive: true });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "EBUSY" || tries >= 10)
+            throw error;
+          await new Promise((wait) => setTimeout(wait, 100));
+        }
+      }
     },
     url,
   };

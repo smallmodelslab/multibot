@@ -104,7 +104,14 @@ test("a secret the user types into a card is in a command's environment, and not
     says.push({
       input: {
         command:
-          'printf "%s" "$GITHUB_TOKEN" | wc -l; printf "%s" "$GITHUB_TOKEN"; printf "%s" "$GITHUB_TOKEN" | base64; printf "me:%s" "$GITHUB_TOKEN" | base64; echo after',
+          process.platform === "win32"
+            ? [
+                "$s = $env:GITHUB_TOKEN",
+                "function Encode($v) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($v)) }",
+                '$lines = [regex]::Matches($s, "\\n").Count',
+                '[Console]::Write("$lines`n$s$(Encode $s)`n$(Encode "me:$s")`nafter")',
+              ].join("; ")
+            : 'printf "%s" "$GITHUB_TOKEN" | wc -l; printf "%s" "$GITHUB_TOKEN"; printf "%s" "$GITHUB_TOKEN" | base64; printf "me:%s" "$GITHUB_TOKEN" | base64; echo after',
         secrets: ["GITHUB_TOKEN"],
       },
       tool: "shell_with_secrets",
