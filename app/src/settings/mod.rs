@@ -15,6 +15,8 @@ pub mod parts;
 mod skills;
 mod vault;
 
+pub(crate) use app::update_controls;
+
 use gpui::{
     AnyView, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
     Render, ScrollHandle, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,

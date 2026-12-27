@@ -60,27 +60,36 @@ fn release(cx: &App) -> impl IntoElement + use<> {
         .child(button)
 }
 
+/// Also available before Settings can open, when the runtime needs a newer app.
+pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
+    let channel = updates::channel(cx);
+    let releases = match channel {
+        Channel::Stable => "Releases that ran on nightly first",
+        Channel::Nightly => "A new build most days, with features still in progress",
+    };
+    let followed = pick(
+        Button::new("channel"),
+        "Update channel",
+        vec![
+            (Channel::Stable, "Stable".into()),
+            (Channel::Nightly, "Nightly".into()),
+        ],
+        &channel,
+        None,
+        |channel, window, cx| {
+            updates::follow(channel, cx);
+            window.refresh();
+        },
+    );
+    boxed().child(release(cx)).child(
+        row(stands("Channel", releases, None, cx))
+            .icon(icon(IconName::GitBranch))
+            .child(followed),
+    )
+}
+
 impl Render for AppSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let channel = updates::channel(cx);
-        let releases = match channel {
-            Channel::Stable => "Releases that ran on nightly first",
-            Channel::Nightly => "A new build most days, with features still in progress",
-        };
-        let followed = pick(
-            Button::new("channel"),
-            "Update channel",
-            vec![
-                (Channel::Stable, "Stable".into()),
-                (Channel::Nightly, "Nightly".into()),
-            ],
-            &channel,
-            None,
-            |channel, window, cx| {
-                updates::follow(channel, cx);
-                window.refresh();
-            },
-        );
         let flags = FLAGS.iter().map(|flag| {
             row(stands(flag.name, flag.description, None, cx))
                 .icon(icon(IconName::Flag))
@@ -109,15 +118,7 @@ impl Render for AppSettings {
         });
         v_flex()
             .gap(px(28.))
-            .child(
-                section("Updates").child(
-                    boxed().child(release(cx)).child(
-                        row(stands("Channel", releases, None, cx))
-                            .icon(icon(IconName::GitBranch))
-                            .child(followed),
-                    ),
-                ),
-            )
+            .child(section("Updates").child(update_controls(cx)))
             .child(section("Flags").child(boxed().children(flags)))
             .child(
                 section("Privacy").child(

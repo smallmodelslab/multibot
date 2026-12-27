@@ -2,7 +2,7 @@
 //! has shown while it connects again.
 
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement as _, Styled as _, div,
+    AnyElement, App, InteractiveElement as _, IntoElement, ParentElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, relative,
 };
 use gpui_component::{h_flex, spinner::Spinner, v_flex};
@@ -36,12 +36,16 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
         .px(px(24.))
         .bg(cx.palette().background_0);
     match status {
-        Status::Failed(error) => screen.child(title("Multibot couldn't start")).child(
+        Status::Failed { error, update_app } => screen.child(title("Multibot couldn't start")).child(
             v_flex()
+                .id("startup-error")
+                .w_full()
                 .max_w(px(460.))
                 .items_center()
                 .text_center()
-                .child(failure("start-retry", error.clone(), |_, cx| store::retry(cx), cx).items_center()),
+                .gap(px(12.))
+                .child(failure("start-retry", error.clone(), |_, cx| store::retry(cx), cx).items_center())
+                .when(*update_app, |view| view.child(crate::settings::update_controls(cx))),
         ),
         Status::Doing(progress) => {
             let part = match progress {
@@ -94,7 +98,7 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
             .gap(px(8.))
             .child(Spinner::new().color(cx.palette().text_muted))
             .child(doing(progress, true)),
-        Status::Failed(error) => v_flex()
+        Status::Failed { error, update_app } => v_flex()
             .gap(px(4.))
             .child(strong("Multibot couldn't reconnect"))
             .child(failure(
@@ -102,7 +106,15 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
                 error.clone(),
                 |_, cx| store::retry(cx),
                 cx,
-            )),
+            ))
+            .when(*update_app, |view| {
+                view.child(
+                    div()
+                        .id("reconnect-updates")
+                        .w_full()
+                        .child(crate::settings::update_controls(cx)),
+                )
+            }),
     };
     Some(
         h_flex()

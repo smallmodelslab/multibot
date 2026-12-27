@@ -122,7 +122,7 @@ impl fmt::Display for Mismatch {
         } else {
             write!(
                 f,
-                "Multibot's runtime {version} needs a newer app. Choose Check for Updates in Multibot."
+                "Multibot's runtime {version} needs a newer version of the app."
             )
         }
     }

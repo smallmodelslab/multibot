@@ -44,7 +44,10 @@ pub fn grid_hold(writer: Option<&str>, cx: &App) -> Option<&'static str> {
         return Some("Wait for Multibot to connect before pinning a prompt.");
     };
     if !local.can(GRID) {
-        return Some("Update Multibot on this computer to pin a prompt.");
+        return Some(
+            store::runtime_hint(cx)
+                .unwrap_or("Update the Multibot runtime on this computer to pin a prompt."),
+        );
     }
     if hosts
         .iter()

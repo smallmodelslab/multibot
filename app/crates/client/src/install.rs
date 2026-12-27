@@ -197,10 +197,10 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
 
 /// A newer window can need features (like board prompts) added within the
 /// same protocol. Stage its matching runtime without asking the running one
-/// to stop. Its normal update loop switches over once the threads are idle.
-pub async fn catch_up(options: &Options, app: &str, running: &str) -> Result<()> {
+/// to stop. True means a release is staged for the service's idle handover.
+pub async fn catch_up(options: &Options, app: &str, running: &str) -> Result<bool> {
     if !options.verify || !options.runtime.is_empty() || running == "0.0.0" || app == running {
-        return Ok(());
+        return Ok(false);
     }
     let version = Version::parse(app)?;
     let current = Version::parse(running)?;
@@ -209,16 +209,28 @@ pub async fn catch_up(options: &Options, app: &str, running: &str) -> Result<()>
         || version.pre.starts_with("nightly.") != nightly
         || current.pre.starts_with("nightly.") != nightly
     {
-        return Ok(());
+        return Ok(false);
     }
     let versions = install_folder().join("versions");
-    if installed().as_ref() != Some(&versions.join(running).join(EXECUTABLE))
-        || versions.join(format!("{app}.rejected")).exists()
-    {
-        return Ok(());
+    let Some(target) = installed() else {
+        return Ok(false);
+    };
+    let target = fs::canonicalize(target)?;
+    let points_at = |version: &str| {
+        fs::canonicalize(versions.join(version).join(EXECUTABLE)).is_ok_and(|path| path == target)
+    };
+    if versions.join(format!("{app}.rejected")).exists() {
+        return Ok(false);
+    }
+    if points_at(app) {
+        return Ok(true);
+    }
+    if !points_at(running) {
+        return Ok(false);
     }
     let release = published(PRODUCT, &version).await?;
-    install(&release, true, true, &|_| {}).await
+    install(&release, true, true, &|_| {}).await?;
+    Ok(true)
 }
 
 /// Check the archive's checksum, unpack and verify it, then have that runtime

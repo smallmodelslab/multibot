@@ -85,6 +85,17 @@ pub struct MainView {
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![
+            cx.observe(&crate::updates::updates(cx), |_, _, cx| {
+                if matches!(
+                    store::status(cx),
+                    store::Status::Failed {
+                        update_app: true,
+                        ..
+                    }
+                ) {
+                    cx.notify();
+                }
+            }),
             cx.observe_in(&store::store(cx), window, |this, _, window, cx| {
                 this.see(window, cx);
                 cx.notify();
