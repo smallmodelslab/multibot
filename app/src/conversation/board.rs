@@ -14,7 +14,7 @@ use crate::{
     sending, store,
     theme::ActivePalette as _,
     toast,
-    ui::{IconName, icon, muted, quiet_button},
+    ui::{Floating as _, IconName, icon, muted, quiet_button},
     whiteboard::Stage,
     window::toggle_at,
 };
@@ -174,9 +174,9 @@ impl Conversation {
                         .mx_auto()
                         .px(px(12.))
                         .py(px(4.))
-                        .rounded(px(10.))
-                        .bg(colors.background_0)
-                        .max_h(px(88.))
+                        .floating(px(12.), cx)
+                        .shadow_sm()
+                        .max_h(px(90.))
                         .overflow_y_scroll()
                         .track_scroll(&self.stream_scroll)
                         .text_size(px(14.))
@@ -193,7 +193,9 @@ impl Conversation {
                 div()
                     .mx_auto()
                     .occlude()
-                    .bg(colors.background_0)
+                    .floating(px(12.), cx)
+                    .shadow_sm()
+                    .pt(px(8.))
                     .child(notice)
             }))
             .child(self.composer.clone());

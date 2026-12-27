@@ -717,6 +717,11 @@ impl Whiteboard {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.picker.is_some() && event.keystroke.key == "escape" {
+            self.close_picker(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         let Some(picker @ (Picker::Stroke | Picker::Background)) = self.picker else {
             return;
         };

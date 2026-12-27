@@ -2,11 +2,13 @@
 //! its details beside it, each a column running the window's height, told
 //! apart by their backgrounds.
 
+use std::time::Duration;
+
 use gpui::{
     AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, ExternalPaths,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
     MouseMoveEvent, ParentElement as _, Pixels, PlatformInput, Render, SharedString, Styled as _,
-    Subscription, Window, deferred, div, prelude::FluentBuilder as _, px, transparent_black,
+    Subscription, Task, Window, deferred, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{TitleBar, WindowExt as _};
 
@@ -73,6 +75,7 @@ pub struct MainView {
     pane: Option<(Pane, AnyView)>,
     /// While a board fills the window, whether we put it in full screen.
     board_fullscreen: Option<bool>,
+    screen_change: Option<Task<()>>,
     resizing: bool,
     /// The thread last seen, and its newest message then.
     seen: Option<(SharedString, Option<String>)>,
@@ -120,6 +123,7 @@ impl MainView {
             beside: None,
             pane: None,
             board_fullscreen: None,
+            screen_change: None,
             resizing: false,
             seen: None,
             _subscriptions: subscriptions,
@@ -170,20 +174,39 @@ impl MainView {
 
     /// Follow the visible thread, including one restored at launch. Leave a
     /// window that was already full screen alone when returning to chat.
-    fn board_mode(&mut self, board: bool, window: &mut Window) {
-        if board && self.board_fullscreen.is_none() {
+    fn board_mode(&mut self, board: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if board == self.board_fullscreen.is_some() {
+            return;
+        }
+        let ours = if board {
             self.resizing = false;
             // Release the page's native web view, keeping its place in Nav.
             self.beside = None;
             self.details = None;
-            let enter = !window.is_fullscreen();
+            let enter = self.screen_change.is_some() || !window.is_fullscreen();
             self.board_fullscreen = Some(enter);
-            if enter {
-                window.toggle_fullscreen();
-            }
-        } else if !board && self.board_fullscreen.take() == Some(true) && window.is_fullscreen() {
+            enter
+        } else {
+            self.board_fullscreen.take() == Some(true)
+        };
+        if !ours {
+            return;
+        }
+        if window.is_fullscreen() != board {
             window.toggle_fullscreen();
         }
+        // Native toggles are asynchronous. macOS can ignore a second one
+        // during the animation. Only the most recent request may retry.
+        self.screen_change = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            this.update_in(cx, |this, window, _| {
+                if window.is_fullscreen() != board {
+                    window.toggle_fullscreen();
+                }
+                this.screen_change = None;
+            })
+            .ok();
+        }));
     }
 
     fn leave_board(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -338,7 +361,7 @@ impl Render for MainView {
             .conversation
             .as_ref()
             .is_some_and(|(_, view)| view.read(cx).on_board);
-        self.board_mode(board, window);
+        self.board_mode(board, window, cx);
         let composer = self
             .conversation
             .as_ref()
@@ -417,7 +440,10 @@ impl Render for MainView {
                     show(window, cx);
                 }
             })
-            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(cx.listener(|this, _: &FullScreen, window, _| {
+                this.screen_change = None;
+                window.toggle_fullscreen();
+            }))
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(|_: &Minimize, window, _| window.minimize_window());
         // Above dialogs too, but never over a full-screen drawing surface.
