@@ -2,8 +2,18 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
+import { boardGridName } from "../shared/peer";
 import { library } from "./features/library";
-import { folder, idle, server, started, type Said, type Server } from "./rig";
+import {
+  folder,
+  idle,
+  pair,
+  server,
+  started,
+  thread,
+  type Said,
+  type Server,
+} from "./rig";
 
 const cell = (code: string) => ({ tool: "whiteboard", input: { code } });
 const png =
@@ -104,6 +114,241 @@ test("a board turn edits a document across cells, sees its screenshot and stream
   }
 });
 
+test("a writer with the old REPL cannot discard the point on a dropped prompt", async () => {
+  const { one, two, close } = await pair(() => ({
+    features: [library],
+    says: ["Unpinned."],
+  }));
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Research"));
+    await two.replica.meet("one");
+    await two.replica.settled(threadId);
+    const [writer, client] =
+      two.threads.writer(threadId) === "one" ? [one, two] : [two, one];
+    writer.can.splice(writer.can.indexOf(boardGridName), 1);
+    const prompt = {
+      board: true,
+      boardAt: [627.5, 242] as [number, number],
+      text: "Here",
+    } as const;
+    await assert.rejects(
+      client.ask({ type: "thread.send", threadId, uploads: [], ...prompt }),
+      /Update Multibot/,
+    );
+    await assert.rejects(
+      client.ask({
+        type: "feature",
+        threadId,
+        feature: "library",
+        name: "send",
+        input: { ...prompt, files: [] },
+      }),
+      /Update Multibot/,
+    );
+    await client.ask({
+      type: "thread.send",
+      threadId,
+      uploads: [],
+      text: "Here",
+      board: true,
+    });
+    await idle(writer);
+    const { elements } = await writer.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    assert.equal(elements.length, 1);
+    assert.equal(elements[0]?.text, "Unpinned.");
+  } finally {
+    await close();
+  }
+});
+
+test("a dropped prompt reaches the model, grid tools, edits and later prose at its own point", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const at = await started(
+    server({
+      dir,
+      asked,
+      features: [],
+      says: [
+        cell(`const grid = await board.grid()
+        for (const invalid of [{cell:"A0"}, {cell:"D2", x:50}, {cell:"A1",dx:200}, {dy:9}]) {
+          let rejected = false
+          try { await board.text("Bad position", invalid) } catch { rejected = true }
+          if (!rejected) throw Error("ambiguous address accepted")
+        }
+        const title = await board.text("Dropped")
+        const box = await board.add({type:"rectangle",cell:"AA2",cols:2,rows:1})
+        const moved = await board.update(box.id, {cell:"-A-1",dx:10,dy:15})
+        const link = await board.add({type:"arrow",points:[grid.target,{cell:"E3",dx:0,dy:0}]})
+        const item = (await board.list()).find(e=>e.id===title.id)
+        console.log("target", grid.target.cell, item.cell, item.dx, item.dy, box.cell, moved.cell)`),
+        "Drawn.",
+        "Second note.",
+        "Edited note.",
+      ],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const drop = (text: string, boardAt: [number, number]) =>
+      at.threads.handle({
+        type: "thread.send",
+        threadId,
+        board: true,
+        boardAt,
+        text,
+        uploads: [],
+      });
+    await assert.rejects(
+      drop("Invalid location", [Infinity, 0]),
+      /outside the board/,
+    );
+    const first = await drop("Place this here", [627.5, 242]);
+    const second = await drop("A second spot", [5216, -438]);
+    await idle(at);
+    assert.deepEqual(first.boardAt, [627.5, 242]);
+    assert.equal(first.text, "Place this here");
+    assert.ok(asked[0]?.includes("cell D2, 27.5 units right and 42 down"));
+    assert.ok(
+      asked[1]?.includes("target D2 D2 27.5 42 AA2 -A-1"),
+      asked[1]?.slice(-800),
+    );
+    const scene = async () =>
+      (
+        await at.threads.handle({ type: "whiteboard.get", threadId })
+      ).elements.filter((e) => !e.isDeleted);
+    const elements = await scene();
+    const title = elements.find((e) => e.text === "Dropped")!;
+    const box = elements.find((e) => e.type === "rectangle")!;
+    const link = elements.find((e) => e.type === "arrow")!;
+    assert.deepEqual([title.x, title.y], [627.5, 242]);
+    assert.deepEqual(
+      [box.x, box.y, box.width, box.height],
+      [-190, -185, 360, 160],
+    );
+    assert.deepEqual(
+      [link.x, link.y, link.points],
+      [
+        627.5,
+        242,
+        [
+          [0, 0],
+          [172.5, 158],
+        ],
+      ],
+    );
+    const note = elements.find((e) => e.text === "Second note.")!;
+    assert.deepEqual([note.x, note.y], [5216, -438]);
+    await at.threads.handle({
+      type: "message.edit",
+      threadId,
+      messageId: second.id,
+      text: "Fix this note",
+    });
+    await idle(at);
+    assert.ok(asked.at(-1)?.includes("cell AA-3, 16 units right and 162 down"));
+    const edit = (await scene()).find((e) => e.text === "Edited note.")!;
+    assert.ok(edit.x >= 5200 && edit.y >= -600);
+    assert.notDeepEqual([edit.x, edit.y], [note.x, note.y]);
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("automatic grid placement skips the full area of documents and spans", async () => {
+  const dir = await folder();
+  const at = await started(
+    server({
+      dir,
+      features: [],
+      typeset: async () => ({ png, width: 600, height: 450 }),
+      says: [
+        cell(`await board.typst("= Results")
+          const opening = await board.grid({cols:3,rows:2})
+          if (opening.next.cell !== "D1") throw Error("expected an opening next to the document")
+          await board.add({type:"rectangle",cols:3,rows:2})
+          await Promise.all([board.text("A note"), board.text("Another")])`),
+        "Ready.",
+      ],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    await send(at, threadId, "Arrange this");
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    assert.deepEqual(
+      elements.map((e) => [e.x, e.y]),
+      [
+        [20, 20],
+        [620, 20],
+        [620, 420],
+        [820, 420],
+      ],
+    );
+    assert.equal(elements[0]?.width, 560);
+    assert.equal(elements[0]?.height, 420);
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a drop near a corner reserves every touched cell for the next notes", async () => {
+  const dir = await folder();
+  const at = await started(
+    server({
+      dir,
+      features: [],
+      says: [
+        cell(`await board.add({type:"rectangle", width:60,height:50})
+      await board.text("Next")
+      await board.text("Fixed x", {x:1175})
+      await board.text("Fixed y", {y:786})`),
+        "Done.",
+      ],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    await at.threads.handle({
+      type: "thread.send",
+      threadId,
+      uploads: [],
+      text: "Here",
+      board: true,
+      boardAt: [1175.27, 786.27],
+    });
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    assert.deepEqual(
+      elements.map((e) => [e.x, e.y]),
+      [
+        [1175.27, 786.27], // A precise drop across F4, G4, F5 and G5.
+        [1420, 620], // H4, not another note in F4.
+        [1175, 1020],
+        [1620, 786],
+      ],
+    );
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("a file prompt uses the board, and a chat queued during it has a separate reply", async () => {
   const dir = await folder();
   const asked: string[] = [];
@@ -156,8 +401,14 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
       size: bytes.length,
       data: bytes.toString("base64"),
     });
-    await ask("send", { board: true, text: "Plot this", files: [file] });
+    await ask("send", {
+      board: true,
+      boardAt: [200, 50],
+      text: "Plot this",
+      files: [file],
+    });
     await began.promise;
+    assert.ok(asked[0]?.includes("cell B1, 0 units right and 50 down"));
     await send(at, threadId, "What comes next?", false);
     proceed.resolve();
     await idle(at);

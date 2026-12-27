@@ -105,7 +105,10 @@ pub(super) fn follow(view: &Entity<Whiteboard>, cx: &mut App) {
 /// save or a missing local cache alone must never discard a pending edit.
 pub fn listed<'a>(teams: bool, threads: impl Iterator<Item = &'a str>, cx: &mut App) {
     let now = kept::kept(cx);
-    if now.boards.is_empty() && cx.global::<Boards>().outboxes.is_empty() {
+    if now.boards.is_empty()
+        && now.board_points.is_empty()
+        && cx.global::<Boards>().outboxes.is_empty()
+    {
         return;
     }
     let known: HashSet<_> = threads.collect();
@@ -113,8 +116,16 @@ pub fn listed<'a>(teams: bool, threads: impl Iterator<Item = &'a str>, cx: &mut 
     let present = |id: &str| {
         team::is_chat(id) != teams || starting.as_deref() == Some(id) || known.contains(id)
     };
-    if now.boards.iter().any(|id| !present(id)) {
-        kept::keep(cx, |state| state.boards.retain(|id| present(id)));
+    if now
+        .boards
+        .iter()
+        .chain(now.board_points.keys())
+        .any(|id| !present(id))
+    {
+        kept::keep(cx, |state| {
+            state.boards.retain(|id| present(id));
+            state.board_points.retain(|id, _| present(id));
+        });
     }
     let pending = &mut cx.global_mut::<Boards>().outboxes;
     let before = pending.len();

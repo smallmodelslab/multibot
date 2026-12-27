@@ -187,7 +187,10 @@ export type FeatureHost = {
   // with files already in its folder, which wakes it.
   receive: (
     threadId: string,
-    message: Pick<Message, "attachments" | "board" | "comments" | "text"> & {
+    message: Pick<
+      Message,
+      "attachments" | "board" | "boardAt" | "comments" | "text"
+    > & {
       replyTo?: string;
     },
   ) => Promise<Message>;

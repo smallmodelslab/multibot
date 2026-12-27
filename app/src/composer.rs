@@ -7,8 +7,8 @@ use std::{collections::HashMap, sync::Arc};
 use gpui::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
     ExternalPaths, Global, InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
+    ParentElement as _, PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Subscription, WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -35,6 +35,7 @@ use crate::{
 #[derive(Clone, Debug)]
 pub enum ComposerEvent {
     Send(Outgoing),
+    Aim,
     Stop,
     Changed,
 }
@@ -152,6 +153,7 @@ pub struct Composer {
     pub speaking: Speaking,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
+    pub grid_hold: Option<&'static str>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -229,6 +231,7 @@ impl Composer {
             board,
             speaking: Speaking::default(),
             hold: None,
+            grid_hold: None,
             _subscriptions: [changes, commented],
         };
         this.go_on(window, cx);
@@ -248,6 +251,66 @@ impl Composer {
 
     pub fn text(&self, cx: &App) -> SharedString {
         self.field.read(cx).value()
+    }
+
+    pub fn target(&self, cx: &App) -> Option<[f64; 2]> {
+        if !self.board || self.editing.is_some() {
+            return None;
+        }
+        kept(cx).board_points.get(self.thread.as_ref()).copied()
+    }
+
+    pub fn pin_hold(&self) -> Option<&'static str> {
+        self.editing
+            .as_ref()
+            .map(|_| "Finish editing the message to pin a new prompt")
+            .or(self.grid_hold)
+    }
+
+    fn set_target(&self, target: Option<[f64; 2]>, cx: &mut Context<Self>) {
+        if kept(cx).board_points.get(self.thread.as_ref()).copied() == target {
+            return;
+        }
+        keep(cx, |kept| match target {
+            Some(at) => {
+                kept.board_points.insert(self.thread.to_string(), at);
+            }
+            None => {
+                kept.board_points.remove(self.thread.as_ref());
+            }
+        });
+        cx.emit(ComposerEvent::Changed);
+        cx.notify();
+    }
+
+    pub fn unpin(&self, cx: &mut Context<Self>) -> bool {
+        if self.target(cx).is_none() {
+            return false;
+        }
+        self.set_target(None, cx);
+        true
+    }
+
+    pub fn place_prompt(
+        &mut self,
+        prompt: &multibot_whiteboard::Prompt,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.board || self.pin_hold().is_some() {
+            return;
+        }
+        self.set_target(Some(prompt.at), cx);
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+        if prompt.send {
+            if let Some(why) = &self.hold {
+                toast::failed(why.clone(), cx);
+            } else if self.writing_down(cx) {
+                toast::failed(WRITING_DOWN, cx);
+            } else if self.can_send(cx) {
+                self.send(window, cx);
+            }
+        }
     }
 
     /// Whether the user is writing something.
@@ -471,6 +534,7 @@ impl Composer {
     fn restore(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
         let busy = !self.text(cx).is_empty()
             || !self.files.is_empty()
+            || self.target(cx).is_some()
             || self.replied.is_some()
             || !comments::of(&self.thread, cx).is_empty();
         if self.editing.is_some() || busy && !manual || self.writing_down(cx) {
@@ -479,6 +543,7 @@ impl Composer {
         let instead = busy.then(|| Outgoing {
             recovered: false,
             board: self.board,
+            board_at: self.target(cx),
             text: self.text(cx).to_string(),
             files: self.files.clone(),
             comments: comments::of(&self.thread, cx).to_vec(),
@@ -490,6 +555,9 @@ impl Composer {
                 .restored
                 .insert(self.thread.clone(), view);
             self.write(back.text, window, cx);
+            if back.board {
+                self.set_target(back.board_at, cx);
+            }
             self.files = back.files;
             self.replied = back.replied;
             comments::change(&self.thread, cx, |all| *all = back.comments);
@@ -507,6 +575,7 @@ impl Composer {
         cx.notify();
         // An edit waits until they aren't writing.
         if !self.busy(cx)
+            && self.target(cx).is_none()
             && self.replied.is_none()
             && let Some((message, text)) = take_unedited(&self.thread, cx)
         {
@@ -514,8 +583,22 @@ impl Composer {
         }
     }
 
+    fn send_hold(&self, cx: &App) -> Option<SharedString> {
+        self.hold.clone().or_else(|| {
+            self.grid_hold
+                .filter(|_| {
+                    self.target(cx).is_some()
+                        || self
+                            .editing
+                            .as_ref()
+                            .is_some_and(|message| message.board_at.is_some())
+                })
+                .map(Into::into)
+        })
+    }
+
     fn can_send(&self, cx: &App) -> bool {
-        self.hold.is_none()
+        self.send_hold(cx).is_none()
             && !self.writing_down(cx)
             && (!self.text(cx).trim().is_empty()
                 || self.editing.is_none()
@@ -544,11 +627,16 @@ impl Composer {
         let outgoing = Outgoing {
             recovered,
             board: self.board,
+            board_at: self.target(cx),
             text,
             files: std::mem::take(&mut self.files),
             comments: comments::change(&self.thread, cx, std::mem::take),
             replied: self.replied.take(),
         };
+        // Chat uses this field too, but only a board prompt consumes the pin.
+        if outgoing.board_at.is_some() {
+            self.set_target(None, cx);
+        }
         self.write("", window, cx);
         cx.emit(ComposerEvent::Send(outgoing));
         self.take_back(window, cx);
@@ -604,6 +692,26 @@ impl Composer {
 
     fn chips(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut chips = Vec::new();
+        if let Some(at) = self.target(cx) {
+            chips.push(
+                h_flex()
+                    .px(px(6.))
+                    .gap(px(5.))
+                    .text_color(cx.palette().link)
+                    .text_size(px(13.))
+                    .child(icon(IconName::MapPin))
+                    .child(multibot_whiteboard::address(at))
+                    .child(
+                        icon_button("unpin", IconName::X, "Remove location")
+                            .size(px(20.))
+                            .rounded_full()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.unpin(cx);
+                            })),
+                    )
+                    .into_any_element(),
+            );
+        }
         if sending::sending(cx)
             .read(cx)
             .unsent(&self.thread, self.board)
@@ -678,12 +786,39 @@ impl Composer {
         chips
     }
 
+    fn pin_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let why = self.pin_hold();
+        div()
+            .id("drag-prompt")
+            .when(why.is_none(), |grip| {
+                grip.cursor_grab().on_drag(
+                    multibot_whiteboard::DragPrompt(self.thread.clone()),
+                    |_, _, _, cx| cx.new(|_| gpui::Empty),
+                )
+            })
+            .child(
+                icon_button(
+                    "place-prompt",
+                    IconName::MapPin,
+                    if self.can_send(cx) {
+                        "Pick a spot or drag this draft onto the board to send it"
+                    } else {
+                        "Pick a spot or drag the pin onto the board to write there"
+                    },
+                )
+                .size(px(30.))
+                .rounded_full()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Aim)))
+                .held(why),
+            )
+    }
+
     /// What ends the pill, the last of them filled: stop while the bot is at
     /// work, send once something is written, or else what a voice chat takes.
     fn actions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = Button> + use<> {
         let quiet = !self.working
             && self.editing.is_none()
-            && self.hold.is_none()
+            && self.send_hold(cx).is_none()
             && !self.writing_down(cx)
             && !self.can_send(cx);
         let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
@@ -710,8 +845,8 @@ impl Composer {
                 .tooltip(format!("Stop {}", self.name))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)));
         }
-        let hold = || match &self.hold {
-            Some(hold) => hold.clone(),
+        let hold = || match self.send_hold(cx) {
+            Some(hold) => hold,
             None if self.writing_down(cx) => WRITING_DOWN.into(),
             None => "Write something first".into(),
         };
@@ -781,6 +916,9 @@ impl Render for Composer {
                                     .rounded(px(15.))
                                     .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
                             )
+                            .when(self.board && !self.starts, |row| {
+                                row.child(self.pin_button(cx))
+                            })
                             .child(
                                 Textarea::new(&self.field)
                                     .appearance(false)

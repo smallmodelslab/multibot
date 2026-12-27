@@ -72,7 +72,12 @@ import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
 import { logError } from "./log";
 import { OwnModels } from "./ownModels";
-import { boardName, defaultPort, type HostInfo } from "../shared/peer";
+import {
+  boardGridName,
+  boardName,
+  defaultPort,
+  type HostInfo,
+} from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
 import { relay } from "./relay";
@@ -603,6 +608,7 @@ export const serve = async (again: string[]) => {
       can: [
         ...canDo,
         boardName,
+        boardGridName,
         ...(voice.hears() ? [hearsName] : []),
         ...(linked ? [linkedName, inboxName(linked.userId)] : []),
       ],

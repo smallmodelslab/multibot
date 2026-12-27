@@ -121,6 +121,7 @@ pub struct Message {
     pub text: String,
     #[serde(default)]
     pub board: bool,
+    pub board_at: Option<[f64; 2]>,
     pub at: Millis,
     #[serde(default)]
     pub attachments: Vec<Attachment>,

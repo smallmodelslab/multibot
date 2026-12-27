@@ -91,6 +91,17 @@ fn square(id: impl Into<ElementId>) -> Button {
 
 const EMPTY: &str = "There is nothing on the board";
 
+pub(super) fn unavailable(name: &'static str, why: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .id(name)
+            .w_full()
+            .child(name)
+            .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+    })
+    .disabled(true)
+}
+
 /// An entry of a menu, whose hint says why where it can't be used.
 fn entry(
     name: &'static str,
@@ -100,14 +111,7 @@ fn entry(
 ) -> PopupMenuItem {
     let entry = match why {
         None => PopupMenuItem::new(name).action(Box::new(Do(command))),
-        Some(why) => PopupMenuItem::element(move |_, _| {
-            div()
-                .id(name)
-                .w_full()
-                .child(name)
-                .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
-        })
-        .disabled(true),
+        Some(why) => unavailable(name, why),
     };
     match icon {
         Some(icon) => entry.icon(icon),
@@ -216,7 +220,7 @@ impl Whiteboard {
             )
             .children(self.hint().map(|hint| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(13.))
                     .text_color(cx.theme().muted_foreground)
                     .child(hint)
             }))
@@ -227,7 +231,7 @@ impl Whiteboard {
                         .h(px(SIDE))
                         .rounded(px(7.))
                         .label("Back to the drawing")
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .on_click(self.does(Command::Fit { selected: false }, cx)),
                 )
             }));
@@ -390,6 +394,9 @@ impl Whiteboard {
 
     /// What can be done now that cannot be seen.
     fn hint(&self) -> Option<&'static str> {
+        if self.placing {
+            return Some("Click to place a prompt, Escape to cancel");
+        }
         let editor = &self.editor;
         if editor.is_laying() {
             return Some("Click to add a point, or the last point to finish");

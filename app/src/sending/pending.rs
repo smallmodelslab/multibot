@@ -22,6 +22,7 @@ struct Draft {
     #[serde(default)]
     in_field: bool,
     board: bool,
+    board_at: Option<[f64; 2]>,
     text: String,
     comments: Vec<Note>,
     quote: Option<Quote>,
@@ -39,6 +40,7 @@ impl Draft {
         Self {
             in_field: false,
             board: out.board,
+            board_at: out.board_at,
             text: out.text.clone(),
             comments: out
                 .comments
@@ -80,6 +82,7 @@ impl Draft {
         Ok(Outgoing {
             recovered: true,
             board: self.board,
+            board_at: self.board_at,
             text: self.text,
             files,
             comments: self

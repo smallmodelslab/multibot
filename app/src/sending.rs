@@ -178,6 +178,7 @@ pub struct Outgoing {
     /// check before putting it back in the field.
     pub recovered: bool,
     pub board: bool,
+    pub board_at: Option<[f64; 2]>,
     pub text: String,
     pub files: Vec<Picked>,
     pub comments: Vec<Comment>,
@@ -321,6 +322,7 @@ pub fn send(thread: SharedString, starts: bool, outgoing: Outgoing, cx: &mut App
             id: format!("pending-{}-{}", now(), sending.count),
             role: Role::User,
             board: outgoing.board,
+            board_at: outgoing.board_at,
             text,
             at: now(),
             comments: outgoing.comments.clone(),
@@ -437,6 +439,14 @@ async fn deliver(
     let mut input = json!({ "text": outgoing.text });
     if outgoing.board {
         input["board"] = true.into();
+        if let Some(at) = outgoing.board_at {
+            // Remote writers are checked by the local runtime. Older local
+            // runtimes have no such check and would silently lose the pin.
+            if let Some(why) = cx.update(|cx| crate::whiteboard::grid_hold(None, cx)) {
+                anyhow::bail!(why);
+            }
+            input["boardAt"] = json!(at);
+        }
     }
     if let Some(replied) = &outgoing.replied {
         input["replyTo"] = replied.id.clone().into();

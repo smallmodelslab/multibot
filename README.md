@@ -283,13 +283,28 @@ detail:
   changed goes through the thread's server, which merges what each window
   changed element by element. Board opens full screen. The bot puts its
   answer on the canvas and streams its words in blue above the prompt.
-  Click Chat or press Escape when done editing to return to the thread. The
-  `whiteboard` JavaScript REPL keeps variables for one turn. The bot can
-  inspect the scene, write notes, draw and revise what is there. With the
+  Click the pin and pick a spot, or right-click and choose **Ask here**.
+  Drag the pin onto the board to write there. If you've already written a
+  prompt, dropping it sends it. Its address in chat returns you to that spot.
+  Everyone sees the same cells through a pan or zoom. For example, D2
+  starts at (600, 200) and D2 +27, +42 is the point (627, 242). Escape
+  unpins a draft. Click Chat or press Escape when done editing to return
+  to the thread.
+
+  The `whiteboard` JavaScript REPL keeps variables for one turn.
+  `await board.grid()` gives the exact target and the next free spot.
+  Without a position, additions start at the target if free, then fill
+  open cells in reading order, allowing for the size of each item. Use
+  `await board.grid({cols: 3, rows: 2})` to look for a larger opening.
+  `await board.typst("= Results", {cell: "D2", cols: 3})` puts a document
+  in D2 with the usual inset. Set `dx` and `dy` to choose a point within
+  the cell. The bot can inspect the scene, write notes, draw and revise
+  what is there. With the
   desktop app on the computer running the thread, it can also check a
   screenshot and typeset a document (`render-whiteboard`). Double-click a
   document to edit the Typst source kept with its preview. Each document
   is self-contained, with no external files or packages.
+
 - **Pages** (`src/runtime/features/pages.ts`) are what the bot turns work into:
   a report, a dashboard or a tracker, in its own HTML, which stays in the
   thread's library, shows in the conversation as a card and opens beside it. A

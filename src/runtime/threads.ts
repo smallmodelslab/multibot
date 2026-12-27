@@ -145,6 +145,7 @@ import {
 } from "./routines";
 import { botTools, type Secrets, type Shell } from "./tools";
 import { BoardRepl, boardInstructions, boardModel } from "./board";
+import { boardPoint, promptLocation } from "./board-grid";
 import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
 import {
   newHook,
@@ -918,10 +919,10 @@ export class Threads {
       },
       receive: (
         threadId,
-        { attachments = [], board, comments, replyTo, text },
+        { attachments = [], board, boardAt, comments, replyTo, text },
       ) =>
         this.receive(
-          { threadId, board, comments, replyTo, text },
+          { threadId, board, boardAt, comments, replyTo, text },
           async () => attachments,
         ),
       window: options.window ?? (() => false),
@@ -2617,7 +2618,12 @@ export class Threads {
         await this.wake(
           command.threadId,
           thread,
-          `The user edited a message. It said: "${excerpt(before)}". It now says: "${text}"`,
+          [
+            message.boardAt && promptLocation(message.boardAt),
+            `The user edited a message. It said: "${excerpt(before)}". It now says: "${text}"`,
+          ]
+            .filter(Boolean)
+            .join("\n"),
           wakeOf(message),
         );
         return null;
@@ -2974,6 +2980,12 @@ export class Threads {
     attach: () => Promise<Attachment[]>,
   ) {
     const thread = this.thread(command.threadId);
+    const point = boardPoint
+      .optional()
+      .safeParse(command.board ? command.boardAt : undefined);
+    if (!point.success)
+      throw new Error("The pinned point is outside the board.");
+    const boardAt = point.data;
     const replied =
       command.replyTo === undefined
         ? undefined
@@ -3017,6 +3029,7 @@ export class Threads {
       command.text || (comments ? commentsText(comments) : command.text);
     const message = await this.say(command.threadId, "user", said, {
       ...(command.board && { board: true }),
+      ...(boardAt && { boardAt }),
       attachments: attachments.length ? attachments : undefined,
       comments,
       forwarded,
@@ -3028,6 +3041,7 @@ export class Threads {
       replyTo
         ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
         : "",
+      boardAt && promptLocation(boardAt),
       command.text,
       comments
         ? `Their comments, each on one part of what you made:\n${comments.map(({ on, part, text }) => `- ${on}: ${text}\n  (${part})`).join("\n")}`
@@ -3174,6 +3188,7 @@ export class Threads {
       Message,
       | "attachments"
       | "board"
+      | "boardAt"
       | "comments"
       | "forwarded"
       | "from"
@@ -4475,6 +4490,11 @@ export class Threads {
           : { typst: !!this.options.typeset };
         const board = new BoardRepl({
           scene: () => thread.whiteboard,
+          target: onBoard
+            ? thread.messages.find(
+                (message) => message.id === first.slice(boardMessage.length),
+              )?.boardAt
+            : undefined,
           typeset: renderer?.typst ? this.options.typeset : undefined,
           screenshot:
             renderer && this.options.renderBoard

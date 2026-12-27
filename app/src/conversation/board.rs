@@ -14,7 +14,7 @@ use crate::{
     sending, store,
     theme::ActivePalette as _,
     toast,
-    ui::{Floating as _, IconName, icon, muted, quiet_button},
+    ui::{Floating as _, IconName, icon, moving, muted, quiet_button},
     whiteboard::Stage,
     window::toggle_at,
 };
@@ -90,6 +90,27 @@ impl Conversation {
         cx.notify();
     }
 
+    fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<Stage> {
+        self.stage
+            .get_or_insert_with(|| {
+                cx.new(|cx| Stage::new(self.talk.id.clone(), self.composer.clone(), window, cx))
+            })
+            .clone()
+    }
+
+    pub(super) fn open_board_at(
+        &mut self,
+        at: Option<[f64; 2]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_board(true, window, cx);
+        if let Some(at) = at {
+            let view = self.stage(window, cx).read(cx).view.clone();
+            view.update(cx, |view, cx| view.visit(at, cx));
+        }
+    }
+
     /// Only the canvas takes up space. The controls and the model's live
     /// answer float above it and never become part of a board screenshot.
     pub(super) fn board(
@@ -98,22 +119,17 @@ impl Conversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let talk = &self.talk;
-        let thread = &talk.thread;
         let colors = cx.palette();
         let page = div().opacity(opacity).relative().size_full();
-        let page = if talk.starts {
+        let page = if self.talk.starts {
             page.flex()
                 .items_center()
                 .justify_center()
                 .child(muted("Opening board…", cx))
         } else {
-            let stage = self
-                .stage
-                .get_or_insert_with(|| cx.new(|cx| Stage::new(talk.id.clone(), window, cx)))
-                .clone();
-            page.child(stage)
+            page.child(self.stage(window, cx))
         };
+        let thread = &self.talk.thread;
         let back = div()
             .absolute()
             .top(px(12.))
@@ -145,18 +161,38 @@ impl Conversation {
             .or(thread.board_text.as_deref())
             .filter(|text| !text.is_empty())
             .or(thread.working.as_deref());
-        // Keep the zoom and undo controls reachable even in a small window.
+        let size = window.viewport_size();
+        let target = self
+            .composer
+            .read(cx)
+            .target(cx)
+            .zip(self.stage.as_ref())
+            .map(|(at, stage)| stage.read(cx).view.read(cx).on_screen(at))
+            .filter(|p| p.x >= px(0.) && p.x <= size.width && p.y >= px(0.) && p.y <= size.height);
+        let pinned = moving(
+            "pinned-prompt",
+            if target.is_some() { 1. } else { 0. },
+            160,
+            window,
+            cx,
+        );
+        // The same field follows a pin. When it pans out of sight the
+        // field returns to the bottom, still addressed to that cell.
         let prompt = v_flex()
-            .absolute()
-            .bottom_0()
-            .left(px(224.))
-            .right(px(224.))
+            .opacity(if target.is_some() {
+                pinned
+            } else {
+                1. - pinned
+            })
             .gap(px(6.))
             .children(
                 self.stage
                     .as_ref()
-                    .map(|stage| stage.read(cx).measure_prompt()),
+                    .map(|stage| stage.read(cx).measure_prompt(target.is_some())),
             )
+            .when(target.is_none(), |bar| {
+                bar.absolute().bottom_0().left(px(224.)).right(px(224.))
+            })
             .when(thread.waiting > 0 || thread.drafts > 0, |page| {
                 page.child(h_flex().mx_auto().occlude().child(
                     quiet_button("review-chat", "Review in chat").on_click(
@@ -164,31 +200,36 @@ impl Conversation {
                     ),
                 ))
             })
-            .when_some(error.map(|error| error.words()).or(answer), |page, text| {
-                page.child(
-                    div()
-                        .id("board-answer")
-                        .occlude()
-                        .w_full()
-                        .max_w(px(712.))
-                        .mx_auto()
-                        .px(px(12.))
-                        .py(px(4.))
-                        .floating(px(12.), cx)
-                        .shadow_sm()
-                        .max_h(px(90.))
-                        .overflow_y_scroll()
-                        .track_scroll(&self.stream_scroll)
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .text_color(if error.is_some() {
-                            colors.red
-                        } else {
-                            colors.link
-                        })
-                        .child(text.to_owned()),
-                )
-            })
+            .when_some(
+                error
+                    .map(|error| error.words())
+                    .or(answer.filter(|_| target.is_none() || thread.working.is_some())),
+                |page, text| {
+                    page.child(
+                        div()
+                            .id("board-answer")
+                            .occlude()
+                            .w_full()
+                            .max_w(px(712.))
+                            .mx_auto()
+                            .px(px(12.))
+                            .py(px(4.))
+                            .floating(px(12.), cx)
+                            .shadow_sm()
+                            .max_h(px(90.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.stream_scroll)
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .text_color(if error.is_some() {
+                                colors.red
+                            } else {
+                                colors.link
+                            })
+                            .child(text.to_owned()),
+                    )
+                },
+            )
             .children(self.notice(cx).map(|notice| {
                 div()
                     .mx_auto()
@@ -199,6 +240,46 @@ impl Conversation {
                     .child(notice)
             }))
             .child(self.composer.clone());
-        page.child(back).child(prompt)
+        let page = page.child(back);
+        if let Some(at) = target {
+            let left = at.x + px(430.) > size.width;
+            let above = at.y + px(240.) > size.height;
+            let corner = match (left, above) {
+                (false, false) => gpui::Anchor::TopLeft,
+                (true, false) => gpui::Anchor::TopRight,
+                (false, true) => gpui::Anchor::BottomLeft,
+                (true, true) => gpui::Anchor::BottomRight,
+            };
+            let offset = gpui::point(
+                px(if left { -12. } else { 12. }),
+                px(if above { -8. } else { 8. }),
+            );
+            page.child(
+                div()
+                    .absolute()
+                    .left(at.x - px(6.))
+                    .top(at.y - px(6.))
+                    .size(px(12.))
+                    .rounded_full()
+                    .bg(colors.link)
+                    .border_2()
+                    .border_color(colors.field)
+                    .shadow_sm(),
+            )
+            .child(
+                gpui::anchored()
+                    .position(at + offset)
+                    .anchor(corner)
+                    .snap_to_window_with_margin(gpui::Edges {
+                        left: px(12.),
+                        top: px(58.),
+                        right: px(12.),
+                        bottom: px(54.),
+                    })
+                    .child(prompt.w(px(410.))),
+            )
+        } else {
+            page.child(prompt)
+        }
     }
 }

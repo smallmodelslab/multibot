@@ -119,7 +119,7 @@ impl Conversation {
             cx.observe_in(&nav(cx), window, |this, _, window, cx| {
                 this.reveal(window, cx);
             }),
-            cx.subscribe(&composer, Self::on_composer),
+            cx.subscribe_in(&composer, window, Self::on_composer),
         ];
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
@@ -259,6 +259,7 @@ impl Conversation {
             composer.starts = talk.starts;
             composer.working = talk.thread.working.is_some();
             composer.hold = self.hold(cx);
+            composer.grid_hold = crate::whiteboard::grid_hold(Some(&talk.thread.server), cx);
             composer.speaks(talk, cx);
             composer.rehint(window, cx);
         });
@@ -362,8 +363,23 @@ impl Conversation {
         cx.notify();
     }
 
-    fn on_composer(&mut self, _: Entity<Composer>, event: &ComposerEvent, cx: &mut Context<Self>) {
+    fn on_composer(
+        &mut self,
+        _: &Entity<Composer>,
+        event: &ComposerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match event {
+            ComposerEvent::Aim => {
+                if let Some(stage) = &self.stage {
+                    stage
+                        .read(cx)
+                        .view
+                        .clone()
+                        .update(cx, |board, cx| board.aim(window, cx));
+                }
+            }
             ComposerEvent::Send(outgoing) => {
                 if outgoing.board {
                     self.flush_board(cx);

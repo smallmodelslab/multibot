@@ -51,6 +51,9 @@ pub struct Panel {
     /// The page as it was last known.
     known: Option<PageInfo>,
     frame: Option<(Entity<Frame>, Subscription)>,
+    /// The board covers this page. Keep the draft and scroll position
+    /// without leaving a native web view over the canvas.
+    suspended: bool,
     commenting: bool,
     comment: Option<Writing>,
     /// How far down the page is.
@@ -156,6 +159,7 @@ impl Panel {
             title,
             known: None,
             frame: None,
+            suspended: false,
             commenting: false,
             comment: None,
             top: 0.,
@@ -178,9 +182,26 @@ impl Panel {
         hold("pages", &self.talk, &hosts(cx))
     }
 
+    pub fn suspend(&mut self, suspended: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        if suspended {
+            self.sharing = false;
+            self.frame = None;
+        } else {
+            self.take(window, cx);
+        }
+        cx.notify();
+    }
+
     /// Takes on the page as it is now: new numbers are handed to it as it is,
     /// and a new layout loads it anew.
     fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.suspended {
+            return;
+        }
         if let Some(talk) = talk::talk(self.thread(), cx) {
             self.talk = talk;
         }
@@ -198,6 +219,12 @@ impl Panel {
             self.name(window, cx);
         }
         let version = page.layout_at.to_string();
+        let changed = before
+            .as_ref()
+            .is_some_and(|previous| previous.layout_at.to_bits() != page.layout_at.to_bits());
+        if changed {
+            self.comment = None;
+        }
         let Some((frame, before)) = self.frame.as_ref().zip(before) else {
             let (thread, id) = (self.thread().clone(), self.page.clone());
             let title = page.title.clone().into();
@@ -209,8 +236,7 @@ impl Panel {
             return;
         };
         let frame = frame.0.clone();
-        if before.layout_at.to_bits() != page.layout_at.to_bits() {
-            self.comment = None;
+        if changed {
             frame.update(cx, |frame, cx| frame.show(version, cx));
         } else if before.at.to_bits() != page.at.to_bits() {
             let command = feature_command("pages", "data", Some(self.thread()), json!(page.id));
