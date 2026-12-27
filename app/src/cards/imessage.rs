@@ -3,7 +3,7 @@
 
 use gpui::{AnyElement, Context, IntoElement as _, ParentElement as _, SharedString, Window};
 use gpui_base::SelectableText;
-use multibot_client::protocol::{Draft, DraftState, Host, command};
+use multibot_client::protocol::{Draft, DraftState, Host, PROTOCOL, command};
 use serde_json::{Value, json};
 
 use super::{CardView, Look, Place, frame, hosts};
@@ -40,6 +40,9 @@ fn send_hold(draft: &Draft, hosts: &[Host]) -> Option<SharedString> {
     Some(match mac {
         None => "The Mac that sends it isn't online.".into(),
         Some(mac) if !mac.online => format!("{} sends it, and isn't online.", mac.name).into(),
+        Some(mac) if mac.protocol < PROTOCOL => {
+            format!("{} sends it. Update Multibot there.", mac.name).into()
+        }
         Some(mac) if !mac.serves => {
             format!("{} sends it. Turn on server mode there.", mac.name).into()
         }

@@ -1260,10 +1260,11 @@ export class Threads {
               draft?.multiwork?.mail &&
               draft.multiwork.account === account,
           ).length,
-        // Those that were bots of their own, which Multiwork may still name.
-        formerly: [...this.threads]
-          .filter(([id, { multiwork }]) => multiwork && id !== threadId)
-          .map(([id]) => id),
+        // Those that were bots of their own, which Multiwork may still name
+        // though the user deleted their thread.
+        formerly: Object.keys(this.identity?.former ?? {}).filter(
+          (id) => id !== threadId,
+        ),
         hook: thread.multiwork,
         hue,
         id: threadId,
@@ -1303,6 +1304,9 @@ export class Threads {
           throw new Error(unreached);
         return;
       }
+      // Taken by a thread that was a bot of its own when it came first, and
+      // sent again to this one as Multiwork heard no answer.
+      if ([...this.threads.values()].some(({ wakes }) => wakes[wakeId])) return;
       const now = Date.now();
       for (const [id, { at }] of Object.entries(thread.wakes))
         if (at < now - keepWakesMs) delete thread.wakes[id];

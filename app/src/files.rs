@@ -14,11 +14,14 @@ use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{
     App, AppContext as _, Entity, Global, ImageSource, PathPromptOptions, SharedString, Task,
 };
-use multibot_client::{connect::data_folder, protocol::feature_command};
+use multibot_client::{
+    connect::data_folder,
+    protocol::{command, feature_command},
+};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::{store, toast};
+use crate::{store, team, toast};
 
 #[derive(Clone, Debug)]
 pub enum Copy {
@@ -90,6 +93,15 @@ fn folder() -> PathBuf {
     data_folder().join("opened")
 }
 
+/// A file on its way here, which goes again unless it gets the name it is for.
+struct Partial(PathBuf);
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        fs::remove_file(&self.0).ok();
+    }
+}
+
 /// Where a file is on this computer, brought here first where it isn't.
 pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf>> {
     let local = store::ask::<Option<PathBuf>>("localPath", json!([&**thread, path]), cx);
@@ -110,8 +122,17 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
         let to = folder().join(&*thread).join(inside);
         fs::create_dir_all(to.parent().context("That file has no folder.")?)?;
         // It may be on its way more than once, as when it is shown and opened.
-        let partial = to.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
-        let mut file = fs::File::create(&partial)?;
+        let partial = Partial(to.with_extension(format!("{}.part", uuid::Uuid::new_v4())));
+        if team::is_chat(&thread) {
+            let read = command("file.read", json!({ "threadId": &*thread, "path": path }));
+            let data: String = cx.update(|cx| store::call(read, cx)).await?;
+            let written = cx.background_spawn(async move {
+                fs::write(&partial.0, BASE64_STANDARD.decode(data)?)?;
+                anyhow::Ok(fs::rename(&partial.0, &to).map(|()| to)?)
+            });
+            return written.await;
+        }
+        let mut file = fs::File::create(&partial.0)?;
         let (mut at, mut size) = (0, None);
         loop {
             #[derive(Deserialize)]
@@ -142,7 +163,7 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
             }
         }
         drop(file);
-        fs::rename(&partial, &to)?;
+        fs::rename(&partial.0, &to)?;
         Ok(to)
     })
 }

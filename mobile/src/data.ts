@@ -84,7 +84,7 @@ const unpaired = new Set<string>();
 // of those it cannot, the user's Multibot Cloud, which only their computers
 // reach, and the phone's pairing code.
 type Computers = {
-  cloud: Pick<Host, "id" | "name" | "online" | "serves"> | null;
+  cloud: Pick<Host, "id" | "name" | "online" | "protocol" | "serves"> | null;
   code: string;
   hosts: Host[];
   offline: { address: string; unpaired: boolean }[];
@@ -126,6 +126,7 @@ const publish = () => {
           id: cloudId(cloudAddress),
           name: "Multibot Cloud",
           online: true,
+          protocol,
           serves: true,
         }
       : null,

@@ -107,6 +107,17 @@ impl Team {
     }
 }
 
+const CHAT: &str = "team-";
+
+/// The thread a team bot's chat is, once the list has it.
+pub fn chat(id: &str) -> String {
+    format!("{CHAT}{id}")
+}
+
+pub fn is_chat(thread: &str) -> bool {
+    thread.starts_with(CHAT)
+}
+
 pub fn key() -> Key {
     Key::feature("team", "list", None, Value::Null)
 }

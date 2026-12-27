@@ -18,7 +18,6 @@ use serde_json::json;
 
 use super::{
     LONGEST_INSTRUCTIONS, LONGEST_NAME,
-    join::chat,
     look::{GLASSES, HATS, colors, wearing},
 };
 use crate::{
@@ -193,7 +192,7 @@ impl NewTeam {
             Step::Hosting => self.make(window, cx),
             Step::Made => {
                 if let Some(id) = &self.made {
-                    let id = chat(id);
+                    let id = team::chat(id);
                     window.close_dialog(cx);
                     open_thread(id, cx);
                 }

@@ -2,13 +2,13 @@
 //! `multibot://app/v1/prompt?id=<thread>&text=<words>` goes to a thread, with
 //! what it says in the box for the user to send.
 
-use gpui::{App, BorrowAppContext as _, Global, SharedString};
+use gpui::{App, Global, SharedString};
 use serde_json::json;
 use url::Url;
 
 use crate::{
     nav::{Words, go, open_thread},
-    store, talk,
+    store, talk, team,
     toast::{self, main_window},
 };
 
@@ -59,21 +59,27 @@ pub fn show(cx: &mut App) {
 }
 
 fn deliver(cx: &mut App) {
-    if cx.global::<Waiting>().0.is_none() || store::threads(cx).is_none() {
-        return;
-    }
-    let Some(link) = cx.update_global(|waiting: &mut Waiting, _| waiting.0.take()) else {
+    let Some(link) = cx.global::<Waiting>().0.clone() else {
         return;
     };
-    if link.host_str() != Some("app") || link.path().trim_end_matches('/') != "/v1/prompt" {
-        return toast::failed("This release of Multibot doesn't know that link.", cx);
-    }
     let said = |name: &str| {
         link.query_pairs()
             .find(|(key, _)| key == name)
             .map(|(_, value)| value.into_owned())
     };
-    let to = match said("id") {
+    let to = said("id");
+    let known = store::threads(cx).is_some()
+        && (!to.as_deref().is_some_and(team::is_chat)
+            || team::teams(cx).is_some()
+            || store::failure(&team::key(), cx).is_some());
+    if !known {
+        return;
+    }
+    cx.set_global(Waiting::default());
+    if link.host_str() != Some("app") || link.path().trim_end_matches('/') != "/v1/prompt" {
+        return toast::failed("This release of Multibot doesn't know that link.", cx);
+    }
+    let to = match to {
         Some(id) => talk::talk(&id, cx),
         None => talk::current(cx),
     };

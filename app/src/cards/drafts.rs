@@ -3,7 +3,6 @@
 
 use std::{collections::HashMap, sync::LazyLock};
 
-use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Focusable as _, Global,
     InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Pixels,
@@ -27,7 +26,7 @@ use serde_json::{Value, json};
 use super::{CardView, Look, Place, frame};
 use crate::{
     files,
-    sending::{From, Picked},
+    sending::Picked,
     store::{self, Key},
     theme::ActivePalette as _,
     time::time_of,
@@ -385,20 +384,8 @@ impl CardView<Outgoing> {
             Vec::new()
         };
         let read = cx.background_spawn(async move {
-            let added = added
-                .into_iter()
-                .map(|file| {
-                    let data = match &file.from {
-                        From::Path(path) => std::fs::read(path)?,
-                        From::Memory(image) => image.bytes.clone(),
-                    };
-                    anyhow::Ok(json!({
-                        "name": &*file.name,
-                        "type": &*file.kind,
-                        "data": BASE64_STANDARD.encode(data),
-                    }))
-                })
-                .collect::<anyhow::Result<Vec<Value>>>()?;
+            let added = added.iter().map(Picked::upload);
+            let added = added.collect::<anyhow::Result<Vec<Value>>>()?;
             edit["added"] = added.into();
             Ok(Some(edit))
         });
@@ -859,7 +846,6 @@ impl Look for Outgoing {
                 this.button("discard", "Discard", cx, |this, _, cx| {
                     this.answer("discard", cx);
                 })
-                .disabled(deciding)
                 .held(this.hold(cx)),
             )
             .action(
@@ -869,7 +855,6 @@ impl Look for Outgoing {
                     cx,
                     |this, _, cx| this.answer("send", cx),
                 )
-                .disabled(deciding)
                 .held(this.hold(cx).or_else(|| this.missing())),
             )
             .into_any_element()

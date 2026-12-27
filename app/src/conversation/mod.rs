@@ -19,7 +19,7 @@ use gpui_component::{
     v_flex,
 };
 use multibot_client::protocol::{Message, Role, command};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::{
     cards::Cards,
@@ -31,7 +31,6 @@ use crate::{
     store::{self, Key},
     talk::{self, Talk},
     theme::{ActivePalette as _, DISPLAY, MEDIUM},
-    toast,
     ui::{
         Floating as _, Held as _, IconName, fade, icon, icon_button, moving, muted, quiet_button,
     },
@@ -102,7 +101,7 @@ impl Conversation {
             cx.observe_in(&nav(cx), window, |this, _, window, cx| {
                 this.reveal(window, cx);
             }),
-            cx.subscribe_in(&composer, window, Self::on_composer),
+            cx.subscribe(&composer, Self::on_composer),
         ];
         let list = ListState::new(0, ListAlignment::Top, px(600.));
         list.set_follow_mode(FollowMode::Tail);
@@ -329,20 +328,11 @@ impl Conversation {
         cx.notify();
     }
 
-    fn on_composer(
-        &mut self,
-        _: &Entity<Composer>,
-        event: &ComposerEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_composer(&mut self, _: Entity<Composer>, event: &ComposerEvent, cx: &mut Context<Self>) {
         match event {
             ComposerEvent::Send(outgoing) => {
                 self.list.scroll_to_end();
                 sending::send(self.talk.id.clone(), self.talk.starts, outgoing.clone(), cx);
-            }
-            ComposerEvent::Edit { message, text } => {
-                self.edit(message.clone(), text.clone(), window, cx);
             }
             ComposerEvent::Stop => store::send(
                 command("thread.stop", json!({ "threadId": &*self.talk.id })),
@@ -351,38 +341,6 @@ impl Conversation {
             ),
             ComposerEvent::Changed => cx.notify(),
         }
-    }
-
-    fn edit(
-        &mut self,
-        message: Arc<Message>,
-        text: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let edited = store::call::<Value>(
-            command(
-                "message.edit",
-                json!({ "threadId": &*self.talk.id, "messageId": message.id, "text": text }),
-            ),
-            cx,
-        );
-        cx.spawn_in(window, async move |this, cx| {
-            let Err(error) = edited.await else {
-                return;
-            };
-            this.update_in(cx, |this, window, cx| {
-                toast::error(&error, cx);
-                // Back to editing it, unless they have written something since.
-                this.composer.update(cx, |composer, cx| {
-                    if !composer.busy(cx) && composer.draft.is_none() {
-                        composer.edit(message, &text, window, cx);
-                    }
-                });
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// The conversation's part of the window's strip: which thread it is, with

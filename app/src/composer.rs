@@ -23,26 +23,18 @@ use crate::{
     comments,
     kept::{keep, kept},
     nav::Words,
-    sending::{From, Outgoing, Picked, take_unsent},
+    sending::{self, From, Outgoing, Picked, take_unedited, take_unsent},
     shortcuts::Dictate,
-    speaking::Speaking,
+    speaking::{Speaking, WRITING_DOWN},
     theme::ActivePalette as _,
     toast,
     ui::{Held as _, IconName, icon, icon_button},
     words::{bytes, excerpt, excerpt_of},
 };
 
-/// What the next message replies to, or the one of the user's it edits.
-#[derive(Clone, Debug)]
-pub enum Draft {
-    Reply(Arc<Message>),
-    Edit(Arc<Message>),
-}
-
 #[derive(Clone, Debug)]
 pub enum ComposerEvent {
     Send(Outgoing),
-    Edit { message: Arc<Message>, text: String },
     Stop,
     Changed,
 }
@@ -51,9 +43,9 @@ pub enum ComposerEvent {
 /// or the app closes.
 #[derive(Default)]
 struct Aside {
-    draft: Option<Draft>,
-    /// The words of a message they are editing.
-    edited: SharedString,
+    replied: Option<Arc<Message>>,
+    /// The message they are editing, and its words now.
+    edit: Option<(Arc<Message>, String)>,
     files: Vec<Picked>,
 }
 
@@ -61,10 +53,41 @@ struct Aside {
 struct Asides(HashMap<SharedString, Aside>);
 impl Global for Asides {}
 
+/// Adds to what is written in a thread the user left, or to an edit there.
+pub fn write_later(thread: &str, edited: Option<&str>, words: &str, cx: &mut App) {
+    let add = |written: &mut String| {
+        if !written.is_empty() && !written.ends_with(char::is_whitespace) {
+            written.push(' ');
+        }
+        written.push_str(words);
+    };
+    match edited {
+        None => keep(cx, |kept| {
+            add(kept.written.entry(thread.to_owned()).or_default());
+        }),
+        Some(id) => {
+            let aside = cx.default_global::<Asides>().0.get_mut(thread);
+            let edit = aside.and_then(|aside| aside.edit.as_mut());
+            if let Some((_, text)) = edit.filter(|(message, _)| message.id == id) {
+                add(text);
+            }
+        }
+    }
+}
+
+/// What the user was writing in a thread.
+fn written(thread: &str, cx: &App) -> String {
+    kept(cx).written.get(thread).cloned().unwrap_or_default()
+}
+
 pub struct Composer {
     pub thread: SharedString,
     pub field: Entity<TextareaState>,
-    pub draft: Option<Draft>,
+    /// What the message being written replies to.
+    replied: Option<Arc<Message>>,
+    /// The message of the user's whose words the field has, until they are done
+    /// with it and go on with the one they were writing.
+    pub editing: Option<Arc<Message>>,
     files: Vec<Picked>,
     /// Who it is to.
     pub name: SharedString,
@@ -90,18 +113,14 @@ impl Composer {
     ) -> Self {
         let aside = cx.default_global::<Asides>().0.remove(&thread);
         let Aside {
-            draft,
-            edited,
+            replied,
+            edit,
             files,
         } = aside.unwrap_or_default();
-        let mut written = kept(cx).written.get(&*thread).cloned().unwrap_or_default();
-        if let Some(Draft::Edit(_)) = draft {
-            // What was dictated as they left goes with the words they edit.
-            written = format!("{edited} {written}").trim_end().to_owned();
-            keep(cx, |kept| {
-                kept.written.remove(&*thread);
-            });
-        }
+        let (editing, written) = match edit {
+            Some((message, text)) => (Some(message), text),
+            None => (None, written(&thread, cx)),
+        };
         let placeholder = SharedString::from(format!("Message {name}"));
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -135,20 +154,22 @@ impl Composer {
         .detach();
         cx.observe_window_activation(window, |this, _, cx| this.drop_dictation(cx))
             .detach();
-        let speaking = Speaking::back(&thread, window, cx);
-        Self {
+        let mut this = Self {
             thread,
             field,
-            draft,
+            replied,
+            editing,
             files,
             hinted: placeholder,
             name,
             working: false,
             starts: false,
-            speaking,
+            speaking: Speaking::default(),
             hold: None,
             _subscriptions: [changes, commented],
-        }
+        };
+        this.go_on(window, cx);
+        this
     }
 
     /// Says again what the field is for.
@@ -173,10 +194,10 @@ impl Composer {
 
     /// Keeps what is written, for when the user comes back to the thread.
     fn keep(&self, cx: &mut Context<Self>) {
-        let text = match self.draft {
-            Some(Draft::Edit(_)) => String::new(),
-            _ => self.text(cx).to_string(),
-        };
+        if self.editing.is_some() {
+            return;
+        }
+        let text = self.text(cx).to_string();
         let thread = self.thread.to_string();
         if kept(cx).written.get(&thread).map_or("", |had| had) == text {
             return;
@@ -191,17 +212,15 @@ impl Composer {
     }
 
     fn put_aside(&mut self, cx: &mut App) {
-        let draft = self.draft.take();
-        let files = std::mem::take(&mut self.files);
-        if draft.is_none() && files.is_empty() {
+        let text = self.text(cx).to_string();
+        let aside = Aside {
+            replied: self.replied.take(),
+            edit: self.editing.take().map(|message| (message, text)),
+            files: std::mem::take(&mut self.files),
+        };
+        if aside.replied.is_none() && aside.edit.is_none() && aside.files.is_empty() {
             return;
         }
-        let edited = self.text(cx);
-        let aside = Aside {
-            draft,
-            edited,
-            files,
-        };
         let asides = &mut cx.default_global::<Asides>().0;
         asides.insert(self.thread.clone(), aside);
     }
@@ -228,7 +247,7 @@ impl Composer {
     pub fn offer(&mut self, words: Words, window: &mut Window, cx: &mut Context<Self>) {
         let name = &self.name;
         match words {
-            _ if matches!(self.draft, Some(Draft::Edit(_))) => toast::failed(
+            _ if self.editing.is_some() => toast::failed(
                 format!("You are editing a message in {name}. Send or cancel it first."),
                 cx,
             ),
@@ -275,18 +294,23 @@ impl Composer {
 
     pub fn reply(&mut self, message: Arc<Message>, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_editing(window, cx);
-        self.draft = Some(Draft::Reply(message));
+        self.replied = Some(message);
         self.field.update(cx, |field, cx| field.focus(window, cx));
         cx.notify();
     }
 
-    /// Lets go of an edit, for what waited for it to end.
+    /// Lets go of an edit, with what they are saying in it.
     fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.draft, Some(Draft::Edit(_))) {
-            self.draft = None;
-            self.write("", window, cx);
-            self.take_back(window, cx);
+        if self.editing.take().is_some() {
+            self.unedited(window, cx);
         }
+    }
+
+    /// Back to the message the user was writing, and what waited for that.
+    fn unedited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.write(written(&self.thread, cx), window, cx);
+        self.go_on(window, cx);
+        self.take_back(window, cx);
     }
 
     pub fn edit(
@@ -296,14 +320,20 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.draft = Some(Draft::Edit(message));
+        // What they are saying goes to what they are writing, or with the edit
+        // they leave for this one.
+        if self.editing.is_none() {
+            self.leave(cx);
+        }
+        self.editing = Some(message);
+        self.go_on(window, cx);
         self.write(words.to_owned(), window, cx);
     }
 
     pub fn add_files(&mut self, picked: Vec<Picked>, cx: &mut Context<Self>) {
         let mut refused = Vec::new();
         for file in picked {
-            match file.refused(&self.files) {
+            match file.refused(&self.files, &self.thread) {
                 Some(why) if refused.contains(&why) => {}
                 Some(why) => refused.push(why),
                 None => self.files.push(file),
@@ -367,7 +397,7 @@ impl Composer {
 
     /// Takes back what didn't reach the thread, before what was written since.
     pub fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.draft, Some(Draft::Edit(_))) {
+        if self.editing.is_some() {
             return;
         }
         while let Some(back) = take_unsent(&self.thread, cx) {
@@ -382,17 +412,22 @@ impl Composer {
             comments::change(&self.thread, cx, |all| {
                 all.splice(0..0, back.comments);
             });
-            if let (None, Some(replied)) = (&self.draft, back.replied) {
-                self.draft = Some(Draft::Reply(replied));
-            }
+            self.replied = self.replied.take().or(back.replied);
+        }
+        // An edit waits until they aren't writing.
+        if !self.busy(cx)
+            && self.replied.is_none()
+            && let Some((message, text)) = take_unedited(&self.thread, cx)
+        {
+            self.edit(message, &text, window, cx);
         }
     }
 
     fn can_send(&self, cx: &App) -> bool {
-        let editing = matches!(self.draft, Some(Draft::Edit(_)));
         self.hold.is_none()
+            && !self.writing_down(cx)
             && (!self.text(cx).trim().is_empty()
-                || !editing
+                || self.editing.is_none()
                     && (!self.files.is_empty() || !comments::of(&self.thread, cx).is_empty()))
     }
 
@@ -400,22 +435,24 @@ impl Composer {
         if !self.can_send(cx) {
             return;
         }
+        // The last of what they said is written down before it can go.
         self.stop_dictating(cx);
+        if self.writing_down(cx) {
+            return;
+        }
         let text = self.text(cx).trim().to_owned();
-        let event = match self.draft.take() {
-            Some(Draft::Edit(message)) => ComposerEvent::Edit { message, text },
-            draft => ComposerEvent::Send(Outgoing {
-                text,
-                files: std::mem::take(&mut self.files),
-                comments: comments::change(&self.thread, cx, std::mem::take),
-                replied: match draft {
-                    Some(Draft::Reply(message)) => Some(message),
-                    _ => None,
-                },
-            }),
+        if let Some(message) = self.editing.take() {
+            sending::edit(self.thread.clone(), message, text, cx);
+            return self.unedited(window, cx);
+        }
+        let outgoing = Outgoing {
+            text,
+            files: std::mem::take(&mut self.files),
+            comments: comments::change(&self.thread, cx, std::mem::take),
+            replied: self.replied.take(),
         };
         self.write("", window, cx);
-        cx.emit(event);
+        cx.emit(ComposerEvent::Send(outgoing));
         self.take_back(window, cx);
     }
 
@@ -469,15 +506,15 @@ impl Composer {
 
     fn chips(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut chips = Vec::new();
-        if let Some(draft) = &self.draft {
-            let (name, message) = match draft {
-                Draft::Reply(message) if message.mine() => ("Replying to yourself".into(), message),
-                Draft::Reply(message) => {
-                    let from = message.from.as_ref().map(|from| from.name.clone());
-                    let name = from.unwrap_or_else(|| self.name.to_string());
-                    (format!("Replying to {name}").into(), message)
-                }
-                Draft::Edit(message) => ("Editing".into(), message),
+        if let Some(message) = self.editing.as_ref().or(self.replied.as_ref()) {
+            let name = if self.editing.is_some() {
+                "Editing".into()
+            } else if message.mine() {
+                "Replying to yourself".into()
+            } else {
+                let from = message.from.as_ref().map(|from| from.name.clone());
+                let name = from.unwrap_or_else(|| self.name.to_string());
+                format!("Replying to {name}").into()
             };
             let detail = excerpt_of(message);
             chips.push(self.chip(
@@ -487,8 +524,11 @@ impl Composer {
                 None,
                 cx,
                 |this, window, cx| {
-                    this.stop_editing(window, cx);
-                    this.draft = None;
+                    if this.editing.is_some() {
+                        this.stop_editing(window, cx);
+                    } else {
+                        this.replied = None;
+                    }
                     cx.notify();
                 },
             ));
@@ -525,8 +565,11 @@ impl Composer {
     /// What ends the pill, the last of them filled: stop while the bot is at
     /// work, send once something is written, or else what a voice chat takes.
     fn actions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = Button> + use<> {
-        let editing = matches!(self.draft, Some(Draft::Edit(_)));
-        let quiet = !self.working && !editing && self.hold.is_none() && !self.can_send(cx);
+        let quiet = !self.working
+            && self.editing.is_none()
+            && self.hold.is_none()
+            && !self.writing_down(cx)
+            && !self.can_send(cx);
         let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
         let start = if quiet { self.start_chat(cx) } else { None };
         let buttons = match (hang_up, start) {
@@ -551,9 +594,10 @@ impl Composer {
                 .tooltip(format!("Stop {}", self.name))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)));
         }
-        let hold = || {
-            let hold = self.hold.clone();
-            hold.unwrap_or_else(|| "Write something first".into())
+        let hold = || match &self.hold {
+            Some(hold) => hold.clone(),
+            None if self.writing_down(cx) => WRITING_DOWN.into(),
+            None => "Write something first".into(),
         };
         Button::new("send")
             .primary()

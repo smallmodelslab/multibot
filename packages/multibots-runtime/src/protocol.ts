@@ -367,7 +367,7 @@ export const furtherDraft = (
 export const draftHolds = (
   { hostId }: Pick<Draft, "hostId">,
   { server }: Pick<Thread, "server">,
-  hosts: Pick<Host, "id" | "name" | "online" | "serves">[],
+  hosts: Pick<Host, "id" | "name" | "online" | "protocol" | "serves">[],
 ): { decline: string | null; send: string | null } => {
   if (!hosts.some(({ id }) => id === server)) {
     const held = "The computer running this thread can't be reached.";
@@ -380,9 +380,11 @@ export const draftHolds = (
       ? "The Mac that sends it isn't online."
       : !mac.online
         ? `${mac.name} sends it, and isn't online.`
-        : !mac.serves
-          ? `${mac.name} sends it. Turn on server mode there.`
-          : null,
+        : mac.protocol < protocol
+          ? `${mac.name} sends it. Update Multibot there.`
+          : !mac.serves
+            ? `${mac.name} sends it. Turn on server mode there.`
+            : null,
   };
 };
 

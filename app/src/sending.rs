@@ -4,7 +4,7 @@
 
 use std::{
     collections::HashMap,
-    fs::File,
+    fs::{self, File},
     io::{Read as _, Seek as _, SeekFrom},
     path::{Path, PathBuf},
     sync::Arc,
@@ -14,12 +14,12 @@ use anyhow::{Context as _, Result};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{App, AppContext as _, AsyncApp, Entity, Global, Image, SharedString, Task};
 use multibot_client::protocol::{
-    Attachment, Comment, Message, Quote, Role, ThreadDetail, command, comments_text,
+    Attachment, Comment, Message, Quote, Role, ThreadDetail, UPLOAD_COUNT, command, comments_text,
     feature_command,
 };
 use serde_json::{Value, json};
 
-use crate::{nav, store, talk, time::now, toast};
+use crate::{nav, store, talk, team, time::now, toast};
 
 /// A file crosses in parts of at most this many bytes.
 const PART: usize = 4 * 1024 * 1024;
@@ -27,6 +27,8 @@ const MB: u64 = 1024 * 1024;
 const COUNT: usize = 20;
 const LARGEST: u64 = 200 * MB;
 const LARGEST_IMAGE: u64 = 25 * MB;
+/// All that a team bot takes with a message (`hostedLargest`).
+const LARGEST_TEAM: u64 = 10 * MB;
 
 /// A file the user picked, dropped or pasted.
 #[derive(Clone, Debug)]
@@ -35,6 +37,9 @@ pub struct Picked {
     pub kind: SharedString,
     pub size: u64,
     pub from: From,
+    /// The thread that has it, of a message that didn't reach it, and what it is
+    /// there, not to send it again.
+    had: Option<(SharedString, Attachment)>,
 }
 
 #[derive(Clone, Debug)]
@@ -67,6 +72,7 @@ impl Picked {
                 .into(),
             size: about.len(),
             from: From::Path(path.to_owned()),
+            had: None,
         })
     }
 
@@ -78,6 +84,7 @@ impl Picked {
             kind: kind.into(),
             size: image.bytes.len() as u64,
             from: From::Memory(Arc::new(image)),
+            had: None,
         }
     }
 
@@ -85,8 +92,23 @@ impl Picked {
         self.kind.starts_with("image/")
     }
 
-    /// Why it can't go with those picked before it.
-    pub fn refused(&self, picked: &[Self]) -> Option<String> {
+    /// Why it can't go to a thread with those picked before it.
+    pub fn refused(&self, picked: &[Self], thread: &str) -> Option<String> {
+        if team::is_chat(thread) {
+            // As the files come to in base64.
+            let all = picked.iter().chain([self]);
+            let all: u64 = all.map(|file| file.size.next_multiple_of(3)).sum();
+            return if picked.len() >= UPLOAD_COUNT {
+                Some(format!("A message carries at most {UPLOAD_COUNT} files."))
+            } else if all > LARGEST_TEAM {
+                let most = LARGEST_TEAM / MB;
+                Some(format!(
+                    "A team bot takes at most {most} MB of files with a message."
+                ))
+            } else {
+                None
+            };
+        }
         let largest = if self.is_image() {
             LARGEST_IMAGE
         } else {
@@ -110,6 +132,19 @@ impl Picked {
         } else {
             None
         }
+    }
+
+    /// The whole of it, in a command.
+    pub fn upload(&self) -> Result<Value> {
+        let data = match &self.from {
+            From::Path(path) => fs::read(path)?,
+            From::Memory(image) => image.bytes.clone(),
+        };
+        Ok(json!({
+            "name": &*self.name,
+            "type": &*self.kind,
+            "data": BASE64_STANDARD.encode(data),
+        }))
     }
 
     fn part(&self, at: u64) -> Result<Vec<u8>> {
@@ -152,6 +187,8 @@ pub struct Sending {
     waiting: HashMap<SharedString, Vec<Queued>>,
     /// What didn't reach a thread, until its composer takes it back.
     unsent: HashMap<SharedString, Vec<Outgoing>>,
+    /// The edits of the user's messages that weren't taken, until it does.
+    unedited: HashMap<SharedString, Vec<(Arc<Message>, String)>>,
     /// How much of a message's files is there, from 0 to 1, by its id.
     arrived: HashMap<String, f32>,
     count: usize,
@@ -193,6 +230,31 @@ pub fn is_pending(message: &Message) -> bool {
 /// What didn't reach a thread, the last first.
 pub fn take_unsent(thread: &SharedString, cx: &mut App) -> Option<Outgoing> {
     sending(cx).update(cx, |sending, _| sending.unsent.get_mut(thread)?.pop())
+}
+
+/// The last edit that wasn't taken.
+pub fn take_unedited(thread: &SharedString, cx: &mut App) -> Option<(Arc<Message>, String)> {
+    sending(cx).update(cx, |sending, _| sending.unedited.get_mut(thread)?.pop())
+}
+
+/// Has a message of the user's say something else.
+pub fn edit(thread: SharedString, message: Arc<Message>, text: String, cx: &mut App) {
+    let args = json!({ "threadId": &*thread, "messageId": message.id, "text": text });
+    let edited = store::call::<Value>(command("message.edit", args), cx);
+    cx.spawn(async move |cx| {
+        let Err(error) = edited.await else {
+            return;
+        };
+        cx.update(|cx| {
+            toast::error(&error, cx);
+            sending(cx).update(cx, |sending, cx| {
+                let unedited = sending.unedited.entry(thread).or_default();
+                unedited.push((message, text));
+                cx.notify();
+            });
+        });
+    })
+    .detach();
 }
 
 pub fn send(thread: SharedString, starts: bool, outgoing: Outgoing, cx: &mut App) {
@@ -258,10 +320,10 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
                 queued.starts,
             ))
         });
-        let Some((pending, outgoing, starts)) = next else {
+        let Some((pending, mut outgoing, starts)) = next else {
             return;
         };
-        let sent = deliver(&thread, &pending, &outgoing, starts, cx).await;
+        let sent = deliver(&thread, &pending, &mut outgoing, starts, cx).await;
         cx.update(|cx| {
             sending(cx).update(cx, |sending, cx| {
                 if let Some(queue) = sending.waiting.get_mut(&thread) {
@@ -309,15 +371,35 @@ pub fn make(thread: &str, starts: bool, cx: &App) -> Task<Result<()>> {
 async fn deliver(
     thread: &SharedString,
     pending: &Message,
-    outgoing: &Outgoing,
+    outgoing: &mut Outgoing,
     starts: bool,
     cx: &mut AsyncApp,
 ) -> Result<Message> {
     cx.update(|cx| make(thread, starts, cx)).await?;
+    let mut input = json!({ "text": outgoing.text });
+    if let Some(replied) = &outgoing.replied {
+        input["replyTo"] = replied.id.clone().into();
+    }
+    if !outgoing.comments.is_empty() {
+        input["comments"] = json!(outgoing.comments);
+    }
+    // A team bot takes them with the message.
+    if outgoing.files.is_empty() || team::is_chat(thread) {
+        let files = outgoing.files.clone();
+        let uploads = cx.background_spawn(async move {
+            let uploads = files.iter().map(Picked::upload);
+            uploads.collect::<Result<Vec<_>>>()
+        });
+        input["threadId"] = json!(&**thread);
+        input["uploads"] = uploads.await?.into();
+        return cx
+            .update(|cx| store::call(command("thread.send", input), cx))
+            .await;
+    }
     let mut files = Vec::new();
     let total = outgoing.files.iter().map(|file| file.size).sum::<u64>();
     let mut before = 0;
-    for file in &outgoing.files {
+    for file in &mut outgoing.files {
         let arrived = |at: u64, cx: &mut AsyncApp| {
             let part = (before + at) as f32 / total.max(1) as f32;
             cx.update(|cx| {
@@ -328,30 +410,22 @@ async fn deliver(
             });
         };
         arrived(0, cx);
-        let kept = match upload(thread, file, &arrived, cx).await {
-            // Its server started again, or another writes the thread now: what
-            // came before is gone with it.
-            Err(_) if file.size > PART as u64 => upload(thread, file, &arrived, cx).await?,
-            kept => kept?,
+        let had = file.had.as_ref().filter(|(at, _)| at == thread);
+        let kept = match had {
+            Some((_, kept)) => kept.clone(),
+            None => match upload(thread, file, &arrived, cx).await {
+                // Its server started again, or another writes the thread now:
+                // what came before is gone with it.
+                Err(_) if file.size > PART as u64 => upload(thread, file, &arrived, cx).await?,
+                kept => kept?,
+            },
         };
+        file.had = Some((thread.clone(), kept.clone()));
         before += file.size;
         files.push(kept);
     }
-    let mut input = json!({ "text": outgoing.text });
-    if let Some(replied) = &outgoing.replied {
-        input["replyTo"] = replied.id.clone().into();
-    }
-    if !outgoing.comments.is_empty() {
-        input["comments"] = json!(outgoing.comments);
-    }
-    let say = if files.is_empty() {
-        input["threadId"] = json!(&**thread);
-        input["uploads"] = json!([]);
-        command("thread.send", input)
-    } else {
-        input["files"] = json!(files);
-        feature_command("library", "send", Some(thread), input)
-    };
+    input["files"] = json!(files);
+    let say = feature_command("library", "send", Some(thread), input);
     cx.update(|cx| store::call(say, cx)).await
 }
 

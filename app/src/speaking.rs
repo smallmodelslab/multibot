@@ -15,8 +15,8 @@ use multibot_client::protocol::{Host, HostVoice};
 use multibot_live::{Dictation, DictationEvent, Picked, VoiceChat, VoiceChatEvent, VoiceKind};
 
 use crate::{
-    composer::Composer,
-    kept::{keep, kept},
+    composer::{Composer, write_later},
+    kept::kept,
     sending,
     shortcuts::Dictate,
     store,
@@ -32,6 +32,8 @@ const HELD: Duration = Duration::from_millis(400);
 /// What a server that writes down what the user says outside a voice chat says
 /// it can do, while it has what that takes.
 const HEARS: &str = "voice:hears";
+
+pub const WRITING_DOWN: &str = "Writing down what you said";
 
 pub struct Speaking {
     /// What the thread's voice chats run on, or why there is nothing now; none
@@ -51,9 +53,13 @@ pub struct Speaking {
 /// The thread that hears it, and what the composer takes of it.
 type Dictating = (SharedString, Entity<Dictation>, [Subscription; 2]);
 
-/// What was still being written down in threads as the user left them.
+/// Where dictated words go: a thread's next message, or an edit there of the
+/// message of this id.
+type Place = (SharedString, Option<String>);
+
+/// What was still being written down as the user left.
 #[derive(Default)]
-struct Left(HashMap<SharedString, (SharedString, Entity<Dictation>, Subscription)>);
+struct Left(HashMap<Place, (SharedString, Entity<Dictation>, Subscription)>);
 impl Global for Left {}
 
 impl Default for Speaking {
@@ -66,18 +72,6 @@ impl Default for Speaking {
             starting: None,
             dictation: None,
             pressed: None,
-        }
-    }
-}
-
-impl Speaking {
-    /// In a thread the user comes to, with what is still being written down of
-    /// what they said there.
-    pub fn back(thread: &str, window: &mut Window, cx: &mut Context<Composer>) -> Self {
-        let left = cx.default_global::<Left>().0.remove(thread);
-        Self {
-            dictation: left.map(|(hears, dictation, _)| writes(hears, dictation, window, cx)),
-            ..Self::default()
         }
     }
 }
@@ -149,17 +143,6 @@ fn picked(cx: &App) -> Picked {
         microphone: kept(cx).microphone.clone(),
         speaker: None,
     }
-}
-
-/// Adds to what is written in a thread the user left.
-fn write_later(thread: &str, words: &str, cx: &mut App) {
-    keep(cx, |kept| {
-        let written = kept.written.entry(thread.to_owned()).or_default();
-        if !written.is_empty() && !written.ends_with(char::is_whitespace) {
-            written.push(' ');
-        }
-        written.push_str(words);
-    });
 }
 
 impl Composer {
@@ -256,6 +239,27 @@ impl Composer {
         dictation.is_some_and(|(_, dictation, _)| dictation.read(cx).listening())
     }
 
+    /// Whether some of what the user said is still to come.
+    pub fn writing_down(&self, cx: &App) -> bool {
+        let dictation = self.speaking.dictation.as_ref();
+        dictation.is_some_and(|(_, dictation, _)| {
+            let dictation = dictation.read(cx);
+            dictation.writing() && !dictation.listening()
+        })
+    }
+
+    fn place(&self) -> Place {
+        let edited = self.editing.as_ref().map(|message| message.id.clone());
+        (self.thread.clone(), edited)
+    }
+
+    /// Takes on what is still being written down of what the user said here.
+    pub fn go_on(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let left = cx.default_global::<Left>().0.remove(&self.place());
+        self.speaking.dictation =
+            left.map(|(hears, dictation, _)| writes(hears, dictation, window, cx));
+    }
+
     fn dictate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(thread) = self.speaking.hears.clone() else {
             return;
@@ -318,23 +322,25 @@ impl Composer {
         }
     }
 
-    /// Ends dictation as the user leaves the thread: what they said is still
-    /// written there.
+    /// Ends dictation as the user leaves what they are writing: what they said
+    /// is still written there.
     pub fn leave(&mut self, cx: &mut App) {
         let Some((hears, dictation, _)) = self.speaking.dictation.take() else {
             return;
         };
-        let thread = self.thread.clone();
+        let place = self.place();
         let writes = cx.subscribe(&dictation, {
-            let thread = thread.clone();
+            let (thread, edited) = place.clone();
             move |_, event, cx| match event {
-                DictationEvent::Words(words) => write_later(&thread, words, cx),
+                DictationEvent::Words(words) => {
+                    write_later(&thread, edited.as_deref(), words, cx);
+                }
                 DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
             }
         });
         dictation.update(cx, |dictation, cx| dictation.stop(cx));
         let left = (hears, dictation.clone(), writes);
-        cx.default_global::<Left>().0.insert(thread.clone(), left);
+        cx.default_global::<Left>().0.insert(place.clone(), left);
         cx.spawn(async move |cx| {
             while dictation.read_with(cx, |dictation, _| dictation.writing()) {
                 let while_written = Duration::from_millis(200);
@@ -343,10 +349,10 @@ impl Composer {
             cx.update(|cx| {
                 let left = &mut cx.default_global::<Left>().0;
                 if left
-                    .get(&thread)
+                    .get(&place)
                     .is_some_and(|(_, each, _)| *each == dictation)
                 {
-                    left.remove(&thread);
+                    left.remove(&place);
                 }
             });
         })
@@ -380,7 +386,7 @@ impl Composer {
         let label = if listening {
             "Stop voice input"
         } else if writing {
-            "Writing down what you said"
+            WRITING_DOWN
         } else {
             "Start voice input"
         };

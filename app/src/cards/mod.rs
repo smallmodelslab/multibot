@@ -20,9 +20,7 @@ use gpui::{
     IntoElement, ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
     Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{
-    Disableable as _, button::Button, h_flex, text::TextView, tooltip::Tooltip, v_flex,
-};
+use gpui_component::{button::Button, h_flex, text::TextView, tooltip::Tooltip, v_flex};
 use multibot_client::protocol::{Card, CardState, Host, Message, command};
 use serde::{Deserialize as _, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -209,6 +207,8 @@ impl Global for Deciding {}
 
 type Answered = (SharedString, SharedString, String);
 
+const ANSWERED: &str = "Your answer is on its way";
+
 /// One of them came to its server, or failed to.
 fn decided(card: &Answered, cx: &mut App) {
     cx.default_global::<Deciding>().0.remove(card);
@@ -291,13 +291,15 @@ impl<L: Look> CardView<L> {
                 cx.update(|cx| store::call::<Value>(decide, cx)).await
             }
             .await;
-            let loaded = cx.update(|cx| {
-                if let Err(error) = &done {
-                    toast::error(error, cx);
+            match done {
+                Ok(_) => {
+                    cx.update(|cx| store::reload(&key, cx)).await.ok();
                 }
-                store::reload(&key, cx)
-            });
-            loaded.await.ok();
+                Err(error) => cx.update(|cx| {
+                    toast::error(&error, cx);
+                    store::refresh(&key, cx);
+                }),
+            }
             cx.update(|cx| decided(&answered, cx));
         })
         .detach();
@@ -312,8 +314,8 @@ impl<L: Look> CardView<L> {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         quiet_button(id, label)
-            .disabled(self.deciding(cx).is_some())
             .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+            .held(self.deciding(cx).map(|_| ANSWERED))
     }
 
     /// The one that does what the card is for.
@@ -325,8 +327,8 @@ impl<L: Look> CardView<L> {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         main_button(id, label)
-            .disabled(self.deciding(cx).is_some())
             .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+            .held(self.deciding(cx).map(|_| ANSWERED))
     }
 
     /// An answer that leaves things as they are, held only by its server.

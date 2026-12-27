@@ -20,11 +20,6 @@ use crate::{
     ui::{Held as _, heading, main_button},
 };
 
-/// The chat of a team bot just made or joined, once the list has it.
-pub fn chat(id: &str) -> String {
-    format!("team-{id}")
-}
-
 pub fn open(window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Join::new(window, cx));
     let field = view.read(cx).link.read(cx).focus_handle(cx);
@@ -91,7 +86,7 @@ impl Join {
             cx,
             |_, id, window, cx| {
                 window.close_dialog(cx);
-                open_thread(chat(&id), cx);
+                open_thread(team::chat(&id), cx);
             },
         );
     }
