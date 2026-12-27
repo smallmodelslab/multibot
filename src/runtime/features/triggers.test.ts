@@ -588,3 +588,39 @@ test("a feature's event starts a routine once, whichever server says it", async 
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
+
+test("what comes due is left to a server of an earlier release until it updates", async () => {
+  const dir = await folder();
+  let earlier = true;
+  const says: Said[] = [
+    set({
+      instructions: "Say good morning.",
+      title: "Morning",
+      triggers: [{ days: weekdays, kind: "weekly", time: "08:00" }],
+    }),
+  ];
+  const one = await started(
+    server({ dir, earlier: () => earlier, features: [triggers], says }),
+  );
+  const { threads } = one;
+  try {
+    const { id: threadId } = await threads.handle(thread("Ada"));
+    await say(one, threadId);
+    const { nextRunAt } = (await rested(one, threadId, 1)).routines[0]!;
+    ahead += nextRunAt! - Date.now();
+    threads.tick();
+    await idle(one);
+    assert.deepEqual(runsOf(await seen(one, threadId, () => true)), []);
+
+    earlier = false;
+    threads.tick();
+    await idle(one);
+    const detail = await seen(one, threadId, (now) =>
+      Boolean(runsOf(now)[0]?.endedAt),
+    );
+    assert.deepEqual(came(runsOf(detail)), [["schedule", "Succeeded"]]);
+  } finally {
+    await threads.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});

@@ -863,6 +863,7 @@ export const serve = async (again: string[]) => {
       renderBoard,
       replica,
       servers,
+      earlier: () => peers.earlier(),
       awaited: () =>
         peers.cloudState() === "offline" ? "Multibot Cloud" : null,
       webhooks,

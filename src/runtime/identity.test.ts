@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -33,11 +33,18 @@ test("the bots of before are one bot's threads, the same on every server", async
       JSON.stringify([{ at: 1, id: "m", kind: "rule", text: "Go by train." }]),
     );
     await mkdir(join(dir, "shared"), { recursive: true });
+    // Moved from there to Ada's own.
     await writeFile(
-      join(dir, "shared", "primary.json"),
-      JSON.stringify({ botId: "bob" }),
+      join(dir, "shared", "memory.json"),
+      JSON.stringify([{ at: 1, gone: true, id: "m" }]),
     );
   }
+  // Two was off when the user picked their primary bot.
+  await writeFile(
+    join(dirs[0]!, "shared", "primary.json"),
+    JSON.stringify({ botId: "bob" }),
+  );
+  let online = false;
   for (const [at, hostId] of ["one", "two"].entries())
     all.set(
       hostId,
@@ -45,7 +52,8 @@ test("the bots of before are one bot's threads, the same on every server", async
         dir: dirs[at]!,
         features: [memory],
         hostId,
-        others: () => new Map([...all].filter(([id]) => id !== hostId)),
+        others: () =>
+          new Map(online ? [...all].filter(([id]) => id !== hostId) : []),
       }),
     );
   const [one, two] = [all.get("one")!, all.get("two")!];
@@ -63,6 +71,18 @@ test("the bots of before are one bot's threads, the same on every server", async
   try {
     await started(one);
     await started(two);
+    online = true;
+    await one.replica.meet("two");
+    await two.replica.meet("one");
+    for (let tries = 0; tries < 200; tries += 1) {
+      const kept = await readFile(
+        join(dirs[1]!, "shared", "memory.json"),
+        "utf8",
+      );
+      if (kept.includes("Go by train.")) break;
+      assert.ok(tries < 199, "What Ada remembered is lost.");
+      await new Promise((done) => setTimeout(done, 10));
+    }
     // The one they had as their primary bot keeps its name and instructions.
     const { bot, threads } = await listed(one);
     assert.deepEqual(
@@ -84,6 +104,16 @@ test("the bots of before are one bot's threads, the same on every server", async
     const after = await listed(two);
     assert.equal(after.bot.name, "Max");
     assert.deepEqual(after.threads[0], ["ada", "Trips", "Plans trips."]);
+    await two.threads.handle({
+      instructions: "Plans short trips.",
+      threadId: "ada",
+      type: "thread.update",
+    });
+    assert.deepEqual((await listed(one)).threads[0], [
+      "ada",
+      "Trips",
+      "Plans short trips.",
+    ]);
     await assert.rejects(
       one.threads.handle({ threadId: "bob", type: "thread.delete" }),
       /The main thread stays/,

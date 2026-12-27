@@ -11,6 +11,8 @@ export type Identity = Bot & {
   // When its main thread was made, and when it last changed.
   born: number;
   at: number;
+  // Whether that was the bot the user had picked as their primary one.
+  picked: boolean;
   // What the bots of servers that had yet to meet went by, by their main
   // threads, which are threads like any other since.
   former: { [threadId: string]: Pick<Bot, "instructions" | "name"> };
@@ -27,6 +29,7 @@ export const newIdentity = ({ createdAt, id }: Main): Identity => ({
   instructions: "",
   main: id,
   name: "Multibot",
+  picked: false,
   voice: defaultVoice,
 });
 
@@ -57,18 +60,18 @@ export const identityOf = (
     hue: bot.hue,
     instructions: bot.instructions,
     name: bot.name,
+    picked: bot.id === primary,
     voice: { ...defaultVoice, ...bot.voice },
   };
 };
 
 // What two servers' make together: the newer, or of two that had yet to meet,
-// the one with the older main thread.
+// the one the user picked, else the one with the older main thread.
 export const mergeIdentities = (a: Identity, b: Identity): Identity => {
   const apart = a.main !== b.main;
+  const older = a.born < b.born || (a.born === b.born && a.main < b.main);
   const [kept, other] = (
-    apart
-      ? a.born < b.born || (a.born === b.born && a.main < b.main)
-      : a.at > b.at
+    !apart ? a.at > b.at : a.picked === b.picked ? older : a.picked
   )
     ? [a, b]
     : [b, a];

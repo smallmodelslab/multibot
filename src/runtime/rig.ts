@@ -120,6 +120,7 @@ export const server = ({
   },
   computer = {},
   dir,
+  earlier = () => false,
   features,
   hostId = "one",
   makers = {},
@@ -137,6 +138,8 @@ export const server = ({
   // What it has of a computer, when a test is about it.
   browser?: ConstructorParameters<typeof Threads>[0]["browser"];
   computer?: Partial<ConstructorParameters<typeof Threads>[0]["computer"]>;
+  // Whether a server of an earlier release is online.
+  earlier?: () => boolean;
   features?: Feature[];
   hostId?: string;
   says?: Says;
@@ -199,6 +202,7 @@ export const server = ({
     },
     dir,
     disk,
+    earlier,
     features,
     hostId,
     hostName: hostId,

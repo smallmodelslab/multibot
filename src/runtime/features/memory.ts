@@ -44,8 +44,9 @@ const inThread = (memory: Memory, title: string | null): Memory =>
     : memory;
 
 // What each bot of the user's remembered alone, kept with its thread since they
-// are one, joins what all threads share. Every server finds the same, and adds
-// what it lacks alone.
+// are one, joins what all threads share, in place of what is older there: a bot
+// that moved what it knew of the user to its own forgot it there just before.
+// Every server finds the same.
 const gather = async (host: FeatureHost) => {
   const main = host.threads.main();
   const own: Memory[] = [];
@@ -58,14 +59,18 @@ const gather = async (host: FeatureHost) => {
     );
   if (!own.length) return;
   const lacking = (all: Kept[]) => {
-    const there = new Set(all.map(({ id }) => id));
-    return own.filter(({ id }) => !there.has(id));
+    const there = new Map(all.map((entry) => [entry.id, entry]));
+    return own.filter(({ at, id }) => {
+      const had = there.get(id);
+      return !had || had.at < at || (had.at === at && "gone" in had);
+    });
   };
   if (lacking(await host.shared.read<Kept[]>(file, [])).length)
-    await host.shared.update<Kept[]>(file, [], (all) => [
-      ...all,
-      ...lacking(all),
-    ]);
+    await host.shared.update<Kept[]>(file, [], (all) => {
+      const added = lacking(all);
+      const ids = new Set(added.map(({ id }) => id));
+      return [...all.filter(({ id }) => !ids.has(id)), ...added];
+    });
 };
 
 // What a file holds once some of its memories are saved anew, others added,

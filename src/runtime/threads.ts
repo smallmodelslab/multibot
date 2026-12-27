@@ -657,6 +657,9 @@ export class Threads {
       shell: Shell;
       replica: Replica;
       servers: () => Server[];
+      // Whether a server of an earlier release is online. The two can't agree
+      // on which runs what comes due, so that one does until it updates.
+      earlier: () => boolean;
       // The server with a model the user turned on that isn't online now, as
       // Multibot Cloud while its connection is down: a thread waits for it
       // when no other has one.
@@ -789,7 +792,7 @@ export class Threads {
         }),
       servers: options.servers,
       bot: () => this.bot(),
-      writes: (threadId) => this.writes(threadId),
+      minds: (threadId) => this.minds(threadId),
       chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
@@ -1070,7 +1073,7 @@ export class Threads {
     const before =
       this.identity?.former[saved.id] ?? (saved as Partial<BotBefore>);
     return {
-      instructions: saved.instructions ?? before.instructions ?? "",
+      instructions: before.instructions ?? "",
       title: saved.title ?? before.name ?? null,
     };
   }
@@ -1811,7 +1814,9 @@ export class Threads {
     const able = this.options
       .servers()
       .filter(({ can }) => can.includes(feature));
-    return picked(feature, able) === this.options.hostId;
+    return (
+      !this.options.earlier() && picked(feature, able) === this.options.hostId
+    );
   }
 
   private mine(threadId: string) {
@@ -2058,7 +2063,16 @@ export class Threads {
       (instructions !== undefined || title !== undefined)
     )
       throw new Error("The main thread goes by the bot’s own name.");
-    if (instructions !== undefined) thread.saved.instructions = instructions;
+    const { identity } = this;
+    const former = identity?.former[threadId];
+    if (instructions !== undefined && former)
+      await this.saveIdentity({
+        ...identity,
+        at: Math.max(Date.now(), identity.at + 1),
+        former: { ...identity.former, [threadId]: { ...former, instructions } },
+      });
+    else if (instructions !== undefined)
+      thread.saved.instructions = instructions;
     if (title?.trim()) thread.saved.title = title.trim();
     if (pinned !== undefined)
       thread.saved.pinnedAt = pinned ? Date.now() : null;
@@ -3186,10 +3200,15 @@ export class Threads {
   private canLook(threadId: string) {
     const servers = this.options.servers();
     return (
-      this.writes(threadId) &&
+      this.minds(threadId) &&
       servers.some(({ ready }) => ready) &&
       this.placement(threadId, this.thread(threadId)) !== "later"
     );
+  }
+
+  // `FeatureHost.minds`.
+  private minds(threadId: string) {
+    return this.writes(threadId) && !this.options.earlier();
   }
 
   // Whether this server writes a thread now, as it runs them.
@@ -3380,6 +3399,7 @@ export class Threads {
     for (const [threadId, thread] of this.threads)
       this.later(threadId, async () => {
         if (!this.mine(threadId)) return;
+        if (this.options.earlier()) return this.resume(threadId, thread);
         const now = Date.now();
         const model = this.options.servers().some(({ ready }) => ready);
         const due = thread.routines.filter(

@@ -20,7 +20,10 @@ import { checkLimits, setRoutine, triggerOf, triggersInput } from "./triggers";
 // In its main thread, the bot checks in on its own for work worth offering, and
 // tells the user of an app that signed them out (README, "Checking in").
 
-const file = "checkins.json";
+// The feature's name, which its file has: from when the user had several bots,
+// of which the primary one checked in.
+const name = "primary";
+const file = `${name}.json`;
 
 // What is kept with that thread: when it next checks in, and the apps it told
 // the user signed them out, by slug, with the card that did, until they are
@@ -93,7 +96,7 @@ const tellSignedOut = async (
 // but not at night, nor as soon as there is a bot.
 const tick = async (host: FeatureHost) => {
   const id = host.threads.main();
-  if (!id || !host.writes(id)) return;
+  if (!id || !host.minds(id)) return;
   const { next } = await host.thread(id).read<Kept>(file, {});
   if (next === undefined) {
     await host.turn(id, () => checkInLater(id, host));
@@ -170,10 +173,10 @@ export const checkins = defineFeature({
   // It only shows the user a card.
   harmless: { suggest_routine: true },
   looksWith: ["suggest_routine"],
-  name: "checkins",
+  name,
   next: async (host, now) => {
     const id = host.threads.main();
-    if (!id || !host.writes(id) || !host.canLook(id)) return null;
+    if (!id || !host.minds(id) || !host.canLook(id)) return null;
     const { next = 0 } = await host.thread(id).read<Kept>(file, {});
     return Math.max(next, now + lookingMs);
   },

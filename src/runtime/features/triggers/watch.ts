@@ -404,7 +404,7 @@ const all = (host: FeatureHost) =>
         spec: trigger.spec,
       })),
     );
-    return watches.length && host.writes(threadId)
+    return watches.length && host.minds(threadId)
       ? [{ threadId, watches }]
       : [];
   });
@@ -499,7 +499,7 @@ const lookAt = async (
   const tell = async ({ telling, ...next }: Seen) => {
     if (!telling) return;
     await host.fire(telling);
-    if (host.writes(threadId)) await keep(next);
+    if (host.minds(threadId)) await keep(next);
   };
   if (seen.telling) return tell(seen);
   let items: Item[];

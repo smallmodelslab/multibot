@@ -404,6 +404,13 @@ export class Peers {
       .map(({ info }) => info);
   }
 
+  // Whether one of an earlier release is.
+  earlier() {
+    return this.reached().some(
+      ({ info }) => info.server && !(info.protocol >= protocol),
+    );
+  }
+
   private async discover() {
     const status = await tailscaleStatus().catch(() => "missing" as const);
     const state =

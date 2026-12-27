@@ -228,8 +228,10 @@ export type FeatureHost = {
     method: string;
     path: string;
   }) => Record<string, string> | null;
-  // Whether this server writes a thread now.
-  writes: (threadId: string) => boolean;
+  // Whether what nobody asks for of a thread, such as a check-in, is this
+  // server's to do now: it writes the thread, and none of an earlier release,
+  // which would do it too, is online.
+  minds: (threadId: string) => boolean;
   // Changes what is kept of a thread this server writes in its turn, for
   // what runs in the background; fails once another server writes it.
   turn: <T>(threadId: string, act: () => Promise<T>) => Promise<T>;
@@ -873,7 +875,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         receive: base.receive,
         voice: base.voice,
         wake: base.wake,
-        writes: base.writes,
+        minds: base.minds,
         shared: {
           ...kept(base, sharedId, feature, turns),
           folder: join(base.dir, sharedId, "files", feature),

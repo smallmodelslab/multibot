@@ -130,6 +130,13 @@ export class Cloud extends DurableObject<Env> {
       .map(({ info }) => info);
   }
 
+  // Whether one of an earlier release is among them.
+  private earlier() {
+    return [...this.links.values()].some(
+      ({ info }) => info.server && !(info.protocol >= protocol),
+    );
+  }
+
   // The runtime of this cloud.
   private serve(place: Place, setup: Setup) {
     const disk = storedDisk(this.ctx.storage, this.sealing());
@@ -176,6 +183,7 @@ export class Cloud extends DurableObject<Env> {
       ...hosted,
       ask: (command) => route(command),
       disk,
+      earlier: () => this.earlier(),
       hostId: place.id,
       hostName: name,
       models: () => [

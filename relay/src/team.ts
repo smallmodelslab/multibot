@@ -332,6 +332,7 @@ export class Team extends DurableObject<Env> {
       ask: (command) => route(command),
       bot: () => this.kept!.bot,
       disk,
+      earlier: () => false,
       features,
       hostId: id,
       hostName: "Multibot Cloud",
