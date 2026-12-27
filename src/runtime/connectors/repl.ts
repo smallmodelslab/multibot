@@ -329,7 +329,7 @@ export class Repl {
       this.stopped = null;
       const stop = () => {
         this.cell = null;
-        for (const wait of this.waits) wait.abort(new Error("Stopped."));
+        this.abandon("Stopped.");
         clearTimeout(late);
         fail(signal!.reason);
       };
@@ -477,12 +477,18 @@ export class Repl {
     return { context, runtime };
   }
 
+  // Aborts what the code waits for without telling the code, which would
+  // go on, and could ask for more, if it heard.
+  private abandon(why: string) {
+    const waits = [...this.waits];
+    this.waits.clear();
+    for (const wait of waits) wait.abort(new Error(why));
+  }
+
   // Ends it, what it waits for included.
   close() {
     this.closed = true;
-    const waits = [...this.waits];
-    this.waits.clear();
-    for (const wait of waits) wait.abort(new Error("The run is over."));
+    this.abandon("The run is over.");
     // It goes whole, with its module: QuickJS refuses to end one in the
     // middle of something.
     this.vm = null;
