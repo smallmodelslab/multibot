@@ -7,6 +7,7 @@ import {
 
 import { defaultContextWindow } from "@wrkrsh/multibots-runtime";
 import type { CallableModel } from "./codex";
+import { liveText, streamed } from "./streamed";
 
 // A model the user hosts behind an OpenAI-style API (vLLM, SGLang, Ollama, LM
 // Studio, llama.cpp, LiteLLM, or a provider such as OpenRouter or OpenAI's
@@ -284,10 +285,19 @@ const chatCompletions = (id: string): LanguageModelMiddleware => ({
     }),
   }),
   wrapGenerate: async ({ doGenerate, model, params }) => {
-    const blind = { ...params, prompt: withoutImages(params.prompt) };
-    if (textOnly.has(id)) return model.doGenerate(blind);
+    const generate = (prompt: Prompt) =>
+      liveText.getStore()
+        ? streamed(
+            model.modelId,
+            (abortSignal) => model.doStream({ ...params, prompt, abortSignal }),
+            params.abortSignal,
+          )
+        : prompt === params.prompt
+          ? doGenerate()
+          : model.doGenerate({ ...params, prompt });
+    if (textOnly.has(id)) return generate(withoutImages(params.prompt));
     try {
-      return await doGenerate();
+      return await generate(params.prompt);
     } catch (error) {
       if (
         !hasImages(params.prompt) ||
@@ -295,11 +305,11 @@ const chatCompletions = (id: string): LanguageModelMiddleware => ({
         [401, 403, 429].includes(error.statusCode ?? 0)
       )
         throw error;
-      const answered = await Promise.resolve(model.doGenerate(blind)).catch(
-        () => {
-          throw error;
-        },
-      );
+      const answered = await Promise.resolve(
+        generate(withoutImages(params.prompt)),
+      ).catch(() => {
+        throw error;
+      });
       textOnly.add(id);
       return answered;
     }

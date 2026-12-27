@@ -130,7 +130,9 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   // rest of it is let go, to load when next shown. Anything else of a thread's
   // reloads it and the list of threads, and of which there are, everything,
   // whose failures, as with no server online, no longer hold.
-  const changed = ({ threadId, feature, whiteboard }: Change) => {
+  const changed = ({ threadId, feature, whiteboard, boardText }: Change) => {
+    // Transient words for the board composer don't invalidate stored data.
+    if (boardText !== undefined) return;
     if (!threadId)
       for (const entry of entries.values())
         if (entry.failure) {

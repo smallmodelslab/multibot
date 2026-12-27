@@ -4,7 +4,7 @@
 mod document;
 mod outbox;
 
-pub use outbox::{init, saved};
+pub use outbox::{init, listed, saved};
 
 use std::{
     collections::HashSet,

@@ -12,6 +12,7 @@ import { features as everyFeature } from "./features/index";
 import type { OwnModel } from "./ownModels";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
+import { liveText, streamed } from "./streamed";
 import type { Shell } from "./tools";
 import type { ServerVoice } from "./voice";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
@@ -69,45 +70,53 @@ const stubModel = (says: Says, asked: string[]) => () => {
           warnings: [],
         };
   };
+  const model: MockLanguageModelV4 = new MockLanguageModelV4({
+    doGenerate: (options) =>
+      liveText.getStore()
+        ? streamed(
+            "Stub",
+            (abortSignal) => model.doStream({ ...options, abortSignal }),
+            options.abortSignal,
+          )
+        : generate(options),
+    doStream: async (options) => {
+      const answer = await generate(options);
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            for (const part of answer.content) {
+              if (part.type === "text") {
+                controller.enqueue({ type: "text-start", id: "out" });
+                for (const delta of [
+                  part.text.slice(0, 5),
+                  part.text.slice(5),
+                ]) {
+                  if (delta)
+                    controller.enqueue({
+                      type: "text-delta",
+                      id: "out",
+                      delta,
+                    });
+                }
+                controller.enqueue({ type: "text-end", id: "out" });
+              } else controller.enqueue(part);
+            }
+            controller.enqueue({
+              type: "finish",
+              finishReason: answer.finishReason,
+              usage,
+            });
+            controller.close();
+          },
+        }),
+      };
+    },
+  });
   return {
     about: "a stub",
     contextWindow: 200_000,
-    model: new MockLanguageModelV4({
-      doGenerate: generate,
-      doStream: async (options) => {
-        const answer = await generate(options);
-        return {
-          stream: new ReadableStream({
-            start(controller) {
-              controller.enqueue({ type: "stream-start", warnings: [] });
-              for (const part of answer.content) {
-                if (part.type === "text") {
-                  controller.enqueue({ type: "text-start", id: "out" });
-                  for (const delta of [
-                    part.text.slice(0, 5),
-                    part.text.slice(5),
-                  ]) {
-                    if (delta)
-                      controller.enqueue({
-                        type: "text-delta",
-                        id: "out",
-                        delta,
-                      });
-                  }
-                  controller.enqueue({ type: "text-end", id: "out" });
-                } else controller.enqueue(part);
-              }
-              controller.enqueue({
-                type: "finish",
-                finishReason: answer.finishReason,
-                usage,
-              });
-              controller.close();
-            },
-          }),
-        };
-      },
-    }),
+    model,
     providerOptions: {},
     tools: {},
   };
@@ -166,7 +175,7 @@ export const server = ({
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
-  renderBoard = no("no board"),
+  renderBoard,
   typeset,
   relay = no("no relay"),
   says = [],

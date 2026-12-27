@@ -1,7 +1,11 @@
 //! The thread must see a just-finished drawing before it gets the prompt
 //! asking about it. Images arrive before the elements that refer to them.
 
-use std::{collections::HashMap, fs, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::PathBuf,
+};
 
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
@@ -12,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::RETRY;
-use crate::{store, toast};
+use crate::{kept, store, team, toast};
 
 #[derive(Default, Deserialize, Serialize)]
 struct Outbox {
@@ -97,6 +101,31 @@ pub(super) fn follow(view: &Entity<Whiteboard>, cx: &mut App) {
     views.push(view.downgrade());
 }
 
+/// Only a fresh list from the server can confirm a thread is gone. A failed
+/// save or a missing local cache alone must never discard a pending edit.
+pub fn listed<'a>(teams: bool, threads: impl Iterator<Item = &'a str>, cx: &mut App) {
+    let now = kept::kept(cx);
+    if now.boards.is_empty() && cx.global::<Boards>().outboxes.is_empty() {
+        return;
+    }
+    let known: HashSet<_> = threads.collect();
+    let starting = now.starting.clone();
+    let present = |id: &str| {
+        team::is_chat(id) != teams || starting.as_deref() == Some(id) || known.contains(id)
+    };
+    if now.boards.iter().any(|id| !present(id)) {
+        kept::keep(cx, |state| state.boards.retain(|id| present(id)));
+    }
+    let pending = &mut cx.global_mut::<Boards>().outboxes;
+    let before = pending.len();
+    pending.retain(|id, item| !item.failed || present(id));
+    if pending.len() != before
+        && let Err(error) = keep(cx)
+    {
+        toast::error(&error, cx);
+    }
+}
+
 pub(super) fn shown(thread: &str, kept: &[Element], cx: &App) -> (Vec<Element>, Vec<BoardFile>) {
     let Some(outbox) = cx.global::<Boards>().outboxes.get(thread) else {
         return (kept.to_vec(), Vec::new());
@@ -164,7 +193,9 @@ fn deliver(thread: String, cx: &mut App) {
         .await;
         if let Err(error) = result {
             cx.update(|cx| {
-                let outbox = cx.global_mut::<Boards>().outboxes.get_mut(&thread).unwrap();
+                let Some(outbox) = cx.global_mut::<Boards>().outboxes.get_mut(&thread) else {
+                    return;
+                };
                 for waiter in outbox.waiting.drain(..) {
                     waiter
                         .send(Err(anyhow!("Couldn't save the board. {error}")))
@@ -173,12 +204,24 @@ fn deliver(thread: String, cx: &mut App) {
                 if !std::mem::replace(&mut outbox.failed, true) {
                     toast::error(&error, cx);
                 }
+                if let Err(error) = keep(cx) {
+                    toast::error(&error, cx);
+                }
+                if team::is_chat(&thread) {
+                    store::refresh(&team::key(), cx);
+                    team::teams(cx);
+                } else {
+                    store::refresh(&store::Key::Threads, cx);
+                    store::threads(cx);
+                }
             });
             cx.background_executor().timer(RETRY).await;
         } else {
             cx.update(|cx| {
                 let boards = cx.global_mut::<Boards>();
-                let outbox = boards.outboxes.get_mut(&thread).unwrap();
+                let Some(outbox) = boards.outboxes.get_mut(&thread) else {
+                    return;
+                };
                 outbox.failed = false;
                 for file in files {
                     outbox.files.remove(&file.id);
@@ -193,8 +236,7 @@ fn deliver(thread: String, cx: &mut App) {
                         waiter.send(Ok(())).ok();
                     }
                     boards.outboxes.remove(&thread);
-                    if boards.outboxes.is_empty()
-                        && path().exists()
+                    if path().exists()
                         && let Err(error) = keep(cx)
                     {
                         toast::error(&error, cx);

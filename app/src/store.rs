@@ -376,6 +376,28 @@ impl Store {
                 }
                 match loaded {
                     Ok(value) => {
+                        if !entry.stale {
+                            if key == Key::Threads
+                                && let Some(list) = value.downcast_ref::<Threads>()
+                            {
+                                crate::whiteboard::listed(
+                                    false,
+                                    list.threads.iter().map(|thread| thread.id.as_str()),
+                                    cx,
+                                );
+                            } else if key == crate::team::key()
+                                && let Some(teams) = value.downcast_ref::<Vec<crate::team::Team>>()
+                            {
+                                crate::whiteboard::listed(
+                                    true,
+                                    teams
+                                        .iter()
+                                        .filter(|team| !team.gone)
+                                        .map(|team| team.chat.id.as_str()),
+                                    cx,
+                                );
+                            }
+                        }
                         entry.value = Some(value);
                         entry.failure = None;
                     }
@@ -470,7 +492,10 @@ impl Store {
         let exe = std::env::var_os("APPIMAGE")
             .map_or_else(std::env::current_exe, |app| Ok(app.into()))?;
         connection
-            .ask::<Value>("registerRenderer", json!([[exe, "render-whiteboard"]]))
+            .ask::<Value>(
+                "registerRenderer",
+                json!([[exe, "render-whiteboard"], { "typst": true }]),
+            )
             .await?;
         let flags = cx.update(|cx| flags::on(cx));
         connection.ask::<Value>("setFlags", json!([flags])).await?;

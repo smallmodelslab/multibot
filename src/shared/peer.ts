@@ -136,6 +136,7 @@ export const ask = async <A extends Answer = Response>(
   options: {
     body?: string;
     signal?: AbortSignal;
+    boardText?: boolean;
     fetch?: (
       url: string,
       init: {
@@ -163,6 +164,7 @@ export const ask = async <A extends Answer = Response>(
     headers: {
       "content-type": "application/json",
       "x-openbots-at": at,
+      ...(options.boardText && { "x-openbots-board-text": "1" }),
       "x-openbots-protocol": String(protocol),
       "x-openbots-signature": signature,
     },

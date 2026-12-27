@@ -82,8 +82,6 @@ export const hosted = {
     run: () => Promise.reject(new Error("There are no plugins here.")),
     upload: () => Promise.reject(new Error("There are no plugins here.")),
   },
-  renderBoard: () =>
-    Promise.reject(new Error("There's no image of the board here.")),
   system: "Linux",
   timers: false,
 } satisfies Partial<Options>;

@@ -119,6 +119,8 @@ pub struct Message {
     pub id: String,
     pub role: Role,
     pub text: String,
+    #[serde(default)]
+    pub board: bool,
     pub at: Millis,
     #[serde(default)]
     pub attachments: Vec<Attachment>,

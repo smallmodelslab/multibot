@@ -575,11 +575,7 @@ impl Composer {
             && !self.writing_down(cx)
             && !self.can_send(cx);
         let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
-        let start = if quiet && !self.board {
-            self.start_chat(cx)
-        } else {
-            None
-        };
+        let start = if quiet { self.start_chat(cx) } else { None };
         let buttons = match (hang_up, start) {
             (Some(hang_up), _) if quiet => vec![hang_up.danger()],
             (None, Some(start)) => vec![start.primary()],

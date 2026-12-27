@@ -292,6 +292,7 @@ const hear = (host: FeatureHost, joined: In, live: Live) => {
         return host.changed(threadId, { whiteboard: true });
       if ("boardText" in event) return host.changed(threadId, event);
       if ("gone" in event) return void isGone(host, joined).catch(() => {});
+      if (!("view" in event)) return;
       live.view = event.view;
       void keepView(host, joined.id, event.view).catch(() => {});
       host.changed(threadId);

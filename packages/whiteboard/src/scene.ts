@@ -36,8 +36,8 @@ export type BoardElement = {
 const newer = (a: BoardElement, b: BoardElement) =>
   a.version > b.version || (a.version === b.version && a.versionNonce < b.versionNonce);
 
-// Keep images for undo for a day. Keep a small deletion marker after that
-// so a laptop that was offline longer cannot bring the old version back.
+// Keep removed images for undo for a day. Offline replicas can request
+// compact deletion records for longer, without keeping the image files.
 const keepRemovedMs = 24 * 60 * 60_000;
 
 // Back to front, as Excalidraw orders them by their fractional index.
@@ -66,17 +66,34 @@ export const mergeElements = (
   stored: readonly BoardElement[],
   incoming: readonly BoardElement[],
   now = Date.now(),
+  rememberRemovedFor = keepRemovedMs,
 ) => {
   const byId = new Map(stored.map((element) => [element.id, element]));
   for (const element of incoming) {
     const kept = byId.get(element.id);
     if (!kept || newer(element, kept)) byId.set(element.id, slim(element));
   }
-  return inOrder([...byId.values()].map((element) => {
-    if (!element.isDeleted || now - element.updated < keepRemovedMs) return element;
-    const {id, version, versionNonce, updated, index} = element;
-    return { id, version, versionNonce, updated, index, type: "rectangle", isDeleted:true, x:0, y:0, width:0, height:0 };
-  }));
+  return inOrder(
+    [...byId.values()]
+      .filter((element) => !element.isDeleted || now - element.updated < rememberRemovedFor)
+      .map((element) => {
+        if (!element.isDeleted || now - element.updated < keepRemovedMs) return element;
+        const { id, version, versionNonce, updated, index } = element;
+        return {
+          id,
+          version,
+          versionNonce,
+          updated,
+          index,
+          type: "rectangle",
+          isDeleted: true,
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+        };
+      }),
+  );
 };
 
 const shapes = ["rectangle", "ellipse", "diamond"] as const;
@@ -280,7 +297,14 @@ export type WhiteboardEdit = {
         fileId: string;
         customData?: Record<string, unknown>;
       })
-    | (Style & { type: "frame"; x: number; y: number; width: number; height: number; name?: string })
+    | (Style & {
+        type: "frame";
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        name?: string;
+      })
   )[];
   change?: (Style & {
     id: string;
@@ -356,7 +380,7 @@ export const whiteboardEditSchema = object({
     type: "array",
     maxItems: 200,
     description:
-      "Elements to move, resize, recolour or reword, by id. x and y move a line or stroke whole; only shapes resize.",
+      "Move, resize, recolour or reword by id. Resize shapes, frames and images with width and height. For text use fontSize. For lines and strokes use points, or x and y to move the whole stroke.",
     items: object(
       {
         id: { type: "string" },
@@ -365,6 +389,8 @@ export const whiteboardEditSchema = object({
         width: size,
         height: size,
         text: label("A text's text, or a shape's or line's label."),
+        fontSize: { type: "number", minimum: 8, maximum: 200 },
+        points: points(2000, "The new points of a line, arrow or freehand stroke"),
         strokeColor: colour,
         backgroundColor: colour,
       },
@@ -511,11 +537,12 @@ export const applyEdit = (
       ...size,
     };
   };
-  const setLabel = (container: BoardElement, text: string) => {
+  const setLabel = (container: BoardElement, text: string, strokeColor?: string) => {
     const existing = labelOf(container);
     if (existing)
       return bump(existing, {
         ...centred(container, text, existing.fontSize as number),
+        ...(strokeColor ? { strokeColor } : {}),
         text,
         originalText: text,
       });
@@ -585,7 +612,7 @@ export const applyEdit = (
     });
     const moved = board.get(arrow.id)!;
     const label = labelOf(moved);
-    if (label) bump(label, centred(moved, label.text as string));
+    if (label) bump(label, centred(moved, label.text as string, label.fontSize as number));
   };
 
   for (const id of edit.remove ?? []) {
@@ -596,7 +623,7 @@ export const applyEdit = (
     if (label) bump(label, { isDeleted: true });
     const owner = board.get(containerOf(element) ?? "");
     if (owner && !owner.isDeleted)
-      bump(owner, {boundElements: boundTo(owner).filter((binding) => binding.id !== id)});
+      bump(owner, { boundElements: boundTo(owner).filter((binding) => binding.id !== id) });
     bump(element, { isDeleted: true });
   }
 
@@ -609,32 +636,46 @@ export const applyEdit = (
       ![...shapes, "image", "frame"].includes(element.type)
     )
       throw new Error(
-        `Resize ${element.type} by changing its fontSize or points instead.`,
+        element.type === "text"
+          ? "Resize text by changing its fontSize."
+          : "Resize this element by changing its points.",
       );
+    if (change.fontSize !== undefined && element.type !== "text")
+      throw new Error("Only text has a fontSize.");
     if (change.backgroundColor !== undefined && element.type === "text")
       throw new Error(`Text has no background; ${change.id} is text.`);
     const { id: _id, text, ...patch } = change;
     const label = labelOf(element);
     const owner = board.get(containerOf(element) ?? "");
-    if (owner && !owner.isDeleted && (patch.x !== undefined || patch.y !== undefined || patch.angle !== undefined))
+    if (
+      owner &&
+      !owner.isDeleted &&
+      (patch.x !== undefined || patch.y !== undefined || patch.angle !== undefined)
+    )
       throw new Error(`Move or turn the label's container ${owner.id} instead.`);
     if (element.type === "text" && (text !== undefined || change.fontSize !== undefined)) {
       const words = text ?? ((element.originalText ?? element.text) as string);
       const size = change.fontSize ?? (element.fontSize as number);
       Object.assign(patch, {
-        text: words, originalText: words, fontSize: size,
+        text: words,
+        originalText: words,
+        fontSize: size,
         ...(owner && !owner.isDeleted ? centred(owner, words, size) : measure(words, size)),
         autoResize: true,
       });
     }
     if (change.fileId !== undefined) Object.assign(patch, { crop: null });
     if (change.points) {
-      if (!Array.isArray(element.points)) throw new Error("Only lines, arrows and strokes have points.");
+      if (!Array.isArray(element.points))
+        throw new Error("Only lines, arrows and strokes have points.");
       const [x, y] = change.points[0]!;
       const xs = change.points.map(([x]) => x);
       const ys = change.points.map(([, y]) => y);
       Object.assign(patch, {
-        x, y, angle: 0, points: change.points.map(([a,b]) => [a - x, b - y]),
+        x,
+        y,
+        angle: 0,
+        points: change.points.map(([a, b]) => [a - x, b - y]),
         width: Math.max(...xs) - Math.min(...xs),
         height: Math.max(...ys) - Math.min(...ys),
         ...(element.type === "freedraw"
@@ -643,11 +684,14 @@ export const applyEdit = (
       });
     }
     // A line moved on its own leaves the shapes it was attached to.
-    if (Array.isArray(element.points) && (change.x !== undefined || change.y !== undefined || change.points))
+    if (
+      Array.isArray(element.points) &&
+      (change.x !== undefined || change.y !== undefined || change.points)
+    )
       Object.assign(patch, { startBinding: null, endBinding: null });
     bump(element, patch);
     const moved = board.get(element.id)!;
-    if (element.type !== "text" && text !== undefined) setLabel(moved, text);
+    if (element.type !== "text" && text !== undefined) setLabel(moved, text, change.strokeColor);
     else if (label)
       bump(label, {
         ...centred(moved, label.text as string, label.fontSize as number),
@@ -681,21 +725,20 @@ export const applyEdit = (
     let made: BoardElement;
     if (shape.type === "text") {
       const size = shape.fontSize ?? fontSize;
-      made = make(
-        "text",
-        { x: shape.x, y: shape.y, ...measure(shape.text, size) },
-        shape,
-        {
-          ...textFields(shape.text, size),
-          textAlign: "left",
-          verticalAlign: "top",
-          containerId: null,
-        },
-      );
+      made = make("text", { x: shape.x, y: shape.y, ...measure(shape.text, size) }, shape, {
+        ...textFields(shape.text, size),
+        textAlign: "left",
+        verticalAlign: "top",
+        containerId: null,
+      });
     } else if (shape.type === "image") {
       const { x, y, width, height, fileId, customData } = shape;
-      made = make("image", {x,y,width,height}, shape, {
-        fileId, customData, status: "saved", scale: [1, 1], crop: null,
+      made = make("image", { x, y, width, height }, shape, {
+        fileId,
+        customData,
+        status: "saved",
+        scale: [1, 1],
+        crop: null,
       });
     } else if ("width" in shape) {
       const { x, y, width, height } = shape;

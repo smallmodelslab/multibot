@@ -980,7 +980,7 @@ export type Runtime = {
   localPath: (threadId: string, path: string | null) => string | null;
   // The GUI draws a board from { elements, files } or typesets { typst }
   // without a window. The former returns a base64 PNG, the latter Typeset.
-  registerRenderer: (command: string[]) => void;
+  registerRenderer: (command: string[], supports?: { typst: true }) => void;
   // Installs the newest release, which the runtime then moves to at once:
   // its own channel's, or for a GUI that needs a newer protocol than this
   // runtime speaks, the GUI's channel's. Refused when no release newer than

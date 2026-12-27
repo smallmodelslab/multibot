@@ -432,6 +432,8 @@ export class Team extends DurableObject<Env> {
   private tell(person: Person, event: TeamEvent) {
     for (const socket of this.ctx.getWebSockets(person.id))
       try {
+        if ("boardText" in event && !socket.deserializeAttachment()?.boardText)
+          continue;
         socket.send(JSON.stringify(event));
       } catch {
         // Closing.
@@ -711,6 +713,9 @@ export class Team extends DurableObject<Env> {
         return json(400, null, proof);
       const { 0: client, 1: socket } = new WebSocketPair();
       this.ctx.acceptWebSocket(socket, [from.id]);
+      socket.serializeAttachment({
+        boardText: request.headers.get("x-openbots-board-text") === "1",
+      });
       this.tellView(from);
       return new Response(null, { status: 101, webSocket: client });
     }

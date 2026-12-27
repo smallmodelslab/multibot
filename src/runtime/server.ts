@@ -386,10 +386,11 @@ export const serve = async (again: string[]) => {
   // Asked to move to a new release at once, as by a GUI that needs it.
   let askedToMove = false;
   const earlyMethods: Pick<Runtime, "quit" | "registerRenderer" | "update"> = {
-    registerRenderer: (command) =>
-      writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
-        () => null,
-      ) as never,
+    registerRenderer: (command, supports) =>
+      writeFile(
+        join(home, "renderer.json"),
+        JSON.stringify({ command, supports }),
+      ).then(() => null) as never,
     // Installs the newest release, which the runtime moves to at once.
     update: (request) =>
       update(true, request).then((result) => {
@@ -736,6 +737,21 @@ export const serve = async (again: string[]) => {
   // installed last that can (`registerRenderer`), so the bot sees it with no
   // window open. With none, the bot is told why it has the board's elements
   // alone.
+  const renderer = async () => {
+    try {
+      const saved = JSON.parse(
+        await readFile(join(home, "renderer.json"), "utf8"),
+      ) as {
+        command: string[];
+        supports?: { typst?: boolean };
+      };
+      if (saved.command?.[0] && existsSync(saved.command[0]))
+        return { command: saved.command, typst: !!saved.supports?.typst };
+    } catch {
+      // No desktop app has registered a usable renderer here yet.
+    }
+    return null;
+  };
   const render = async (
     input:
       | { elements: readonly BoardElement[]; files: readonly BoardFile[] }
@@ -745,16 +761,18 @@ export const serve = async (again: string[]) => {
     const document = "typst" in input;
     if (document && Buffer.byteLength(input.typst) > 128 * 1024)
       throw new Error("Split this into shorter Typst documents.");
-    const command = await readFile(join(home, "renderer.json"), "utf8").then(
-      (text) => (JSON.parse(text) as { command: string[] }).command,
-      () => null,
-    );
-    if (!command?.[0] || !existsSync(command[0]))
+    const registered = await renderer();
+    if (!registered)
       throw new Error(
         document
           ? "Open the Multibot desktop app on this computer to typeset documents."
           : "There's no image of the board: no Multibot app is installed on this computer to draw it.",
       );
+    if (document && !registered.typst)
+      throw new Error(
+        "Update and reopen Multibot on this computer to typeset documents.",
+      );
+    const { command } = registered;
     return new Promise<string>((done, fail) => {
       const child = execFile(
         command[0]!,
@@ -875,6 +893,7 @@ export const serve = async (again: string[]) => {
       voice,
       plugins,
       relay: (path, init) => fetch(`${relay}${path}`, init),
+      renderer,
       renderBoard: (elements, files, signal) =>
         render({ elements, files }, signal),
       typeset,
@@ -1085,8 +1104,13 @@ export const serve = async (again: string[]) => {
   };
 
   // What a GUI asks, the user's actions recorded by name and outcome.
-  const all: Omit<Runtime, keyof typeof earlyMethods | "windowCan"> = {
-    typeset: (source) => typeset(source) as never,
+  // The wire describes resolved values. A handler can also return a promise.
+  const all: {
+    [M in Exclude<Method, keyof typeof earlyMethods | "windowCan">]: (
+      ...args: Parameters<Runtime[M]>
+    ) => ReturnType<Runtime[M]> | Promise<ReturnType<Runtime[M]>>;
+  } = {
+    typeset: (source) => typeset(source),
     state: () => state(),
     call: ((command: Command) => {
       const action = trackedAs(command);
@@ -1144,15 +1168,12 @@ export const serve = async (again: string[]) => {
       setAnalytics(on).then(() => void pushState()) as never,
     setFlags: (flags) => {
       setFlags(flags);
-      return null;
     },
     track: (action, succeeded) => {
       capture("action completed", { action, succeeded });
-      return null;
     },
     reportError: (scope, msg, error) => {
       captureError(scope, msg, error);
-      return null;
     },
     localPath: (threadId, file) => localPath(threadId, file) as never,
   };

@@ -119,7 +119,11 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
           began.resolve();
           await proceed.promise;
           return cell(
-            'const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial"}); const label=(await board.list()).find(e=>e.containerId===box.id); await board.update(label.id, {text:"Net growth", fontSize:16, strokeColor:"#373737"})',
+            `const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial", angle:30})
+            const label = (await board.list()).find(e=>e.containerId===box.id)
+            await board.update(label.id, {fontSize:16})
+            const current = await board.get(box.id)
+            await board.update(box.id, {angle:current.angle, text:"Net growth", strokeColor:"#373737"})`,
           );
         },
         "Added a summary.",
@@ -157,10 +161,14 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
       threadId,
     });
     const label = elements.find((element) => element.type === "text");
+    const box = elements.find((element) => element.type === "rectangle");
+    assert.ok(Math.abs((box?.angle as number) - Math.PI / 6) < 1e-8);
     assert.equal(label?.text, "Net growth");
     assert.equal(label?.fontSize, 16);
     assert.equal(label?.strokeColor, "#373737");
     assert.ok(asked[0]?.includes("attachments/growth.csv"));
+    assert.ok(!asked[0]?.includes("board.typst("));
+    assert.ok(!asked[0]?.includes("board.screenshot("));
     assert.ok(!asked[0]?.includes("send_files"));
     assert.ok(asked.at(-1)?.includes("send_files"));
     const detail = await at.threads.handle({ type: "thread.get", threadId });
@@ -172,6 +180,60 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     proceed.resolve();
     await at.threads.close();
     await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("board notes made offline on two computers survive reunion", async () => {
+  const dirs = [await folder(), await folder()];
+  const all = new Map<string, Server>();
+  let connected = false;
+  for (const [i, hostId] of ["one", "two"].entries()) {
+    all.set(
+      hostId,
+      server({
+        dir: dirs[i]!,
+        hostId,
+        features: [],
+        others: () =>
+          new Map(connected ? [...all].filter(([id]) => id !== hostId) : []),
+        says: [cell(`await board.text("${hostId}")`), "Added a note."],
+      }),
+    );
+  }
+  const one = all.get("one")!;
+  const two = all.get("two")!;
+  const meet = async () => {
+    connected = true;
+    await one.replica.meet("two");
+    await two.replica.meet("one");
+    await one.replica.retry();
+    await two.replica.retry();
+  };
+  try {
+    await started(one);
+    await one.threads.welcome();
+    const threadId = one.threads.bot().main;
+    await started(two);
+    await meet();
+    connected = false;
+    for (const at of all.values()) {
+      await send(at, threadId, "Add a note");
+      await idle(at);
+    }
+    await meet();
+    for (const at of all.values()) {
+      const board = await at.threads.handle({
+        type: "whiteboard.get",
+        threadId,
+      });
+      assert.deepEqual(board.elements.map((e) => e.text).sort(), [
+        "one",
+        "two",
+      ]);
+    }
+  } finally {
+    for (const at of all.values()) await at.threads.close();
+    for (const dir of dirs) await rm(dir, { recursive: true, force: true });
   }
 });
 

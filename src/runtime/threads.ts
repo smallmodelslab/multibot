@@ -232,6 +232,11 @@ const files = {
   whiteboard: "whiteboard.json",
 } as const;
 
+// Keep small deletion records through a long spell offline. Online-only
+// boards use the shared package's much shorter undo window.
+const mergeBoard = (stored: BoardElement[], changed: BoardElement[]) =>
+  mergeElements(stored, changed, Date.now(), 90 * 24 * 60 * 60_000);
+
 type Record = RunState &
   Conversation & {
     saved: Saved;
@@ -727,7 +732,8 @@ export class Threads {
       onError: (threadId: string, error: unknown) => void;
       // Records how replies and voice chats go.
       analytics: { capture: typeof capture; captureError: typeof captureError };
-      renderBoard: (
+      renderer?: () => Promise<{ typst: boolean } | null>;
+      renderBoard?: (
         elements: readonly BoardElement[],
         files: readonly BoardFile[],
         signal?: AbortSignal,
@@ -911,6 +917,14 @@ export class Threads {
   // for the newer.
   merge(path: string, older: string, newer: string) {
     if (path === files.conversation) return mergeConversations(older, newer);
+    if (path === files.whiteboard) {
+      // The file with the newer timestamp may still lack individual edits
+      // made offline. Preserve its stacking order when indexes coincide.
+      const made = JSON.stringify(
+        mergeBoard(JSON.parse(newer), JSON.parse(older)),
+      );
+      return made === newer ? null : made;
+    }
     if (path !== identityFile) return this.features.merge(path, older, newer);
     const made = JSON.stringify(
       mergeIdentities(
@@ -2805,7 +2819,7 @@ export class Threads {
   // Elements of the bot's whiteboard that the user or the bot changed.
   private async draw(threadId: string, changed: BoardElement[]) {
     const thread = this.thread(threadId);
-    thread.whiteboard = mergeElements(thread.whiteboard, changed);
+    thread.whiteboard = mergeBoard(thread.whiteboard, changed);
     await this.write(threadId, files.whiteboard, thread.whiteboard);
     this.options.onChange(threadId, { whiteboard: true });
     await pruneBoardFiles(
@@ -2826,17 +2840,28 @@ export class Threads {
     let { whiteboard } = this.thread(threadId);
     if (ids) {
       const chosen = new Set(ids);
+      for (const element of whiteboard)
+        if (
+          !element.isDeleted &&
+          chosen.has(element.id) &&
+          typeof element.containerId === "string"
+        )
+          chosen.add(element.containerId);
       whiteboard = whiteboard.filter(
         (element) =>
-          chosen.has(element.id) ||
-          (typeof element.containerId === "string" &&
-            chosen.has(element.containerId)),
+          !element.isDeleted &&
+          (chosen.has(element.id) ||
+            (typeof element.containerId === "string" &&
+              chosen.has(element.containerId))),
       );
-      if (!whiteboard.some((e) => !e.isDeleted))
+      if (!whiteboard.length)
         throw new Error("None of those elements are on the board.");
     }
     const text = describeBoard(whiteboard);
-    if (!whiteboard.some((element) => !element.isDeleted))
+    if (
+      !this.options.renderBoard ||
+      !whiteboard.some((element) => !element.isDeleted)
+    )
       return { image: null, text };
     const dir = this.folder(threadId, "whiteboard");
     const kept = new Set(await boardFileIds(dir, this.options.disk));
@@ -4272,10 +4297,16 @@ export class Threads {
         if (abort.signal.aborted) break;
         await this.archive(threadId, thread);
         if (!(await this.save(threadId, thread, fenced)).wrote) break;
+        const renderer = this.options.renderer
+          ? await this.options.renderer()
+          : { typst: !!this.options.typeset };
         const board = new BoardRepl({
           scene: () => thread.whiteboard,
-          typeset: this.options.typeset,
-          screenshot: (signal, ids) => this.viewBoard(threadId, signal, ids),
+          typeset: renderer?.typst ? this.options.typeset : undefined,
+          screenshot:
+            renderer && this.options.renderBoard
+              ? (signal, ids) => this.viewBoard(threadId, signal, ids)
+              : undefined,
           save: async (changed, file) => {
             const before = thread.whiteboard;
             await this.exclusive(threadId, async () => {

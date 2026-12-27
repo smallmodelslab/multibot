@@ -422,7 +422,11 @@ impl Composer {
             icon_button("voice-chat", IconName::AudioLines, "Start voice chat")
                 .loading(self.speaking.starting.is_some())
                 .on_click(cx.listener(|this, _, window, cx| this.call(window, cx)))
-                .held(chats.err()),
+                .held(if self.board {
+                    Some("Switch to Chat to start a voice chat.".into())
+                } else {
+                    chats.err()
+                }),
         )
     }
 

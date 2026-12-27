@@ -269,6 +269,7 @@ pub fn send(thread: SharedString, starts: bool, outgoing: Outgoing, cx: &mut App
         let pending = Message {
             id: format!("pending-{}-{}", now(), sending.count),
             role: Role::User,
+            board: outgoing.board,
             text,
             at: now(),
             comments: outgoing.comments.clone(),

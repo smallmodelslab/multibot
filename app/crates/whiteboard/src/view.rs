@@ -666,7 +666,6 @@ impl Whiteboard {
         self.add_images(images, Some(at), window, cx);
     }
 
-    /// A copied image's file, which the others may not have yet.
     /// The picture and its editable source travel and undo as one element.
     pub fn typeset(
         &mut self,
@@ -699,6 +698,7 @@ impl Whiteboard {
         Ok(())
     }
 
+    /// A copied image's file, which the others may not have yet.
     fn add_file(&mut self, file: BoardFile, cx: &mut Context<Self>) {
         if !self.files.contains_key(&file.id) {
             let known = self.known_files.contains(&file.id);

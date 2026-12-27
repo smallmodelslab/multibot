@@ -78,6 +78,7 @@ impl Conversation {
     /// The model's live text goes above the prompt, outside the drawing.
     pub(super) fn board(
         &mut self,
+        opacity: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -85,6 +86,7 @@ impl Conversation {
         let thread = &talk.thread;
         let colors = cx.palette();
         let page = v_flex()
+            .opacity(opacity)
             .flex_1()
             .min_h_0()
             .pt(STRIP)

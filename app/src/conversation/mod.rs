@@ -619,7 +619,14 @@ impl Render for Conversation {
         let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
         let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
         let page = cx.palette().background_0;
-        let board = self.on_board.then(|| self.board(window, cx));
+        let progress = moving(
+            "board-mode",
+            if self.on_board { 1. } else { 0. },
+            180,
+            window,
+            cx,
+        );
+        let board = self.on_board.then(|| self.board(progress, window, cx));
         v_flex()
             .id("conversation")
             .size_full()
@@ -633,6 +640,7 @@ impl Render for Conversation {
             .when(!self.on_board, |pane| {
                 pane.child(
                     div()
+                        .opacity(1. - progress)
                         .relative()
                         .flex_1()
                         .min_h_0()
