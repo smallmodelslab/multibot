@@ -610,9 +610,12 @@ test("a server of an earlier release goes on with the routines from before it", 
     const { routines } = await rested(one, threadId, 1);
     ahead += routines[0]!.nextRunAt! - Date.now();
     one.threads.tick();
-    await idle(one);
-    const { runs = {} } = await seen(one, threadId, (now) =>
-      Object.values(now.runs ?? {}).every(([run]) => run?.endedAt),
+    const { runs = {} } = await seen(
+      one,
+      threadId,
+      (now) =>
+        now.routines.every(({ nextRunAt }) => nextRunAt! > Date.now()) &&
+        Object.values(now.runs ?? {}).every(([run]) => run?.endedAt),
     );
     return routines.map(({ id, title }) => [title, runs[id]?.length ?? 0]);
   };
