@@ -16,7 +16,6 @@ import {
 } from "@wrkrsh/whiteboard/files";
 import { policyText } from "@wrkrsh/computer-use";
 import {
-  applyEdit,
   describeBoard,
   filesUsed,
   mergeElements,
@@ -54,6 +53,7 @@ import {
   type Thread,
   type ThreadDetail,
   type ThreadStatus as Status,
+  type Typeset,
   type ThreadFile,
   type Card,
   type Command,
@@ -143,6 +143,7 @@ import {
   type Waiting,
 } from "./routines";
 import { botTools, type Secrets, type Shell } from "./tools";
+import { BoardRepl, boardInstructions, boardModel } from "./board";
 import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
@@ -175,6 +176,9 @@ type Saved = Pick<Thread, "createdAt" | "id" | "pinnedAt"> &
 // to answer their cards are kept apart from its context (./review.ts).
 type RunState = {
   context: ModelMessage[];
+  // Only the last board update is shown. Kept with the step so resuming it
+  // doesn't put the final one-line summary on the board a second time.
+  board?: { prompt: string; edited: boolean; text: string };
   inbox: { id: string; content: UserContent }[];
   reading: string[] | null;
   reply: Message | null;
@@ -227,6 +231,11 @@ const files = {
   webhooks: "webhooks.sealed",
   whiteboard: "whiteboard.json",
 } as const;
+
+// Keep small deletion records through a long spell offline. Online-only
+// boards use the shared package's much shorter undo window.
+const mergeBoard = (stored: BoardElement[], changed: BoardElement[]) =>
+  mergeElements(stored, changed, Date.now(), 90 * 24 * 60 * 60_000);
 
 type Record = RunState &
   Conversation & {
@@ -495,6 +504,9 @@ const multiworkWake = "multiwork-wake:";
 // A message of the user's own in this conversation, by its id in the inbox
 // with the message's after it.
 const ownMessage = "user:";
+const boardMessage = "user:board:";
+const wakeOf = (message: Message) =>
+  `${message.board ? boardMessage : ownMessage}${message.id}`;
 // What a feature has a thread look at (`host.look`), by its id in the inbox
 // with the feature's name: a run of its own, which nobody asked for.
 const look = "look:";
@@ -507,7 +519,7 @@ const byUser = (reading: string[]) =>
 const answered = "answered:";
 const answeredText =
   "The user answered a card of yours that asked before doing something: what came of it is among your cards.";
-const alone = [answered, importSetup, look, multiworkWake];
+const alone = [answered, importSetup, look, multiworkWake, boardMessage];
 // What a run reads together: wakes of the same kind. Those that run alone are
 // each of their own.
 const kindOf = (id: string) =>
@@ -707,7 +719,12 @@ export class Threads {
       // about it, or, for `sharedId`, about them all.
       onChange: (
         threadId: string | null,
-        extra?: { whiteboard?: true; status?: Status; feature?: string },
+        extra?: {
+          whiteboard?: true;
+          status?: Status;
+          feature?: string;
+          boardText?: string;
+        },
       ) => void;
       // How many threads this server holds changed.
       onRunning: () => void;
@@ -715,11 +732,13 @@ export class Threads {
       onError: (threadId: string, error: unknown) => void;
       // Records how replies and voice chats go.
       analytics: { capture: typeof capture; captureError: typeof captureError };
-      renderBoard: (
+      renderer?: () => Promise<{ typst: boolean } | null>;
+      renderBoard?: (
         elements: readonly BoardElement[],
         files: readonly BoardFile[],
         signal?: AbortSignal,
       ) => Promise<string>;
+      typeset?: (source: string, signal: AbortSignal) => Promise<Typeset>;
       // The features it has: every one, unless told otherwise.
       features?: Feature[];
       // Asks the relay (relay/) at a path of its.
@@ -865,9 +884,12 @@ export class Threads {
           return options.voice.transcribe(wav);
         },
       },
-      receive: (threadId, { attachments = [], comments, replyTo, text }) =>
+      receive: (
+        threadId,
+        { attachments = [], board, comments, replyTo, text },
+      ) =>
         this.receive(
-          { threadId, comments, replyTo, text },
+          { threadId, board, comments, replyTo, text },
           async () => attachments,
         ),
       window: options.window ?? (() => false),
@@ -895,6 +917,14 @@ export class Threads {
   // for the newer.
   merge(path: string, older: string, newer: string) {
     if (path === files.conversation) return mergeConversations(older, newer);
+    if (path === files.whiteboard) {
+      // The file with the newer timestamp may still lack individual edits
+      // made offline. Preserve its stacking order when indexes coincide.
+      const made = JSON.stringify(
+        mergeBoard(JSON.parse(newer), JSON.parse(older)),
+      );
+      return made === newer ? null : made;
+    }
     if (path !== identityFile) return this.features.merge(path, older, newer);
     const made = JSON.stringify(
       mergeIdentities(
@@ -974,6 +1004,7 @@ export class Threads {
       [],
     );
     return {
+      board: undefined,
       context: [],
       events: [],
       held: null,
@@ -2219,7 +2250,17 @@ export class Threads {
         (this.waits(threadId, thread)
           ? `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
           : null);
-      return { call: thread.call?.id ?? null, working };
+      const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
+      const board = thread.board;
+      return {
+        call: thread.call?.id ?? null,
+        working,
+        ...(board &&
+          (!working ||
+            (next && this.behind(thread, [next])[0] === board.prompt)) && {
+            boardText: board.text,
+          }),
+      };
     }
     return (
       this.heard.get(threadId)?.get(writer) ?? { call: null, working: null }
@@ -2499,7 +2540,7 @@ export class Threads {
           command.threadId,
           thread,
           `The user edited a message. It said: "${excerpt(before)}". It now says: "${text}"`,
-          `${ownMessage}${message.id}`,
+          wakeOf(message),
         );
         return null;
       }
@@ -2785,7 +2826,7 @@ export class Threads {
   // Elements of the bot's whiteboard that the user or the bot changed.
   private async draw(threadId: string, changed: BoardElement[]) {
     const thread = this.thread(threadId);
-    thread.whiteboard = mergeElements(thread.whiteboard, changed);
+    thread.whiteboard = mergeBoard(thread.whiteboard, changed);
     await this.write(threadId, files.whiteboard, thread.whiteboard);
     this.options.onChange(threadId, { whiteboard: true });
     await pruneBoardFiles(
@@ -2798,10 +2839,36 @@ export class Threads {
 
   // The whiteboard as the bot sees it: its elements as text, and an image
   // of it once something is drawn and a Multibot app here can draw it.
-  private async viewBoard(threadId: string, signal?: AbortSignal) {
-    const { whiteboard } = this.thread(threadId);
+  private async viewBoard(
+    threadId: string,
+    signal?: AbortSignal,
+    ids?: string[],
+  ) {
+    let { whiteboard } = this.thread(threadId);
+    if (ids) {
+      const chosen = new Set(ids);
+      for (const element of whiteboard)
+        if (
+          !element.isDeleted &&
+          chosen.has(element.id) &&
+          typeof element.containerId === "string"
+        )
+          chosen.add(element.containerId);
+      whiteboard = whiteboard.filter(
+        (element) =>
+          !element.isDeleted &&
+          (chosen.has(element.id) ||
+            (typeof element.containerId === "string" &&
+              chosen.has(element.containerId))),
+      );
+      if (!whiteboard.length)
+        throw new Error("None of those elements are on the board.");
+    }
     const text = describeBoard(whiteboard);
-    if (!whiteboard.some((element) => !element.isDeleted))
+    if (
+      !this.options.renderBoard ||
+      !whiteboard.some((element) => !element.isDeleted)
+    )
       return { image: null, text };
     const dir = this.folder(threadId, "whiteboard");
     const kept = new Set(await boardFileIds(dir, this.options.disk));
@@ -2875,6 +2942,7 @@ export class Threads {
     const said =
       command.text || (comments ? commentsText(comments) : command.text);
     const message = await this.say(command.threadId, "user", said, {
+      ...(command.board && { board: true }),
       attachments: attachments.length ? attachments : undefined,
       comments,
       forwarded,
@@ -2904,7 +2972,7 @@ export class Threads {
       command.threadId,
       thread,
       [{ text, type: "text" }, ...imagesOf(attachments)],
-      `${ownMessage}${message.id}`,
+      wakeOf(message),
     );
     return message;
   }
@@ -3030,7 +3098,13 @@ export class Threads {
     text: string,
     extras: Pick<
       Message,
-      "attachments" | "comments" | "forwarded" | "from" | "replyTo" | "to"
+      | "attachments"
+      | "board"
+      | "comments"
+      | "forwarded"
+      | "from"
+      | "replyTo"
+      | "to"
     > = {},
   ) {
     const message: Message = {
@@ -3626,6 +3700,7 @@ export class Threads {
       return {
         data: {
           context,
+          ...(thread.board && { board: thread.board }),
           events,
           held,
           inbox,
@@ -4130,11 +4205,21 @@ export class Threads {
               ),
               allows: async (tool, input) =>
                 !(await check?.({ input, messages: [], tool })),
+              board: this.behind(
+                thread,
+                thread.reading ?? thread.inbox.slice(0, 1).map(({ id }) => id),
+              )[0]?.startsWith(boardMessage),
               asked: () => {
                 const ids = this.reads(thread);
                 return byUser(ids)
                   ? [...new Set(ids)]
-                      .map((id) => id.slice(ownMessage.length))
+                      .map((id) =>
+                        id.slice(
+                          id.startsWith(boardMessage)
+                            ? boardMessage.length
+                            : ownMessage.length,
+                        ),
+                      )
                       .join(" ")
                   : null;
               },
@@ -4193,6 +4278,18 @@ export class Threads {
         }
         const reads = this.reads(thread);
         const [first] = reads;
+        const onBoard = first?.startsWith(boardMessage) === true;
+        if (!onBoard) {
+          if (reads.some((id) => id.startsWith(ownMessage)))
+            delete thread.board;
+        } else if ((!begun && !waited) || thread.board?.prompt !== first) {
+          thread.board = {
+            prompt: first,
+            edited: !!waited?.boardEdited,
+            text: "",
+          };
+          this.options.onChange(threadId, { boardText: "" });
+        }
         const wakeId =
           reads.length === 1 && first?.startsWith(multiworkWake)
             ? first.slice(multiworkWake.length)
@@ -4211,6 +4308,50 @@ export class Threads {
         if (abort.signal.aborted) break;
         await this.archive(threadId, thread);
         if (!(await this.save(threadId, thread, fenced)).wrote) break;
+        const renderer = this.options.renderer
+          ? await this.options.renderer()
+          : { typst: !!this.options.typeset };
+        const board = new BoardRepl({
+          scene: () => thread.whiteboard,
+          typeset: renderer?.typst ? this.options.typeset : undefined,
+          screenshot:
+            renderer && this.options.renderBoard
+              ? (signal, ids) => this.viewBoard(threadId, signal, ids)
+              : undefined,
+          save: async (changed, file) => {
+            const before = thread.whiteboard;
+            await this.exclusive(threadId, async () => {
+              const check = () => {
+                abort.signal.throwIfAborted();
+                if (fenced()) throw new Error("This thread has moved.");
+                if (
+                  thread.whiteboard !== before &&
+                  changed.some(
+                    ({ id }) =>
+                      before.find((e) => e.id === id) !==
+                      thread.whiteboard.find((e) => e.id === id),
+                  )
+                )
+                  throw new Error(
+                    "The board changed. Read it again before editing.",
+                  );
+              };
+              check();
+              if (file) {
+                const { id, mimeType, url: dataURL } = file;
+                await writeBoardFile(
+                  this.folder(threadId, "whiteboard"),
+                  { id, mimeType, dataURL },
+                  this.options.disk,
+                );
+                check();
+              }
+              await this.draw(threadId, changed);
+              if (onBoard && thread.board) thread.board.edited = true;
+            });
+          },
+        });
+        ends.push(() => board.close());
         const all = withTools(
           features.tools,
           {
@@ -4275,17 +4416,7 @@ export class Threads {
                   recap,
                 }));
               },
-              whiteboard: {
-                view: (signal) => this.viewBoard(threadId, signal),
-                edit: async (edit) => {
-                  const made = applyEdit(thread.whiteboard, edit);
-                  await this.draw(threadId, made.changed);
-                  return {
-                    added: made.added,
-                    text: describeBoard(thread.whiteboard),
-                  };
-                },
-              },
+              whiteboard: board,
             }),
             ...plugins.tools,
             ...multiwork.tools,
@@ -4293,6 +4424,11 @@ export class Threads {
           },
           (error) => this.options.onError(threadId, error),
         );
+        if (onBoard) {
+          delete all.write_recap;
+          delete all.send_files;
+          delete all.show_result;
+        }
         const { review, wrap } = features;
         // A look has only what changes nothing, so there is nothing to ask.
         if (review && !looking)
@@ -4363,8 +4499,20 @@ export class Threads {
         const read = seen
           ? [...thread.context.slice(0, -1), seen]
           : thread.context;
+        const publish = (text: string) => {
+          if (
+            abort.signal.aborted ||
+            fenced() ||
+            !thread.board ||
+            thread.board.text === text
+          )
+            return;
+          thread.board.text = text;
+          this.options.onChange(threadId, { boardText: text });
+        };
         const result = await generateText({
           ...model,
+          model: onBoard ? boardModel(model.model, publish) : model.model,
           abortSignal: abort.signal,
           messages: await withImages(
             fits(read, contextWindow, thread.reading?.length),
@@ -4394,7 +4542,7 @@ export class Threads {
             ]
               .filter(Boolean)
               .join("\n\n"),
-            wake ? "mail" : "chat",
+            onBoard ? "board" : wake ? "mail" : "chat",
           ),
           // Reviewed as they are called: what a feature does in place of
           // one, it does outside that.
@@ -4482,6 +4630,8 @@ export class Threads {
           thread.paused = [
             ...thread.paused,
             {
+              ...(onBoard &&
+                thread.board?.edited && { boardEdited: true as const }),
               calls: asks.map(({ callId, cardId, input, tool }) => ({
                 callId,
                 cardId,
@@ -4510,6 +4660,16 @@ export class Threads {
           ...keep(withScreens(result.responseMessages, 0)),
         );
         const text = result.text.trim();
+        if (onBoard) {
+          if (text) publish(text.slice(-4000));
+          if (!thread.board?.edited && !board.changed) {
+            if (!text)
+              throw new Error(
+                "The model left the board unchanged. Try asking again.",
+              );
+            await board.note(text, abort.signal);
+          }
+        }
         if (looking && !text && !showed) forget();
         await this.options.replica.scan(threadId);
         // A wake's reply is the bot's mail in Multiwork, kept with the
@@ -4519,7 +4679,7 @@ export class Threads {
         await this.finish(
           threadId,
           thread,
-          text && wakeId === null
+          !onBoard && text && wakeId === null
             ? {
                 at: Date.now(),
                 id: randomUUID(),
@@ -4561,6 +4721,9 @@ export class Threads {
                   at: Date.now(),
                   id: randomUUID(),
                   role: "error",
+                  ...(this.reads(thread)[0]?.startsWith(boardMessage) && {
+                    board: true as const,
+                  }),
                   text: errorText(error),
                 },
             fenced,
@@ -4645,7 +4808,7 @@ export class Threads {
     plugins: string,
     // What the reply is: a message in its conversation, or mail to the user in
     // Multiwork, answering a wake.
-    reply: "chat" | "mail",
+    reply: "chat" | "mail" | "board",
   ) {
     const { instructions, name, voice } = this.bot();
     const timeZone = this.options.timeZone();
@@ -4694,12 +4857,16 @@ export class Threads {
         ? `The cards you showed the user last, and what came of them: ${JSON.stringify(cards.slice(-10).map(({ at, kind, state, text }) => ({ at: timeIn(timeZone, at), kind, state, text: excerpt(text) })))}`
         : "",
       plugins,
-      call?.kind === "own"
-        ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${voice.language ? ` Answer in ${voice.language}.` : ""}`
-        : reply === "mail"
-          ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
-          : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
-      `The user sees the recap you write with write_recap at the end of this thread, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
+      reply === "board"
+        ? boardInstructions
+        : call?.kind === "own"
+          ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${voice.language ? ` Answer in ${voice.language}.` : ""}`
+          : reply === "mail"
+            ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
+            : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
+      reply === "board"
+        ? ""
+        : `The user sees the recap you write with write_recap at the end of this thread, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
       `Times are in ${timeZone}. It is now ${timeIn(timeZone, Date.now())}.`,
     ]
       .filter(Boolean)

@@ -22,6 +22,7 @@ export const signedSocket = (
     {
       headers: {
         "x-openbots-at": at,
+        "x-openbots-board-text": "1",
         "x-openbots-signature": signRequest(code, {
           address,
           at,

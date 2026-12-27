@@ -1,4 +1,9 @@
 import type { LanguageModelMiddleware } from "ai";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+// Only the provider call for the current board step can publish to its window.
+// A concurrent thread or a tool's separate request has its own context.
+export const liveText = new AsyncLocalStorage<() => (delta: string) => void>();
 
 type Streamed = Parameters<
   NonNullable<LanguageModelMiddleware["wrapGenerate"]>
@@ -32,6 +37,8 @@ export const streamed = async (
   };
   heard();
   try {
+    // Each fallback provider and each retry starts a fresh text stream.
+    const onText = liveText.getStore()?.();
     return await answer(
       name,
       await doStream(
@@ -39,6 +46,7 @@ export const streamed = async (
       ),
       heard,
       errorOf,
+      onText,
     );
   } catch (error) {
     throw quiet.signal.aborted && !signal?.aborted ? stalled : error;
@@ -54,6 +62,7 @@ const answer = async (
   { stream, request, response }: Awaited<ReturnType<Streamed>>,
   heard: () => void,
   errorOf: (raw: unknown) => Error | null,
+  onText?: (delta: string) => void,
 ): Promise<Generated> => {
   const content: Generated["content"] = [];
   const open = new Map<string, { providerMetadata?: unknown; text: string }>();
@@ -85,6 +94,7 @@ const answer = async (
         const target = open.get(`${kind}:${part.id}`);
         if (!target) break;
         target.text += part.delta;
+        if (part.type === "text-delta") onText?.(part.delta);
         // Claude signs its thinking in its last delta.
         if (part.providerMetadata)
           target.providerMetadata = part.providerMetadata;

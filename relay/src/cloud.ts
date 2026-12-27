@@ -21,6 +21,7 @@ import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
   apart,
   beat,
+  boardName,
   goneStatus,
   urlOf,
   userHeaders,
@@ -56,14 +57,14 @@ type Setup = { code: string; key: string; timeZone: string };
 type Place = { id: string; address: string };
 
 // What it says it can do (`Host.can`).
-const canDo = features.map((feature) => feature.name);
+const canDo = [...features.map((feature) => feature.name), boardName];
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 
 const name = "Multibot Cloud";
 
 type Link = { socket: WebSocket; info: HostInfo };
-type Attached = { hostId: string; since: number };
+type Attached = { hostId: string; since: number; boardText?: boolean };
 // Whether a computer's release says things as this cloud's does.
 const alike = ({ info }: Link) => info.protocol === protocol;
 
@@ -195,7 +196,7 @@ export class Cloud extends DurableObject<Env> {
       ],
       onChange: (threadId, extra) => {
         this.tell({ threadId, ...extra });
-        this.later();
+        if (extra?.boardText === undefined) this.later();
       },
       onError: (_threadId, error) => failed("Changing a thread failed.", error),
       onRunning: () => {
@@ -346,6 +347,7 @@ export class Cloud extends DurableObject<Env> {
       this.ctx.acceptWebSocket(socket);
       socket.serializeAttachment({
         hostId: "",
+        boardText: request.headers.get("x-openbots-board-text") === "1",
         since: Date.now(),
       } satisfies Attached);
       return new Response(null, { status: 101, webSocket: client });
@@ -510,9 +512,15 @@ export class Cloud extends DurableObject<Env> {
 
   // Tells the computers what happened here, or on another of them.
   private tell(event: HostEvent, from = this.server?.place.id ?? "") {
-    for (const [hostId, link] of this.links)
-      if (hostId !== from && ("host" in event || alike(link)))
-        this.say(link.socket, { event, from });
+    for (const [hostId, link] of this.links) {
+      if (hostId === from || !("host" in event || alike(link))) continue;
+      if (
+        "boardText" in event &&
+        !(link.socket.deserializeAttachment() as Attached)?.boardText
+      )
+        continue;
+      this.say(link.socket, { event, from });
+    }
   }
 
   override async webSocketMessage(

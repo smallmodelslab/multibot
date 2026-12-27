@@ -155,6 +155,7 @@ const id = z.string().max(200);
 const chatCommand = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("thread.get") }),
   z.strictObject({
+    board: z.literal(true).optional(),
     forwarded: z
       .strictObject({ author: z.string(), text: z.string() })
       .optional(),
@@ -431,6 +432,8 @@ export class Team extends DurableObject<Env> {
   private tell(person: Person, event: TeamEvent) {
     for (const socket of this.ctx.getWebSockets(person.id))
       try {
+        if ("boardText" in event && !socket.deserializeAttachment()?.boardText)
+          continue;
         socket.send(JSON.stringify(event));
       } catch {
         // Closing.
@@ -453,10 +456,15 @@ export class Team extends DurableObject<Env> {
   private tellAll() {
     for (const person of this.kept?.people ?? []) this.tellView(person);
   }
-  private chatChanged(chat: string, extra?: { whiteboard?: true }) {
+  private chatChanged(
+    chat: string,
+    extra?: { whiteboard?: true; boardText?: string },
+  ) {
     const person = this.personOf(chat);
     if (!person) return;
-    if (extra?.whiteboard) this.tell(person, { whiteboard: true });
+    if (extra?.boardText !== undefined)
+      this.tell(person, { boardText: extra.boardText });
+    else if (extra?.whiteboard) this.tell(person, { whiteboard: true });
     else this.tellView(person);
   }
 
@@ -705,6 +713,9 @@ export class Team extends DurableObject<Env> {
         return json(400, null, proof);
       const { 0: client, 1: socket } = new WebSocketPair();
       this.ctx.acceptWebSocket(socket, [from.id]);
+      socket.serializeAttachment({
+        boardText: request.headers.get("x-openbots-board-text") === "1",
+      });
       this.tellView(from);
       return new Response(null, { status: 101, webSocket: client });
     }

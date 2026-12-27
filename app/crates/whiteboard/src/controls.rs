@@ -290,6 +290,12 @@ impl Whiteboard {
             move |menu: PopupMenu, _, _| {
                 let save = Some(IconName::Download);
                 menu.action_context(focus.clone())
+                    .item(entry(
+                        "Add Typst document…",
+                        Some(IconName::FileText),
+                        Command::Typst,
+                        None,
+                    ))
                     .item(entry("Save as image…", save, Command::SaveImage, why))
                     .item(entry("Clear the board…", None, Command::Clear, why).danger())
             },
@@ -312,6 +318,13 @@ impl Whiteboard {
                         }
                     }))
             }))
+            .child(self.command(
+                "typst",
+                glyph(IconName::FileText),
+                "Add Typst document",
+                Command::Typst,
+                cx,
+            ))
             .child(
                 self.command(
                     "keep",
@@ -409,6 +422,9 @@ impl Whiteboard {
                 };
                 if one.locked {
                     return None;
+                }
+                if one.typst().is_some() {
+                    return Some("Enter to edit the Typst document");
                 }
                 match style::maker(one)? {
                     Tool::Text => Some("Enter to edit the text"),

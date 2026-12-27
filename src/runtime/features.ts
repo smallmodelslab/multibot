@@ -187,7 +187,7 @@ export type FeatureHost = {
   // with files already in its folder, which wakes it.
   receive: (
     threadId: string,
-    message: Pick<Message, "attachments" | "comments" | "text"> & {
+    message: Pick<Message, "attachments" | "board" | "comments" | "text"> & {
       replyTo?: string;
     },
   ) => Promise<Message>;
@@ -280,11 +280,16 @@ export type FeatureHost = {
   // changed, so the windows that asked ask again. What it keeps says so itself.
   // Of a thread of its own elsewhere, the thread itself changed, or only its
   // whiteboard.
-  changed: (threadId?: string, only?: { whiteboard: true }) => void;
+  changed: (
+    threadId?: string,
+    only?: { whiteboard: true } | { boardText: string },
+  ) => void;
 };
 
 // A thread's run, as the features see it.
 export type Run = {
+  // The user is composing on this thread's board instead of in chat.
+  board?: boolean;
   threadId: string;
   // The thread as a window lists it when the run begins.
   thread: Thread;
@@ -650,7 +655,10 @@ type Base = Omit<
   replica: Pick<Replica, "has" | "paths" | "scan" | "write">;
   // A feature's file of a thread's, or of the folder they share, changed; or a
   // thread of a feature's elsewhere did.
-  changed: (id: string, extra: { feature?: string; whiteboard?: true }) => void;
+  changed: (
+    id: string,
+    extra: { feature?: string; whiteboard?: true; boardText?: string },
+  ) => void;
   cards: (feature: string) => FeatureHost["cards"];
 };
 

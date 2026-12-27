@@ -21,6 +21,10 @@ import {
 
 export const defaultPort = 47100;
 
+// Earlier servers understand drawing commands but would answer a board
+// prompt as a normal chat message.
+export const boardName = "whiteboard:repl";
+
 // Twenty of Crockford's base 32 digits: 100 bits, typed in four groups.
 const digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const codeLength = 20;
@@ -136,6 +140,7 @@ export const ask = async <A extends Answer = Response>(
   options: {
     body?: string;
     signal?: AbortSignal;
+    boardText?: boolean;
     fetch?: (
       url: string,
       init: {
@@ -163,6 +168,7 @@ export const ask = async <A extends Answer = Response>(
     headers: {
       "content-type": "application/json",
       "x-openbots-at": at,
+      ...(options.boardText && { "x-openbots-board-text": "1" }),
       "x-openbots-protocol": String(protocol),
       "x-openbots-signature": signature,
     },

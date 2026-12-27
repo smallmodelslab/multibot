@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Command, ThreadDetail } from "@wrkrsh/multibots-runtime";
-import type { HostInfo } from "../shared/peer";
+import { boardName, type HostInfo } from "../shared/peer";
 import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
@@ -12,6 +12,7 @@ import { features as everyFeature } from "./features/index";
 import type { OwnModel } from "./ownModels";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
+import { liveText, streamed } from "./streamed";
 import type { Shell } from "./tools";
 import type { ServerVoice } from "./voice";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
@@ -39,41 +40,87 @@ type Call = { tool: string; input: unknown };
 type Answer = string | Call | Call[];
 export type Said = Answer | ((signal: AbortSignal) => Promise<Answer>);
 export type Says = Said[] | ((asked: string) => Said | Promise<Said>);
-const stubModel = (says: Says, asked: string[]) => () => ({
-  about: "a stub",
-  contextWindow: 200_000,
-  model: new MockLanguageModelV4({
-    doGenerate: async (options) => {
-      const ask = JSON.stringify([options.prompt, options.tools]);
-      asked.push(ask);
-      const said = Array.isArray(says)
-        ? (says.shift() ?? "Done.")
-        : await says(ask);
-      const next =
-        typeof said === "function" ? await said(options.abortSignal!) : said;
-      return typeof next === "string"
-        ? {
-            content: [{ text: next, type: "text" as const }],
-            finishReason: { raw: undefined, unified: "stop" as const },
-            usage,
-            warnings: [],
-          }
-        : {
-            content: [next].flat().map(({ input, tool }) => ({
-              input: JSON.stringify(input),
-              toolCallId: crypto.randomUUID(),
-              toolName: tool,
-              type: "tool-call" as const,
-            })),
-            finishReason: { raw: undefined, unified: "tool-calls" as const },
-            usage,
-            warnings: [],
-          };
+const stubModel = (says: Says, asked: string[]) => () => {
+  const generate = async (
+    options: Parameters<MockLanguageModelV4["doGenerate"]>[0],
+  ) => {
+    const ask = JSON.stringify([options.prompt, options.tools]);
+    asked.push(ask);
+    const said = Array.isArray(says)
+      ? (says.shift() ?? "Done.")
+      : await says(ask);
+    const next =
+      typeof said === "function" ? await said(options.abortSignal!) : said;
+    return typeof next === "string"
+      ? {
+          content: [{ text: next, type: "text" as const }],
+          finishReason: { raw: undefined, unified: "stop" as const },
+          usage,
+          warnings: [],
+        }
+      : {
+          content: [next].flat().map(({ input, tool }) => ({
+            input: JSON.stringify(input),
+            toolCallId: crypto.randomUUID(),
+            toolName: tool,
+            type: "tool-call" as const,
+          })),
+          finishReason: { raw: undefined, unified: "tool-calls" as const },
+          usage,
+          warnings: [],
+        };
+  };
+  const model: MockLanguageModelV4 = new MockLanguageModelV4({
+    doGenerate: (options) =>
+      liveText.getStore()
+        ? streamed(
+            "Stub",
+            (abortSignal) => model.doStream({ ...options, abortSignal }),
+            options.abortSignal,
+          )
+        : generate(options),
+    doStream: async (options) => {
+      const answer = await generate(options);
+      return {
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue({ type: "stream-start", warnings: [] });
+            for (const part of answer.content) {
+              if (part.type === "text") {
+                controller.enqueue({ type: "text-start", id: "out" });
+                for (const delta of [
+                  part.text.slice(0, 5),
+                  part.text.slice(5),
+                ]) {
+                  if (delta)
+                    controller.enqueue({
+                      type: "text-delta",
+                      id: "out",
+                      delta,
+                    });
+                }
+                controller.enqueue({ type: "text-end", id: "out" });
+              } else controller.enqueue(part);
+            }
+            controller.enqueue({
+              type: "finish",
+              finishReason: answer.finishReason,
+              usage,
+            });
+            controller.close();
+          },
+        }),
+      };
     },
-  }),
-  providerOptions: {},
-  tools: {},
-});
+  });
+  return {
+    about: "a stub",
+    contextWindow: 200_000,
+    model,
+    providerOptions: {},
+    tools: {},
+  };
+};
 
 const disk = {
   ...localDisk,
@@ -128,6 +175,8 @@ export const server = ({
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
+  renderBoard,
+  typeset,
   relay = no("no relay"),
   says = [],
   shell = no("no shell"),
@@ -152,10 +201,15 @@ export const server = ({
   own?: Pick<ConstructorParameters<typeof Threads>[0]["own"], "voice">;
   voice?: ServerVoice;
   plugins?: typeof noPlugins;
+  renderBoard?: ConstructorParameters<typeof Threads>[0]["renderBoard"];
+  typeset?: ConstructorParameters<typeof Threads>[0]["typeset"];
   shell?: Shell["run"];
   relay?: (path: string, init?: RequestInit) => Promise<Response>;
 }): Server => {
-  const can = (features ?? everyFeature).map(({ name }) => name);
+  const can = [
+    ...(features ?? everyFeature).map(({ name }) => name),
+    boardName,
+  ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
   const replica: Replica = new Replica({
@@ -234,7 +288,8 @@ export const server = ({
     plugins,
     reach: "",
     relay,
-    renderBoard: no("no board"),
+    renderBoard,
+    typeset,
     replica,
     servers: () =>
       [

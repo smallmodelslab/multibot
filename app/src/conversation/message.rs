@@ -32,7 +32,7 @@ use crate::{
     talk::{Talk, targets},
     theme::{ActivePalette as _, SEMIBOLD, bot_color},
     time::time_of,
-    ui::{Floating as _, IconName, confirm, icon, menu_icon, moving, prose},
+    ui::{Floating as _, IconName, confirm, icon, menu_icon, moving, prose, quiet_button},
     words::preview,
 };
 
@@ -576,6 +576,19 @@ impl Conversation {
             }))
             .children(lit)
             .child(bubble)
+            .when(
+                message.board && message.role == Role::User && !pending,
+                |acted| {
+                    acted.child(
+                        quiet_button("open-board", "Open board")
+                            .ghost()
+                            .text_color(colors.link)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_board(true, window, cx);
+                            })),
+                    )
+                },
+            )
             .when(!message.reactions.is_empty(), |acted| {
                 acted.child(self.reactions(&message, cx))
             })

@@ -725,6 +725,13 @@ impl Element {
         matches!(self.kind, Kind::Image(_))
     }
 
+    pub(crate) fn typst(&self) -> Option<&str> {
+        if !self.is_image() {
+            return None;
+        }
+        self.other.get("customData")?.get("typst")?.as_str()
+    }
+
     /// The points of a line or a stroke.
     pub(crate) fn points(&self) -> Option<&[Point]> {
         match &self.kind {
@@ -777,6 +784,7 @@ impl Element {
     /// gone, so removing frees the board's room at once.
     fn slim(mut self) -> Self {
         if self.is_deleted {
+            self.other.remove("customData");
             match &mut self.kind {
                 Kind::Text(text) => {
                     text.text.clear();
@@ -821,10 +829,6 @@ pub(crate) fn now() -> i64 {
         .map_or(0, |since| since.as_millis() as i64)
 }
 
-/// Removed elements are kept a day, long enough for every open board to hear
-/// of it, then forgotten.
-const KEEP_REMOVED_MS: i64 = 24 * 60 * 60_000;
-
 /// Back to front, as Excalidraw orders them by their fractional index.
 pub(crate) fn in_order(elements: &mut [Element]) {
     elements.sort_by(|a, b| match (&a.index, &b.index) {
@@ -858,8 +862,9 @@ pub fn merge_elements(
             }
         }
     }
-    let now = now();
-    merged.retain(|element| !element.is_deleted || now - element.updated < KEEP_REMOVED_MS);
+    // Match the runtime's window for merging offline edits.
+    let cutoff = now() - 90 * 24 * 60 * 60 * 1000_i64;
+    merged.retain(|element| !element.is_deleted || element.updated > cutoff);
     in_order(&mut merged);
     merged
 }

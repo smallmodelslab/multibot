@@ -1,5 +1,5 @@
 import { can, type Command, type Upload } from "@wrkrsh/multibots-runtime";
-import type { HostInfo } from "../shared/peer";
+import { boardName, type HostInfo } from "../shared/peer";
 import type { Threads } from "./threads";
 import { elsewhereOf } from "./features";
 import type { Computer } from "./computer";
@@ -73,6 +73,14 @@ export const router =
         : command.type === "thread.send"
           ? (command.comments ?? []).map(({ feature }) => feature)
           : [];
+    if (
+      (command.type === "thread.send" && command.board) ||
+      (command.type === "feature" &&
+        command.feature === "library" &&
+        command.name === "send" &&
+        (command.input as { board?: boolean } | undefined)?.board)
+    )
+      needed.push(boardName);
     const takes = (server: HostInfo) =>
       needed.every((feature) => can(server, feature));
 

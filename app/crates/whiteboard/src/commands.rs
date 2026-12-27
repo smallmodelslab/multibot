@@ -36,6 +36,7 @@ pub enum Command {
     PastePlain,
     CopyImage,
     SaveImage,
+    Typst,
     CopyStyle,
     PasteStyle,
     Duplicate,

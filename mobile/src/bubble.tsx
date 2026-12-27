@@ -251,6 +251,11 @@ export const Bubble = ({
           ) : null}
         </View>
       </GestureDetector>
+      {message.board ? (
+        <Text style={{ color: colors.secondary, fontSize: 13 }}>
+          Sent to the desktop board
+        </Text>
+      ) : null}
     </View>
   );
 };

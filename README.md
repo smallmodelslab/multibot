@@ -281,11 +281,14 @@ detail:
   Multiwork), its images' files in `whiteboard/`. The app draws them itself, in
   Excalidraw's hand-drawn look (`app/crates/whiteboard`), and what the user
   changed goes through the thread's server, which merges what each window
-  changed element by element. The bot looks with `view_whiteboard`, its elements
-  as text and an image its server has the installed app draw
-  (`render-whiteboard`), with or without a window open; with no app installed
-  the bot gets the elements alone and is told why. It draws with
-  `edit_whiteboard`.
+  changed element by element. Switch from Chat to Board to put the bot's
+  answer on the canvas. Its words stream in blue over the input. The
+  `whiteboard` JavaScript REPL keeps variables for one turn. The bot can
+  inspect the scene, write notes, draw and revise what is there. With the
+  desktop app on the computer running the thread, it can also check a
+  screenshot and typeset a document (`render-whiteboard`). Double-click a
+  document to edit the Typst source kept with its preview. Each document
+  is self-contained, with no external files or packages.
 - **Pages** (`src/runtime/features/pages.ts`) are what the bot turns work into:
   a report, a dashboard or a tracker, in its own HTML, which stays in the
   thread's library, shows in the conversation as a card and opens beside it. A

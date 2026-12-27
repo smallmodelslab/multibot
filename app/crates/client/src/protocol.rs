@@ -75,6 +75,7 @@ pub struct Thread {
     pub waiting: usize,
     /// What it works on while it runs, and the voice chat it is in.
     pub working: Option<String>,
+    pub board_text: Option<String>,
     pub call: Option<String>,
 }
 
@@ -118,6 +119,8 @@ pub struct Message {
     pub id: String,
     pub role: Role,
     pub text: String,
+    #[serde(default)]
+    pub board: bool,
     pub at: Millis,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
@@ -582,6 +585,7 @@ impl RuntimeState {
 #[serde(rename_all = "camelCase")]
 pub struct Change {
     pub thread_id: Option<String>,
+    pub board_text: Option<String>,
     #[serde(default)]
     pub whiteboard: bool,
     pub feature: Option<String>,

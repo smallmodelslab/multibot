@@ -36,8 +36,8 @@ export type BoardElement = {
 const newer = (a: BoardElement, b: BoardElement) =>
   a.version > b.version || (a.version === b.version && a.versionNonce < b.versionNonce);
 
-// Removed elements are kept a day, long enough for every open board to hear
-// of it, then forgotten.
+// Keep removed images for undo for a day. Offline replicas can request
+// compact deletion records for longer, without keeping the image files.
 const keepRemovedMs = 24 * 60 * 60_000;
 
 // Back to front, as Excalidraw orders them by their fractional index.
@@ -58,6 +58,7 @@ const slim = (element: BoardElement): BoardElement =>
           : {}),
         ...(Array.isArray(element.pressures) ? { pressures: [] } : {}),
         ...(typeof element.text === "string" ? { text: "", originalText: "" } : {}),
+        ...(element.customData ? { customData: null } : {}),
       }
     : element;
 
@@ -65,6 +66,7 @@ export const mergeElements = (
   stored: readonly BoardElement[],
   incoming: readonly BoardElement[],
   now = Date.now(),
+  rememberRemovedFor = keepRemovedMs,
 ) => {
   const byId = new Map(stored.map((element) => [element.id, element]));
   for (const element of incoming) {
@@ -72,9 +74,25 @@ export const mergeElements = (
     if (!kept || newer(element, kept)) byId.set(element.id, slim(element));
   }
   return inOrder(
-    [...byId.values()].filter(
-      (element) => !element.isDeleted || now - element.updated < keepRemovedMs,
-    ),
+    [...byId.values()]
+      .filter((element) => !element.isDeleted || now - element.updated < rememberRemovedFor)
+      .map((element) => {
+        if (!element.isDeleted || now - element.updated < keepRemovedMs) return element;
+        const { id, version, versionNonce, updated, index } = element;
+        return {
+          id,
+          version,
+          versionNonce,
+          updated,
+          index,
+          type: "rectangle",
+          isDeleted: true,
+          x: 0,
+          y: 0,
+          width: 0,
+          height: 0,
+        };
+      }),
   );
 };
 
@@ -112,8 +130,6 @@ const boardPoints = (element: BoardElement): [number, number][] => {
 const pointsOf = (element: BoardElement) =>
   boardPoints(element).map(([x, y]) => [Math.round(x), Math.round(y)] as const);
 
-// Where the drawn elements lie, which the board's image shows with a small
-// margin around it.
 // Where an element lies. A line's or stroke's x and y are its first point,
 // which its other points are relative to, not its top left.
 const extent = (element: BoardElement) => {
@@ -135,8 +151,30 @@ const extent = (element: BoardElement) => {
   };
 };
 
+// Where an element shows once turned about its middle, as Excalidraw measures
+// it. Its x, y, width and height, which edits set, stay those before turning.
+const turnedExtent = (element: BoardElement) => {
+  const at = extent(element);
+  const angle = (element.angle as number | undefined) ?? 0;
+  if (!angle || Array.isArray(element.points)) return at;
+  const [cos, sin] = [Math.abs(Math.cos(angle)), Math.abs(Math.sin(angle))];
+  const [w, h] = [element.width / 2, element.height / 2];
+  const reach =
+    element.type === "ellipse"
+      ? Math.hypot
+      : element.type === "diamond"
+        ? Math.max
+        : (a: number, b: number) => a + b;
+  const across = reach(w * cos, h * sin);
+  const down = reach(w * sin, h * cos);
+  const [x, y] = [element.x + w, element.y + h];
+  return { left: x - across, top: y - down, right: x + across, bottom: y + down };
+};
+
+// Where the drawn elements lie, which the board's image shows with a small
+// margin around it.
 export const boardBounds = (elements: readonly BoardElement[]) => {
-  const shown = elements.filter((element) => !element.isDeleted).map(extent);
+  const shown = elements.filter((element) => !element.isDeleted).map(turnedExtent);
   if (!shown.length) return null;
   const left = Math.min(...shown.map((at) => at.left));
   const top = Math.min(...shown.map((at) => at.top));
@@ -178,6 +216,9 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
         id: element.id,
         type: element.type,
         ...where,
+        ...(element.angle && !Array.isArray(element.points)
+          ? { angle: Math.round(((element.angle as number) * 180) / Math.PI) }
+          : {}),
         ...(element.type === "text" ? { text: element.text, fontSize: element.fontSize } : {}),
         ...(labels.has(element.id) ? { text: labels.get(element.id) } : {}),
         ...(element.strokeColor !== defaultStroke ? { strokeColor: element.strokeColor } : {}),
@@ -188,7 +229,7 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
     });
   const bounds = boardBounds(shown)!;
   return [
-    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). A freehand stroke is listed by where it lies; the image shows its shape. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
+    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). One with an angle is turned by it, in degrees, about its middle. A freehand stroke is listed by where it lies; the image shows its shape. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
     ...lines,
   ].join("\n");
 };
@@ -221,7 +262,17 @@ const object = (properties: Record<string, object>, required: string[] = []) => 
   additionalProperties: false,
 });
 
-type Style = { strokeColor?: string };
+type Style = {
+  strokeColor?: string;
+  strokeWidth?: number;
+  strokeStyle?: "solid" | "dashed" | "dotted";
+  opacity?: number;
+  roughness?: number;
+  // Radians in the scene. The REPL and describeBoard use degrees.
+  angle?: number;
+  locked?: boolean;
+  link?: string | null;
+};
 type Shape = (typeof shapes)[number];
 type Linear = (typeof linear)[number];
 export type WhiteboardEdit = {
@@ -238,6 +289,23 @@ export type WhiteboardEdit = {
     | (Style & { type: "text"; x: number; y: number; text: string; fontSize?: number })
     | (Style & { type: Linear; points: [number, number][]; text?: string })
     | (Style & { type: "freedraw"; points: [number, number][] })
+    | (Style & {
+        type: "image";
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        fileId: string;
+        customData?: Record<string, unknown>;
+      })
+    | (Style & {
+        type: "frame";
+        x: number;
+        y: number;
+        width: number;
+        height: number;
+        name?: string;
+      })
   )[];
   change?: (Style & {
     id: string;
@@ -245,6 +313,12 @@ export type WhiteboardEdit = {
     y?: number;
     width?: number;
     height?: number;
+    fontSize?: number;
+    fontFamily?: number;
+    fileId?: string;
+    customData?: Record<string, unknown>;
+    name?: string;
+    points?: [number, number][];
     text?: string;
     backgroundColor?: string;
   })[];
@@ -307,7 +381,7 @@ export const whiteboardEditSchema = object({
     type: "array",
     maxItems: 200,
     description:
-      "Elements to move, resize, recolour or reword, by id. x and y move a line or stroke whole; only shapes resize.",
+      "Move, resize, recolour or reword by id. Resize shapes, frames and images with width and height. For text use fontSize. For lines and strokes use points, or x and y to move the whole stroke.",
     items: object(
       {
         id: { type: "string" },
@@ -316,6 +390,9 @@ export const whiteboardEditSchema = object({
         width: size,
         height: size,
         text: label("A text's text, or a shape's or line's label."),
+        fontSize: { type: "number", minimum: 8, maximum: 200 },
+        // An existing line can have more points than tools may add in one new line.
+        points: points(2000, "Replacement points for an existing line, arrow or freehand stroke"),
         strokeColor: colour,
         backgroundColor: colour,
       },
@@ -397,7 +474,7 @@ export const applyEdit = (
   const make = (
     type: string,
     at: { x: number; y: number; width: number; height: number },
-    style: { strokeColor?: string | undefined; backgroundColor?: string | undefined },
+    style: Style & { backgroundColor?: string | undefined },
     extra: Record<string, unknown> = {},
   ): BoardElement => {
     last = indexAfter(last);
@@ -405,14 +482,14 @@ export const applyEdit = (
       id: randomId(),
       type,
       ...at,
-      angle: 0,
+      angle: style.angle ?? 0,
       strokeColor: style.strokeColor ?? defaultStroke,
       backgroundColor: style.backgroundColor ?? "transparent",
       fillStyle: "solid",
-      strokeWidth: 2,
-      strokeStyle: "solid",
-      roughness: 1,
-      opacity: 100,
+      strokeWidth: style.strokeWidth ?? 2,
+      strokeStyle: style.strokeStyle ?? "solid",
+      roughness: style.roughness ?? 1,
+      opacity: style.opacity ?? 100,
       groupIds: [],
       frameId: null,
       index: last,
@@ -423,8 +500,8 @@ export const applyEdit = (
       isDeleted: false,
       boundElements: null,
       updated: now,
-      link: null,
-      locked: false,
+      link: style.link ?? null,
+      locked: style.locked ?? false,
       ...extra,
     };
   };
@@ -436,15 +513,17 @@ export const applyEdit = (
     lineHeight,
     autoResize: true,
   });
-  // A label sits in the middle of a shape, or of a line's first segment.
+  // A path's label goes at its middle point or halfway along its middle segment.
   const middleOf = (element: BoardElement) => {
     if (!Array.isArray(element.points))
       return {
         x: element.x + element.width / 2,
         y: element.y + element.height / 2,
       };
-    const [[x0, y0], [x1, y1]] = element.points as [[number, number], [number, number]];
-    return { x: element.x + (x0 + x1) / 2, y: element.y + (y0 + y1) / 2 };
+    const path = boardPoints(element);
+    const [x0, y0] = path[Math.floor((path.length - 1) / 2)]!;
+    const [x1, y1] = path[Math.floor(path.length / 2)]!;
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
   };
   const boundTo = (element: BoardElement) =>
     (element.boundElements ?? []) as { id: string; type: string }[];
@@ -453,26 +532,30 @@ export const applyEdit = (
     const found = text && board.get(text.id);
     return found && !found.isDeleted ? found : null;
   };
-  const centred = (container: BoardElement, text: string) => {
-    const size = measure(text, fontSize);
+  const centred = (container: BoardElement, text: string, points = fontSize) => {
+    const size = measure(text, points);
     const middle = middleOf(container);
     return {
+      angle: container.type === "arrow" ? 0 : ((container.angle as number | undefined) ?? 0),
       x: middle.x - size.width / 2,
       y: middle.y - size.height / 2,
       ...size,
     };
   };
-  const setLabel = (container: BoardElement, text: string) => {
+  const setLabel = (container: BoardElement, text: string, strokeColor?: string) => {
     const existing = labelOf(container);
     if (existing)
       return bump(existing, {
-        ...centred(container, text),
-        ...textFields(text, existing.fontSize as number),
+        ...centred(container, text, existing.fontSize as number),
+        ...(strokeColor ? { strokeColor } : {}),
+        text,
+        originalText: text,
       });
+    const at = centred(container, text);
     const made = make(
       "text",
-      centred(container, text),
-      { strokeColor: container.strokeColor as string },
+      at,
+      { strokeColor: container.strokeColor as string, angle: at.angle },
       {
         ...textFields(text, fontSize),
         textAlign: "center",
@@ -535,7 +618,7 @@ export const applyEdit = (
     });
     const moved = board.get(arrow.id)!;
     const label = labelOf(moved);
-    if (label) bump(label, centred(moved, label.text as string));
+    if (label) bump(label, centred(moved, label.text as string, label.fontSize as number));
   };
 
   for (const id of edit.remove ?? []) {
@@ -544,39 +627,86 @@ export const applyEdit = (
       throw new Error(`There is no element ${id} on the whiteboard.`);
     const label = labelOf(element);
     if (label) bump(label, { isDeleted: true });
+    const owner = board.get(containerOf(element) ?? "");
+    if (owner && !owner.isDeleted)
+      bump(owner, { boundElements: boundTo(owner).filter((binding) => binding.id !== id) });
     bump(element, { isDeleted: true });
   }
 
   for (const change of edit.change ?? []) {
     const element = board.get(change.id);
-    if (!element || element.isDeleted || containerOf(element))
+    if (!element || element.isDeleted)
       throw new Error(`There is no element ${change.id} on the whiteboard.`);
     if (
       (change.width !== undefined || change.height !== undefined) &&
-      !(shapes as readonly string[]).includes(element.type)
+      ![...shapes, "image", "frame"].includes(element.type)
     )
       throw new Error(
-        `Only shapes resize, and ${change.id} is a ${element.type}. Remove it and draw it again instead.`,
+        element.type === "text"
+          ? "Resize text by changing its fontSize."
+          : Array.isArray(element.points)
+            ? "Resize this element by changing its points."
+            : "This element can't be resized.",
       );
+    if (change.fontSize !== undefined && element.type !== "text")
+      throw new Error("Only text has a fontSize.");
+    if (change.fileId !== undefined && element.type !== "image")
+      throw new Error("Only images have a fileId.");
+    if (change.name !== undefined && element.type !== "frame")
+      throw new Error("Only frames have a name.");
     if (change.backgroundColor !== undefined && element.type === "text")
       throw new Error(`Text has no background; ${change.id} is text.`);
     const { id: _id, text, ...patch } = change;
     const label = labelOf(element);
-    if (element.type === "text" && text !== undefined)
-      Object.assign(
-        patch,
-        textFields(text, element.fontSize as number),
-        measure(text, element.fontSize as number),
-      );
+    const owner = board.get(containerOf(element) ?? "");
+    if (
+      owner &&
+      !owner.isDeleted &&
+      (patch.x !== undefined || patch.y !== undefined || patch.angle !== undefined)
+    )
+      throw new Error(`Move or turn the label's container ${owner.id} instead.`);
+    if (element.type === "text" && (text !== undefined || change.fontSize !== undefined)) {
+      const words = text ?? ((element.originalText ?? element.text) as string);
+      const size = change.fontSize ?? (element.fontSize as number);
+      Object.assign(patch, {
+        text: words,
+        originalText: words,
+        fontSize: size,
+        ...(owner && !owner.isDeleted ? centred(owner, words, size) : measure(words, size)),
+        autoResize: true,
+      });
+    }
+    if (change.fileId !== undefined) Object.assign(patch, { crop: null });
+    if (change.points) {
+      if (!Array.isArray(element.points))
+        throw new Error("Only lines, arrows and strokes have points.");
+      const [x, y] = change.points[0]!;
+      const xs = change.points.map(([x]) => x);
+      const ys = change.points.map(([, y]) => y);
+      Object.assign(patch, {
+        x,
+        y,
+        angle: change.angle ?? 0,
+        points: change.points.map(([a, b]) => [a - x, b - y]),
+        width: Math.max(...xs) - Math.min(...xs),
+        height: Math.max(...ys) - Math.min(...ys),
+        ...(element.type === "freedraw"
+          ? { pressures: [], simulatePressure: true }
+          : { elbowed: false, fixedSegments: null }),
+      });
+    }
     // A line moved on its own leaves the shapes it was attached to.
-    if (Array.isArray(element.points) && (change.x !== undefined || change.y !== undefined))
+    if (
+      Array.isArray(element.points) &&
+      (change.x !== undefined || change.y !== undefined || change.points)
+    )
       Object.assign(patch, { startBinding: null, endBinding: null });
     bump(element, patch);
     const moved = board.get(element.id)!;
-    if (element.type !== "text" && text !== undefined) setLabel(moved, text);
+    if (element.type !== "text" && text !== undefined) setLabel(moved, text, change.strokeColor);
     else if (label)
       bump(label, {
-        ...centred(moved, label.text as string),
+        ...centred(moved, label.text as string, label.fontSize as number),
         ...(change.strokeColor ? { strokeColor: change.strokeColor } : {}),
       });
     // A point keeps its place in the shape: taken into the shape's own
@@ -584,6 +714,8 @@ export const applyEdit = (
     // its new middle, as Excalidraw turns shapes.
     const angle = (element.angle as number | undefined) ?? 0;
     const [cos, sin] = [Math.cos(angle), Math.sin(angle)];
+    const turned = (moved.angle as number | undefined) ?? 0;
+    const [cosTo, sinTo] = [Math.cos(turned), Math.sin(turned)];
     const scale = (to: number, from: number) => (from ? to / from : 1);
     const place: Place = (x, y) => {
       const dx = x - (element.x + element.width / 2);
@@ -591,11 +723,11 @@ export const applyEdit = (
       const u = (dx * cos + dy * sin) * scale(moved.width, element.width);
       const v = (-dx * sin + dy * cos) * scale(moved.height, element.height);
       return [
-        moved.x + moved.width / 2 + u * cos - v * sin,
-        moved.y + moved.height / 2 + u * sin + v * cos,
+        moved.x + moved.width / 2 + u * cosTo - v * sinTo,
+        moved.y + moved.height / 2 + u * sinTo + v * cosTo,
       ];
     };
-    if (["x", "y", "width", "height"].some((key) => moved[key] !== element[key]))
+    if (["x", "y", "width", "height", "angle"].some((key) => moved[key] !== element[key]))
       for (const { id, type } of boundTo(element))
         if (type === "arrow") follow(board.get(id), element.id, place);
   }
@@ -605,20 +737,29 @@ export const applyEdit = (
     let made: BoardElement;
     if (shape.type === "text") {
       const size = shape.fontSize ?? fontSize;
-      made = make(
-        "text",
-        { x: shape.x, y: shape.y, ...measure(shape.text, size) },
-        { strokeColor: shape.strokeColor },
-        {
-          ...textFields(shape.text, size),
-          textAlign: "left",
-          verticalAlign: "top",
-          containerId: null,
-        },
-      );
+      made = make("text", { x: shape.x, y: shape.y, ...measure(shape.text, size) }, shape, {
+        ...textFields(shape.text, size),
+        textAlign: "left",
+        verticalAlign: "top",
+        containerId: null,
+      });
+    } else if (shape.type === "image") {
+      const { x, y, width, height, fileId, customData } = shape;
+      made = make("image", { x, y, width, height }, shape, {
+        fileId,
+        customData,
+        status: "saved",
+        scale: [1, 1],
+        crop: null,
+      });
     } else if ("width" in shape) {
       const { x, y, width, height } = shape;
-      made = make(shape.type, { x, y, width, height }, shape);
+      made = make(
+        shape.type,
+        { x, y, width, height },
+        shape,
+        shape.type === "frame" ? { name: shape.name ?? null } : {},
+      );
     } else {
       const [x0, y0] = shape.points[0]!;
       const points = shape.points.map(([x, y]) => [x - x0, y - y0] as const);
@@ -632,7 +773,7 @@ export const applyEdit = (
           width: Math.max(...xs) - Math.min(...xs),
           height: Math.max(...ys) - Math.min(...ys),
         },
-        { strokeColor: shape.strokeColor },
+        shape,
         shape.type === "freedraw"
           ? { points, pressures: [], simulatePressure: true, lastCommittedPoint: null }
           : {

@@ -170,7 +170,14 @@ export type RunsOn = { id: string; name: string };
 
 // What a thread is doing, as the server writing it says: what it works on
 // while it runs, and the voice chat it is in, by its call's id.
-export type ThreadStatus = { working: string | null; call: string | null };
+export type ThreadStatus = {
+  working: string | null;
+  call: string | null;
+  // The latest words above the whiteboard's composer, never a chat reply.
+  boardText?: string;
+};
+
+export type Typeset = { png: string; width: number; height: number };
 
 // A file sent with a message, kept in the thread's folder.
 export type Attachment = {
@@ -240,6 +247,8 @@ export type Message = {
   role: "user" | "bot" | "error";
   text: string;
   at: number;
+  // A whiteboard prompt or its error. Prompt edits go back to the board.
+  board?: true;
   attachments?: Attachment[];
   // Files in the thread's folder the bot shows the user, such as an image it made.
   // `text` says which in plain words, for a GUI that doesn't draw them.
@@ -570,6 +579,7 @@ export type Commands = {
       threadId: string;
       text: string;
       uploads: Upload[];
+      board?: true;
       // The id of the message of this conversation it replies to.
       replyTo?: string;
       forwarded?: Forwarded;
@@ -720,6 +730,8 @@ export type ResultOf<K extends CommandName> = Commands[K]["result"];
 export type Change = {
   threadId: string | null;
   whiteboard?: true;
+  // A partial answer on the board. No thread or scene reload is needed.
+  boardText?: string;
   feature?: string;
 };
 
@@ -960,14 +972,15 @@ export type Runtime = {
   track: (action: string, succeeded: boolean) => void;
   // What a GUI failed at, for analytics: never its message.
   reportError: (scope: string, msg: string, error: unknown) => void;
+  // Render on this computer even if another one keeps the thread.
+  typeset: (source: string) => Typeset;
   // Where a thread's file, or its folder without `path`, is on this computer
   // when it is a server, for a GUI to open; null on a computer that only
   // shows the threads, which reads the file with `file.read` instead.
   localPath: (threadId: string, path: string | null) => string | null;
-  // How the GUI draws a thread's whiteboard with no window open, for
-  // view_whiteboard: a command that reads `{ elements, files }` as JSON on
-  // its stdin and writes the PNG in base64 on its stdout.
-  registerRenderer: (command: string[]) => void;
+  // The GUI draws a board from { elements, files } or typesets { typst }
+  // without a window. The former returns a base64 PNG, the latter Typeset.
+  registerRenderer: (command: string[], supports?: { typst: true }) => void;
   // Installs the newest release, which the runtime then moves to at once:
   // its own channel's, or for a GUI that needs a newer protocol than this
   // runtime speaks, the GUI's channel's. Refused when no release newer than

@@ -8,11 +8,6 @@ import {
   selectionText,
   usageText,
 } from "@wrkrsh/computer-use";
-import {
-  toolDescriptions,
-  whiteboardEditSchema,
-  type WhiteboardEdit,
-} from "@wrkrsh/whiteboard/scene";
 import { tool } from "ai";
 import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -22,6 +17,7 @@ import { z } from "zod";
 import type { BrowserTab } from "../shared/browser";
 import { concealing, formsOf } from "../shared/conceal";
 import type { Browser } from "./browser";
+import type { BoardRepl } from "./board";
 import type { Computer, Repls } from "./computer";
 import type { Conversation, Imessage, Text } from "./imessage";
 
@@ -510,12 +506,7 @@ export const botTools = ({
   onRecap: (recap: string) => Promise<void>;
   // Its REPLs, started at the computer tool's first use.
   repls: () => Repls;
-  whiteboard: {
-    view: (
-      signal?: AbortSignal,
-    ) => Promise<{ image: string | null; text: string }>;
-    edit: (edit: WhiteboardEdit) => Promise<{ added: string[]; text: string }>;
-  };
+  whiteboard: BoardRepl;
 }) => {
   return {
     shell: tool({
@@ -592,32 +583,6 @@ ${usageText}`,
         return "The user sees it.";
       },
     }),
-    view_whiteboard: tool({
-      description: toolDescriptions.view,
-      inputSchema: z.object({}),
-      execute: (_input, { abortSignal }) => whiteboard.view(abortSignal),
-      toModelOutput: ({ output }) => ({
-        type: "content",
-        value: [
-          { text: output.text, type: "text" },
-          ...(output.image
-            ? [
-                {
-                  data: { data: output.image, type: "data" as const },
-                  mediaType: "image/png",
-                  type: "file" as const,
-                },
-              ]
-            : []),
-        ],
-      }),
-    }),
-    edit_whiteboard: tool({
-      description: toolDescriptions.edit,
-      inputSchema: z.fromJSONSchema(
-        whiteboardEditSchema as Parameters<typeof z.fromJSONSchema>[0],
-      ) as z.ZodType<WhiteboardEdit>,
-      execute: (edit) => whiteboard.edit(edit),
-    }),
+    whiteboard: whiteboard.tool(),
   };
 };

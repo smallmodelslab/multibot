@@ -151,7 +151,11 @@ export class Peers {
     // Its host's id, while it is online.
     id: string | null;
   } | null = null;
-  private readonly subscribers = new Set<ServerResponse>();
+  private readonly subscribers = new Map<ServerResponse, boolean>();
+  private readonly sentText = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; latest?: string }
+  >();
   private readonly connecting = new Set<string>();
   // The user's computers whose Multibot holds another code, by address.
   private readonly unpaired = new Map<string, string>();
@@ -365,8 +369,9 @@ export class Peers {
     for (const peer of this.peers.values()) peer.stop.abort();
     this.unlinked();
     this.peers.clear();
-    for (const response of this.subscribers) response.end();
+    for (const response of this.subscribers.keys()) response.end();
     this.subscribers.clear();
+    this.clearText();
     this.unpaired.clear();
     this.options.onHosts();
     this.follow();
@@ -381,10 +386,11 @@ export class Peers {
   }
 
   close() {
+    this.clearText();
     if (this.timer) clearInterval(this.timer);
     this.cloud?.link?.stop();
     for (const peer of this.peers.values()) peer.stop.abort();
-    for (const response of this.subscribers) response.end();
+    for (const response of this.subscribers.keys()) response.end();
     this.server?.close();
   }
 
@@ -537,7 +543,10 @@ export class Peers {
         // What the threads this server writes are doing now.
         for (const [threadId, status] of this.options.statuses())
           response.write(`data: ${JSON.stringify({ threadId, status })}\n\n`);
-        this.subscribers.add(response);
+        this.subscribers.set(
+          response,
+          request.headers["x-openbots-board-text"] === "1",
+        );
         const beat = setInterval(() => response.write(": beat\n\n"), 25_000);
         request.on("close", () => {
           clearInterval(beat);
@@ -607,6 +616,7 @@ export class Peers {
       // A peer that never answers with its events doesn't hold startup.
       const late = setTimeout(() => stop.abort(), 5000);
       const events = await ask(address, code, "/events", {
+        boardText: true,
         signal: stop.signal,
       }).finally(() => clearTimeout(late));
       if (!events.ok || !events.body || code !== this.code) {
@@ -674,6 +684,7 @@ export class Peers {
     this.options.onChange(
       {
         threadId: event.threadId,
+        ...(event.boardText !== undefined && { boardText: event.boardText }),
         ...(event.whiteboard && { whiteboard: true }),
         ...(event.feature && { feature: event.feature }),
       },
@@ -688,17 +699,50 @@ export class Peers {
   }
 
   private send(event: HostEvent) {
+    // Older windows interpret a partial reply as a thread invalidation.
+    const partial = "boardText" in event;
     this.cloud?.link?.send(event);
-    for (const response of this.subscribers)
-      response.write(`data: ${JSON.stringify(event)}\n\n`);
+    for (const [response, readsText] of this.subscribers)
+      if (!partial || readsText)
+        response.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+
+  private clearText() {
+    for (const { timer } of this.sentText.values()) clearTimeout(timer);
+    this.sentText.clear();
   }
 
   // Tells the peers a thread changed, or only its whiteboard, or which there
   // are; or what this server is doing with a thread it writes.
   changed(
     threadId: string | null,
-    extra?: { whiteboard?: true; status?: ThreadStatus; feature?: string },
+    extra?: {
+      whiteboard?: true;
+      status?: ThreadStatus;
+      feature?: string;
+      boardText?: string;
+    },
   ) {
+    // Send the first words promptly and coalesce the next 350 ms. A pause
+    // for a tool must still show the complete last sentence on other hosts.
+    if (threadId) {
+      const pending = this.sentText.get(threadId);
+      if (extra?.boardText) {
+        if (pending) {
+          pending.latest = extra.boardText;
+          return;
+        }
+        const timer = setTimeout(() => {
+          const latest = this.sentText.get(threadId)?.latest;
+          this.sentText.delete(threadId);
+          if (latest) this.changed(threadId, { boardText: latest });
+        }, 350);
+        this.sentText.set(threadId, { timer });
+      } else if (pending && (extra?.boardText === "" || extra?.status)) {
+        clearTimeout(pending.timer);
+        this.sentText.delete(threadId);
+      }
+    } else if (!extra) this.clearText();
     this.send({ threadId, ...extra });
   }
 

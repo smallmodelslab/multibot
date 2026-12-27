@@ -15,6 +15,8 @@ export type Paused = {
   id: string;
   // What the run was reading, and that as text.
   reading: string[];
+  // A resumed board run that already drew needn't add its last words as a note.
+  boardEdited?: true;
   woken: string;
   host: { id: string; name: string };
   messages: ModelMessage[];

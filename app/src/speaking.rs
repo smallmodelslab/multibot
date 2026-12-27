@@ -182,6 +182,9 @@ impl Composer {
     pub fn hint(&self, cx: &App) -> String {
         match self.chat() {
             Some(chat) if chat.read(cx).live() => format!("Talking with {}", self.name),
+            None if self.board && self.speaking.starting.is_none() => {
+                format!("Ask {} to work on the board", self.name)
+            }
             None if self.speaking.starting.is_none() => format!("Message {}", self.name),
             _ => "Connecting…".into(),
         }
@@ -419,7 +422,11 @@ impl Composer {
             icon_button("voice-chat", IconName::AudioLines, "Start voice chat")
                 .loading(self.speaking.starting.is_some())
                 .on_click(cx.listener(|this, _, window, cx| this.call(window, cx)))
-                .held(chats.err()),
+                .held(if self.board {
+                    Some("Switch to Chat to start a voice chat.".into())
+                } else {
+                    chats.err()
+                }),
         )
     }
 

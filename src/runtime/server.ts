@@ -69,7 +69,7 @@ import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
 import { logError } from "./log";
 import { OwnModels } from "./ownModels";
-import { defaultPort, type HostInfo } from "../shared/peer";
+import { boardName, defaultPort, type HostInfo } from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
 import { relay } from "./relay";
@@ -300,9 +300,11 @@ export const serve = async (again: string[]) => {
   const emit = <E extends keyof RuntimeEvents>(
     event: E,
     value: RuntimeEvents[E],
+    requires?: string,
   ) => {
     for (const client of clients)
-      if (!client.limited) send(client.socket, { event, value });
+      if (!client.limited && (!requires || client.can.has(requires)))
+        send(client.socket, { event, value });
   };
   const openFor = (client: Client | null) => (url: string) => {
     const full = [...clients].filter((client) => !client.limited);
@@ -386,10 +388,11 @@ export const serve = async (again: string[]) => {
   // Asked to move to a new release at once, as by a GUI that needs it.
   let askedToMove = false;
   const earlyMethods: Pick<Runtime, "quit" | "registerRenderer" | "update"> = {
-    registerRenderer: (command) =>
-      writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
-        () => null,
-      ) as never,
+    registerRenderer: (command, supports) =>
+      writeFile(
+        join(home, "renderer.json"),
+        JSON.stringify({ command, supports }),
+      ).then(() => null) as never,
     // Installs the newest release, which the runtime moves to at once.
     update: (request) =>
       update(true, request).then((result) => {
@@ -401,7 +404,12 @@ export const serve = async (again: string[]) => {
       return null;
     },
   };
-  const tellChange = (change: Change) => emit("change", change);
+  const tellChange = (change: Change) =>
+    emit(
+      "change",
+      change,
+      change.boardText === undefined ? undefined : boardName,
+    );
 
   // Commands the runtime is answering, which it lets end before it stops.
   const answering = new Set<Promise<unknown>>();
@@ -588,6 +596,7 @@ export const serve = async (again: string[]) => {
     return {
       can: [
         ...canDo,
+        boardName,
         ...(voice.hears() ? [hearsName] : []),
         ...(multiwork.state().linked ? [linkedName] : []),
       ],
@@ -736,41 +745,71 @@ export const serve = async (again: string[]) => {
   // installed last that can (`registerRenderer`), so the bot sees it with no
   // window open. With none, the bot is told why it has the board's elements
   // alone.
-  const renderBoard = async (
-    elements: readonly BoardElement[],
-    files: readonly BoardFile[],
+  const renderer = async () => {
+    try {
+      const saved = JSON.parse(
+        await readFile(join(home, "renderer.json"), "utf8"),
+      ) as {
+        command: string[];
+        supports?: { typst?: boolean };
+      };
+      if (saved.command?.[0] && existsSync(saved.command[0]))
+        return { command: saved.command, typst: !!saved.supports?.typst };
+    } catch {
+      // No desktop app has registered a usable renderer here yet.
+    }
+    return null;
+  };
+  const render = async (
+    input:
+      | { elements: readonly BoardElement[]; files: readonly BoardFile[] }
+      | { typst: string },
     signal?: AbortSignal,
   ) => {
-    const command = await readFile(join(home, "renderer.json"), "utf8").then(
-      (text) => (JSON.parse(text) as { command: string[] }).command,
-      () => null,
-    );
-    if (!command?.[0] || !existsSync(command[0]))
+    const document = "typst" in input;
+    if (document && Buffer.byteLength(input.typst) > 128 * 1024)
+      throw new Error("Split this into shorter Typst documents.");
+    const registered = await renderer();
+    if (!registered)
       throw new Error(
-        "There's no image of the board: no Multibot app is installed on this computer to draw it.",
+        document
+          ? "Open the Multibot desktop app on this computer to typeset documents."
+          : "There's no image of the board: no Multibot app is installed on this computer to draw it.",
       );
+    if (document && !registered.typst)
+      throw new Error(
+        "Update and reopen Multibot on this computer to typeset documents.",
+      );
+    const { command } = registered;
     return new Promise<string>((done, fail) => {
       const child = execFile(
         command[0]!,
         command.slice(1),
         {
-          maxBuffer: 256 * 1024 * 1024,
+          maxBuffer: (document ? 8 : 256) * 1024 * 1024,
           signal,
-          timeout: 60_000,
+          timeout: document ? 15_000 : 60_000,
           windowsHide: true,
         },
         (error, stdout, stderr) =>
           error
             ? fail(
                 new Error(
-                  `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
+                  document
+                    ? stderr.trim().slice(0, 1024) ||
+                        "The Typst document took too long or could not be rendered."
+                    : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
                 ),
               )
             : done(stdout.trim()),
       );
-      child.stdin?.end(JSON.stringify({ elements, files }));
+      child.stdin?.on("error", fail).end(JSON.stringify(input));
     });
   };
+  const typeset = async (typst: string, signal?: AbortSignal) =>
+    JSON.parse(await render({ typst }, signal)) as ReturnType<
+      Runtime["typeset"]
+    >;
 
   // Becomes a server: takes every thread the servers online have, then runs
   // what it writes. The first server makes the bot and its main thread.
@@ -847,11 +886,12 @@ export const serve = async (again: string[]) => {
       onChange: (threadId, extra) => {
         tellChange({
           threadId,
+          ...(extra?.boardText !== undefined && { boardText: extra.boardText }),
           ...(extra?.whiteboard && { whiteboard: true }),
           ...(extra?.feature && { feature: extra.feature }),
         });
         peers.changed(threadId, extra);
-        multiwork.changed();
+        if (extra?.boardText === undefined) multiwork.changed();
       },
       onError: (threadId, error) =>
         logError("threads", "Changing a thread failed.", { threadId, error }),
@@ -861,7 +901,10 @@ export const serve = async (again: string[]) => {
       voice,
       plugins,
       relay: (path, init) => fetch(`${relay}${path}`, init),
-      renderBoard,
+      renderer,
+      renderBoard: (elements, files, signal) =>
+        render({ elements, files }, signal),
+      typeset,
       replica,
       servers,
       earlier: (withModel) => peers.earlier(withModel),
@@ -1069,7 +1112,13 @@ export const serve = async (again: string[]) => {
   };
 
   // What a GUI asks, the user's actions recorded by name and outcome.
-  const all: Omit<Runtime, keyof typeof earlyMethods | "windowCan"> = {
+  // The wire describes resolved values. A handler can also return a promise.
+  const all: {
+    [M in Exclude<Method, keyof typeof earlyMethods | "windowCan">]: (
+      ...args: Parameters<Runtime[M]>
+    ) => ReturnType<Runtime[M]> | Promise<ReturnType<Runtime[M]>>;
+  } = {
+    typeset: (source) => typeset(source),
     state: () => state(),
     call: ((command: Command) => {
       const action = trackedAs(command);
@@ -1127,15 +1176,12 @@ export const serve = async (again: string[]) => {
       setAnalytics(on).then(() => void pushState()) as never,
     setFlags: (flags) => {
       setFlags(flags);
-      return null;
     },
     track: (action, succeeded) => {
       capture("action completed", { action, succeeded });
-      return null;
     },
     reportError: (scope, msg, error) => {
       captureError(scope, msg, error);
-      return null;
     },
     localPath: (threadId, file) => localPath(threadId, file) as never,
   };

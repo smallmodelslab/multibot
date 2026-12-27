@@ -35,8 +35,10 @@ mod team;
 mod theme;
 mod time;
 mod toast;
+mod typeset;
 mod ui;
 mod updates;
+mod whiteboard;
 mod window;
 mod words;
 
@@ -151,7 +153,7 @@ fn only(link: Option<&str>) -> Option<mpsc::UnboundedReceiver<String>> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|arg| arg == "render-whiteboard") {
-        if let Err(error) = details::whiteboard::render() {
+        if let Err(error) = whiteboard::render() {
             eprintln!("{error:#}");
             std::process::exit(1);
         }
@@ -192,6 +194,7 @@ fn main() {
         theme::set(cx.window_appearance(), cx);
         kept::init(cx);
         store::init(cx);
+        whiteboard::init(cx);
         files::init(cx);
         sending::init(cx);
         nav::init(cx);
