@@ -91,13 +91,15 @@ fn square(id: impl Into<ElementId>) -> Button {
 
 const EMPTY: &str = "There is nothing on the board";
 
-pub(super) fn unavailable(name: &'static str, why: &'static str) -> PopupMenuItem {
+pub(super) fn unavailable(name: &'static str, why: impl Into<SharedString>) -> PopupMenuItem {
+    let why = why.into();
     PopupMenuItem::element(move |_, _| {
+        let why = why.clone();
         div()
             .id(name)
             .w_full()
             .child(name)
-            .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
     })
     .disabled(true)
 }

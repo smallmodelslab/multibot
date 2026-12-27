@@ -30,13 +30,9 @@ impl Conversation {
             (host.this || host.id == self.talk.thread.server) && !host.can(crate::whiteboard::REPL)
         })?;
         if old.this {
-            return Some(
-                store::runtime_hint(cx)
-                    .unwrap_or(
-                        "Update the Multibot runtime on this computer to ask about the board.",
-                    )
-                    .into(),
-            );
+            return Some(store::runtime_hint(cx).unwrap_or_else(|| {
+                "Update the Multibot runtime on this computer to ask about the board.".into()
+            }));
         }
         Some(format!("Update Multibot on {} to ask about the board.", old.name).into())
     }

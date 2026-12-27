@@ -155,7 +155,7 @@ pub struct Store {
     following: Task<()>,
     /// One task for the whole app, including across reconnects.
     staging: Option<Task<()>>,
-    runtime_hint: Option<&'static str>,
+    runtime_hint: Option<SharedString>,
 }
 
 /// The connection there is now, for what outlives one of them.
@@ -213,8 +213,8 @@ pub fn state(cx: &App) -> Option<Rc<RuntimeState>> {
 }
 
 /// Why an action requiring a newer local runtime is still waiting.
-pub fn runtime_hint(cx: &App) -> Option<&'static str> {
-    store(cx).read(cx).runtime_hint
+pub fn runtime_hint(cx: &App) -> Option<SharedString> {
+    store(cx).read(cx).runtime_hint.clone()
 }
 
 /// Tries again to get the runtime going after it failed.
@@ -467,23 +467,38 @@ impl Store {
                     if running == updates::VERSION {
                         return None;
                     }
-                    this.runtime_hint = Some("Checking for a compatible Multibot runtime…");
+                    this.runtime_hint = Some("Checking for a compatible Multibot runtime…".into());
                     cx.notify();
                     Some((running, options(cx)))
                 }) else {
                     break;
                 };
                 let from = running.clone();
-                let (download, started) = oneshot::channel();
+                let (doing, mut done) = mpsc::unbounded();
                 let task = io().spawn(async move {
-                    install::catch_up(&options, updates::VERSION, &from, || {
-                        download.send(()).ok();
+                    install::catch_up(&options, updates::VERSION, &from, |progress| {
+                        doing.unbounded_send(progress).ok();
                     }).await
                 });
-                if started.await.is_ok() {
+                let mut last = None;
+                while let Some(progress) = done.next().await {
+                    let hint: SharedString = match progress {
+                        Progress::Downloading { received, total } => {
+                            let percent = received.saturating_mul(100) / total.max(1);
+                            if last == Some(percent) {
+                                continue;
+                            }
+                            last = Some(percent);
+                            format!("Downloading the Multibot runtime… {percent}%").into()
+                        }
+                        Progress::Installing => "Installing the Multibot runtime…".into(),
+                        _ => continue,
+                    };
                     this.update(cx, |this, cx| {
-                        this.runtime_hint = Some("Downloading the Multibot runtime…");
-                        cx.notify();
+                        if this.connection.as_ref().is_some_and(|c| c.runtime.version == running) {
+                            this.runtime_hint = Some(hint);
+                            cx.notify();
+                        }
                     }).ok();
                 }
                 let result = task
@@ -498,11 +513,11 @@ impl Store {
                         Ok(outcome) => {
                             this.runtime_hint = match outcome {
                                 CatchUp::Current => None,
-                                CatchUp::Unmanaged => Some("Update your custom runtime, then reconnect Multibot."),
+                                CatchUp::Unmanaged => Some("Update the runtime you use, then reopen Multibot."),
                                 CatchUp::AnotherChannel => Some("Choose the runtime’s channel in Settings and update Multibot."),
                                 CatchUp::Rejected => Some("This runtime couldn’t start. Install a newer Multibot release."),
                                 CatchUp::Staged => Some("Multibot will finish updating once all threads are idle."),
-                            };
+                            }.map(Into::into);
                             None
                         }
                         Err(error) => {
@@ -512,11 +527,16 @@ impl Store {
                                 json!({ "error": format!("{error:#}") }),
                             );
                             if !install::interrupted(&error) {
-                                this.runtime_hint = Some("Couldn’t install the runtime. Check for a newer Multibot release.");
+                                this.runtime_hint = Some("Couldn’t install the runtime. Check for a newer Multibot release.".into());
                                 return None;
                             }
-                            this.runtime_hint = Some("Download interrupted. Multibot will try again automatically.");
-                            Some(backoff.next().unwrap_or(15 * 60))
+                            let delay = backoff.next();
+                            this.runtime_hint = Some(if delay.is_some() {
+                                "Download interrupted. Multibot will try again automatically."
+                            } else {
+                                "Download failed. Check your connection and reopen Multibot to try again."
+                            }.into());
+                            delay
                         }
                     }
                 }) else {

@@ -68,9 +68,16 @@ pub async fn published(product: &str, version: &semver::Version) -> Result<Relea
 
 async fn catalog(url: String) -> Result<Release> {
     tokio::task::spawn_blocking(move || {
-        fetch(&url)?
-            .read_json()
-            .context("The release catalog can't be read")
+        let bytes = match fetch(&url)?.read_to_vec() {
+            Ok(bytes) => bytes,
+            Err(error @ ureq::Error::BodyExceedsLimit(_)) => return Err(error.into()),
+            Err(error) => {
+                return Err(error).context(Interrupted(
+                    "The release catalog download was interrupted.".into(),
+                ));
+            }
+        };
+        serde_json::from_slice(&bytes).context("The release catalog can't be read")
     })
     .await?
 }
@@ -84,6 +91,7 @@ impl Release {
 impl Asset {
     /// Downloads it to `file`, telling how much of how much it has.
     pub async fn download(&self, file: &Path, progress: impl Fn(u64, u64)) -> Result<()> {
+        progress(0, self.size);
         let (told, mut received) = tokio::sync::watch::channel(0);
         let (asset, file) = (self.clone(), file.to_owned());
         let mut download = tokio::task::spawn_blocking(move || {
@@ -107,7 +115,7 @@ impl Asset {
         loop {
             let length = body
                 .read(&mut chunk)
-                .context(Interrupted("The download was interrupted.".into()))?;
+                .with_context(|| Interrupted("The download was interrupted.".into()))?;
             if length == 0 {
                 break;
             }

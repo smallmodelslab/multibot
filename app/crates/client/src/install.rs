@@ -96,6 +96,17 @@ fn installed() -> Option<PathBuf> {
     found.exists().then_some(found)
 }
 
+/// The command may already point to a release between the one running
+/// and this app's. Match linked() in the runtime's release.ts.
+fn linked(versions: &Path) -> Option<Version> {
+    let target = fs::canonicalize(installed()?).ok()?;
+    let folder = target.parent()?;
+    if target.file_name()? != EXECUTABLE || folder.parent()? != fs::canonicalize(versions).ok()? {
+        return None;
+    }
+    Version::parse(folder.file_name()?.to_str()?).ok()
+}
+
 /// Why the runtime failed to start since `since`, or 10 seconds after it, by
 /// which one that failed before has had time to start.
 fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<String> {
@@ -214,7 +225,7 @@ pub async fn catch_up(
     options: &Options,
     app: &str,
     running: &str,
-    downloading: impl FnOnce(),
+    progress: impl Fn(Progress),
 ) -> Result<CatchUp> {
     if !options.verify || !options.runtime.is_empty() || running == "0.0.0" {
         return Ok(CatchUp::Unmanaged);
@@ -231,25 +242,20 @@ pub async fn catch_up(
         return Ok(CatchUp::AnotherChannel);
     }
     let versions = install_folder().join("versions");
-    let Some(target) = installed() else {
+    let Some(linked) = linked(&versions) else {
         return Ok(CatchUp::Unmanaged);
     };
-    let target = fs::canonicalize(target)?;
-    let points_at = |version: &str| {
-        fs::canonicalize(versions.join(version).join(EXECUTABLE)).is_ok_and(|path| path == target)
-    };
-    if versions.join(format!("{app}.rejected")).exists() {
+    if linked.pre.starts_with("nightly.") != nightly {
+        return Ok(CatchUp::AnotherChannel);
+    }
+    if linked <= version && versions.join(format!("{app}.rejected")).exists() {
         return Ok(CatchUp::Rejected);
     }
-    if points_at(app) {
+    if linked >= version {
         return Ok(CatchUp::Staged);
     }
-    if !points_at(running) {
-        return Ok(CatchUp::Unmanaged);
-    }
     let release = published(PRODUCT, &version).await?;
-    downloading();
-    install(&release, true, true, &|_| {}).await?;
+    install(&release, true, true, &progress).await?;
     Ok(CatchUp::Staged)
 }
 

@@ -37,23 +37,22 @@ pub const REPL: &str = "whiteboard:repl";
 pub const GRID: &str = "whiteboard:grid";
 
 /// A pin must survive both the local runtime and the server writing this thread.
-pub fn grid_hold(writer: Option<&str>, cx: &App) -> Option<&'static str> {
+pub fn grid_hold(writer: Option<&str>, cx: &App) -> Option<SharedString> {
     let state = store::state(cx);
     let hosts = state.as_ref().map_or(&[][..], |s| s.hosts.as_slice());
     let Some(local) = hosts.iter().find(|host| host.this) else {
-        return Some("Wait for Multibot to connect before pinning a prompt.");
+        return Some("Wait for Multibot to connect before pinning a prompt.".into());
     };
     if !local.can(GRID) {
-        return Some(
-            store::runtime_hint(cx)
-                .unwrap_or("Update the Multibot runtime on this computer to pin a prompt."),
-        );
+        return Some(store::runtime_hint(cx).unwrap_or_else(|| {
+            "Update the Multibot runtime on this computer to pin a prompt.".into()
+        }));
     }
     if hosts
         .iter()
         .any(|host| Some(host.id.as_str()) == writer && !host.can(GRID))
     {
-        return Some("Update Multibot on the server for this thread to pin a prompt.");
+        return Some("Update Multibot on the server for this thread to pin a prompt.".into());
     }
     None
 }

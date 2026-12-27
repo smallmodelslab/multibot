@@ -50,7 +50,7 @@ impl gpui::EventEmitter<Document> for Whiteboard {}
 #[derive(Clone)]
 pub struct DragPrompt(pub gpui::SharedString);
 
-type Hold = dyn Fn(&App) -> Option<&'static str>;
+type Hold = dyn Fn(&App) -> Option<gpui::SharedString>;
 struct Prompts {
     thread: gpui::SharedString,
     hold: Box<Hold>,
@@ -214,7 +214,7 @@ impl Whiteboard {
     pub fn with_prompts(
         mut self,
         thread: gpui::SharedString,
-        hold: impl Fn(&App) -> Option<&'static str> + 'static,
+        hold: impl Fn(&App) -> Option<gpui::SharedString> + 'static,
     ) -> Self {
         self.prompts = Some(Prompts {
             thread,
