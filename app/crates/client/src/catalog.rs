@@ -15,6 +15,19 @@ use tokio::process::Command;
 
 use crate::connect::hex;
 
+/// A failed transfer can be retried. A missing release, local I/O error or
+/// failed signature check shouldn't cause another download.
+#[derive(Debug)]
+pub(crate) struct Interrupted(String);
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Interrupted {}
+
 /// Where releases are, or `MULTIBOTS_DOWNLOADS`.
 fn origin() -> String {
     std::env::var("MULTIBOTS_DOWNLOADS")
@@ -92,7 +105,9 @@ impl Asset {
         let mut chunk = vec![0; 128 * 1024];
         let mut bytes = 0;
         loop {
-            let length = body.read(&mut chunk)?;
+            let length = body
+                .read(&mut chunk)
+                .context(Interrupted("The download was interrupted.".into()))?;
             if length == 0 {
                 break;
             }
@@ -117,11 +132,17 @@ fn fetch(url: &str) -> Result<ureq::Body> {
         .call();
     match response {
         Ok(response) => Ok(response.into_body()),
-        Err(ureq::Error::StatusCode(status)) => Err(anyhow!("The download answered {status}.")),
-        Err(_) => Err(anyhow!(
+        Err(ureq::Error::StatusCode(status)) => {
+            let message = format!("The download answered {status}.");
+            if status >= 500 || matches!(status, 408 | 429) {
+                bail!(Interrupted(message));
+            }
+            Err(anyhow!(message))
+        }
+        Err(_) => Err(anyhow!(Interrupted(format!(
             "Multibot couldn't reach {}. Check that this computer is online, then try again.",
             origin().trim_start_matches("https://")
-        )),
+        )))),
     }
 }
 

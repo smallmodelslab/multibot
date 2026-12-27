@@ -20,7 +20,7 @@ use futures::{
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task};
 use multibot_client::{
     connect::{Connection, Event, Mismatch},
-    install::{self, Progress},
+    install::{self, CatchUp, Progress},
     io,
     protocol::{Change, RuntimeState, SHARED, ThreadDetail, Threads, command, feature_command},
 };
@@ -153,7 +153,7 @@ pub struct Store {
     entries: HashMap<Key, Entry>,
     /// Keeps the runtime connected.
     following: Task<()>,
-    /// Owned by the window, so reconnecting doesn't start a second download.
+    /// One task for the whole app, including across reconnects.
     staging: Option<Task<()>>,
     runtime_hint: Option<&'static str>,
 }
@@ -474,10 +474,19 @@ impl Store {
                     break;
                 };
                 let from = running.clone();
-                let result = io()
-                    .spawn(async move {
-                        install::catch_up(&options, updates::VERSION, &from).await
-                    })
+                let (download, started) = oneshot::channel();
+                let task = io().spawn(async move {
+                    install::catch_up(&options, updates::VERSION, &from, || {
+                        download.send(()).ok();
+                    }).await
+                });
+                if started.await.is_ok() {
+                    this.update(cx, |this, cx| {
+                        this.runtime_hint = Some("Downloading the Multibot runtime…");
+                        cx.notify();
+                    }).ok();
+                }
+                let result = task
                     .await
                     .unwrap_or_else(|error| Err(error.into()));
                 let Ok(Some(delay)) = this.update(cx, |this, cx| {
@@ -486,10 +495,14 @@ impl Store {
                     }
                     cx.notify();
                     match result {
-                        Ok(staged) => {
-                            this.runtime_hint = staged.then_some(
-                                "Multibot will finish updating once all threads are idle.",
-                            );
+                        Ok(outcome) => {
+                            this.runtime_hint = match outcome {
+                                CatchUp::Current => None,
+                                CatchUp::Unmanaged => Some("Update your custom runtime, then reconnect Multibot."),
+                                CatchUp::AnotherChannel => Some("Choose the runtime’s channel in Settings and update Multibot."),
+                                CatchUp::Rejected => Some("This runtime couldn’t start. Install a newer Multibot release."),
+                                CatchUp::Staged => Some("Multibot will finish updating once all threads are idle."),
+                            };
                             None
                         }
                         Err(error) => {
@@ -498,9 +511,11 @@ impl Store {
                                 "Couldn't download the runtime for this version of Multibot.",
                                 json!({ "error": format!("{error:#}") }),
                             );
-                            this.runtime_hint = Some(
-                                "Multibot couldn’t update its runtime. It will try again automatically.",
-                            );
+                            if !install::interrupted(&error) {
+                                this.runtime_hint = Some("Couldn’t install the runtime. Check for a newer Multibot release.");
+                                return None;
+                            }
+                            this.runtime_hint = Some("Download interrupted. Multibot will try again automatically.");
                             Some(backoff.next().unwrap_or(15 * 60))
                         }
                     }

@@ -195,42 +195,62 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
     Ok(())
 }
 
+pub enum CatchUp {
+    Current,
+    Unmanaged,
+    AnotherChannel,
+    Rejected,
+    Staged,
+}
+
+pub fn interrupted(error: &anyhow::Error) -> bool {
+    error.is::<crate::catalog::Interrupted>()
+}
+
 /// A newer window can need features (like board prompts) added within the
 /// same protocol. Stage its matching runtime without asking the running one
-/// to stop. True means a release is staged for the service's idle handover.
-pub async fn catch_up(options: &Options, app: &str, running: &str) -> Result<bool> {
-    if !options.verify || !options.runtime.is_empty() || running == "0.0.0" || app == running {
-        return Ok(false);
+/// to stop. The service switches over once all threads are idle.
+pub async fn catch_up(
+    options: &Options,
+    app: &str,
+    running: &str,
+    downloading: impl FnOnce(),
+) -> Result<CatchUp> {
+    if !options.verify || !options.runtime.is_empty() || running == "0.0.0" {
+        return Ok(CatchUp::Unmanaged);
     }
     let version = Version::parse(app)?;
     let current = Version::parse(running)?;
+    if version <= current {
+        return Ok(CatchUp::Current);
+    }
     let nightly = options.channel == "nightly";
-    if version <= current
-        || version.pre.starts_with("nightly.") != nightly
+    if version.pre.starts_with("nightly.") != nightly
         || current.pre.starts_with("nightly.") != nightly
     {
-        return Ok(false);
+        return Ok(CatchUp::AnotherChannel);
     }
     let versions = install_folder().join("versions");
     let Some(target) = installed() else {
-        return Ok(false);
+        return Ok(CatchUp::Unmanaged);
     };
     let target = fs::canonicalize(target)?;
     let points_at = |version: &str| {
         fs::canonicalize(versions.join(version).join(EXECUTABLE)).is_ok_and(|path| path == target)
     };
     if versions.join(format!("{app}.rejected")).exists() {
-        return Ok(false);
+        return Ok(CatchUp::Rejected);
     }
     if points_at(app) {
-        return Ok(true);
+        return Ok(CatchUp::Staged);
     }
     if !points_at(running) {
-        return Ok(false);
+        return Ok(CatchUp::Unmanaged);
     }
     let release = published(PRODUCT, &version).await?;
+    downloading();
     install(&release, true, true, &|_| {}).await?;
-    Ok(true)
+    Ok(CatchUp::Staged)
 }
 
 /// Check the archive's checksum, unpack and verify it, then have that runtime
