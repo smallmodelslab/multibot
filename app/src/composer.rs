@@ -171,6 +171,19 @@ impl Composer {
         cx.notify();
     }
 
+    /// Writes what something else in the window or a link gives, but never over
+    /// what the user has there.
+    pub fn offer(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy(cx) || matches!(self.draft, Some(Draft::Edit(_))) {
+            let name = &self.name;
+            return toast::failed(
+                format!("You have an unsent message in {name}. Send or clear it first."),
+                cx,
+            );
+        }
+        self.write(words, window, cx);
+    }
+
     /// Puts words where the caret is, over what is selected, as dictation does.
     pub fn insert(&mut self, words: &str, window: &mut Window, cx: &mut Context<Self>) {
         let all = self.text(cx);
@@ -192,12 +205,19 @@ impl Composer {
     }
 
     pub fn reply(&mut self, message: Arc<Message>, window: &mut Window, cx: &mut Context<Self>) {
-        if matches!(self.draft, Some(Draft::Edit(_))) {
-            self.write("", window, cx);
-        }
+        self.stop_editing(window, cx);
         self.draft = Some(Draft::Reply(message));
         self.field.update(cx, |field, cx| field.focus(window, cx));
         cx.notify();
+    }
+
+    /// Lets go of an edit, for what waited for it to end.
+    fn stop_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.draft, Some(Draft::Edit(_))) {
+            self.draft = None;
+            self.write("", window, cx);
+            self.take_back(window, cx);
+        }
     }
 
     pub fn edit(
@@ -327,6 +347,7 @@ impl Composer {
         };
         self.write("", window, cx);
         cx.emit(event);
+        self.take_back(window, cx);
     }
 
     fn chip(
@@ -397,9 +418,8 @@ impl Composer {
                 None,
                 cx,
                 |this, window, cx| {
-                    if let Some(Draft::Edit(_)) = this.draft.take() {
-                        this.write("", window, cx);
-                    }
+                    this.stop_editing(window, cx);
+                    this.draft = None;
                     cx.notify();
                 },
             ));

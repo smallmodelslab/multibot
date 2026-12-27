@@ -5267,6 +5267,7 @@ dependencies = [
  "futures",
  "getrandom 0.4.4",
  "hmac",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

@@ -278,8 +278,11 @@ fn open(talk: &Talk, routine: &Routine, window: &mut Window, cx: &mut App) {
     let dialog = window.open_dialog(cx, move |dialog, _, cx| {
         let title = shown.read(cx).routine.title.clone();
         let foot = shown.update(cx, |view, cx| view.foot(cx));
+        let fields = shown.read(cx).fields.as_ref();
+        let unsaved = fields.is_some_and(|fields| fields.read(cx).unsaved(cx));
         dialog
             .w(px(440.))
+            .overlay_closable(!unsaved)
             .title(heading(title))
             // Enter in the secret's field saves that.
             .on_ok(|_, _, _| false)

@@ -615,7 +615,11 @@ impl Panel {
             .gap(px(4.))
             .pl(px(11.))
             .pr(self.inset)
-            .child(icon_button("close-page", IconName::X, "Close").occlude().on_click(|_, _, cx| close(cx)))
+            .child(
+                icon_button("close-page", IconName::X, "Close")
+                    .occlude()
+                    .on_click(|_, _, cx| close(cx)),
+            )
             .child(
                 div()
                     .id("title")

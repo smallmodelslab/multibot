@@ -96,6 +96,17 @@ impl Picked {
             Some(format!("{} is larger than {} MB.", self.name, largest / MB))
         } else if picked.len() >= COUNT {
             Some(format!("A message carries at most {COUNT} files."))
+        } else if self.is_image()
+            && picked
+                .iter()
+                .filter(|file| file.is_image())
+                .fold(self.size, |sum, file| sum + file.size)
+                > LARGEST
+        {
+            Some(format!(
+                "A message carries at most {} MB of images.",
+                LARGEST / MB
+            ))
         } else {
             None
         }

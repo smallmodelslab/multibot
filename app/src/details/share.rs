@@ -42,9 +42,11 @@ pub fn hold(team: &Team) -> Option<SharedString> {
 pub fn open(id: SharedString, window: &mut Window, cx: &mut App) {
     let view = cx.new(|cx| Access::new(id, window, cx));
     let field = view.read(cx).name.read(cx).focus_handle(cx);
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let empty = view.read(cx).name.read(cx).value().trim().is_empty();
         dialog
             .w(px(400.))
+            .overlay_closable(empty)
             .title(heading("Who has access"))
             .on_ok(|_, _, _| false)
             .child(view.clone())

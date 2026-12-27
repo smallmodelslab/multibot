@@ -40,6 +40,8 @@ const LARGEST: f32 = 6.;
 const MOST_PIXELS: f32 = 6000.;
 /// The most memory pages out of sight are kept in.
 const MOST_KEPT: usize = 192 << 20;
+/// How far from the pages in sight the words of others are kept.
+const WORDS_NEAR: usize = 40;
 
 pub struct Paper {
     renderer: Renderer,
@@ -329,7 +331,16 @@ impl Pages {
     /// those long out of it.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.turn += 1;
-        for page in self.seen(0.75) {
+        let seen = self.seen(0.75);
+        let near = seen.start.saturating_sub(WORDS_NEAR)..seen.end + WORDS_NEAR;
+        // What is selected is there to be copied, however far it goes.
+        let selected = self
+            .selected
+            .map(|(from, to)| from.0.min(to.0)..=from.0.max(to.0));
+        self.words.retain(|page, _| {
+            near.contains(page) || selected.as_ref().is_some_and(|all| all.contains(page))
+        });
+        for page in seen {
             let (width, height) = self.paper.sizes[page];
             let full = width.max(height) * self.scale * window.scale_factor();
             let part = (MOST_PIXELS / full).min(1.);

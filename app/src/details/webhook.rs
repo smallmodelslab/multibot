@@ -112,18 +112,23 @@ impl WebhookFields {
         }
     }
 
+    /// Whether a secret pasted here has yet to be saved.
+    pub fn unsaved(&self, cx: &App) -> bool {
+        let saved = self.webhook.secret.as_deref().unwrap_or_default();
+        self.pasted.read(cx).value().trim() != saved
+    }
+
     pub fn take(&mut self, webhook: &Webhook, window: &mut Window, cx: &mut Context<Self>) {
         if self.webhook == *webhook {
             return;
         }
         let saved = webhook.secret.clone().unwrap_or_default();
-        let had = self.webhook.secret.clone().unwrap_or_default();
         let new = webhook.sender != self.webhook.sender;
         if new {
             self.shown = false;
         }
         // One saved elsewhere since takes the place of one not edited here.
-        if new || self.pasted.read(cx).value().trim() == had {
+        if new || !self.unsaved(cx) {
             self.pasted
                 .update(cx, |field, cx| field.set_value(saved, window, cx));
         }

@@ -203,7 +203,12 @@ impl Whiteboard {
         }
         self.settling = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SETTLE).await;
-            this.update(cx, |this, cx| this.flush(cx)).ok();
+            this.update(cx, |this, cx| {
+                this.flush(cx);
+                // What waited for a change to end may be shown now.
+                cx.notify();
+            })
+            .ok();
         }));
     }
 

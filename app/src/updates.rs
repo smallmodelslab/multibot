@@ -84,6 +84,10 @@ impl Global for Handle {}
 pub fn init(cx: &mut App) {
     let updates = cx.new(|cx| {
         let source = VERSION == "0.0.0";
+        if !source {
+            // What an earlier run of the app left there.
+            std::fs::remove_dir_all(folder()).ok();
+        }
         Updates {
             state: if source { State::Never } else { State::Waiting },
             looking: (!source).then(|| Updates::look(FIRST, cx)),

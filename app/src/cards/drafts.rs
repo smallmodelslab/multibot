@@ -371,9 +371,26 @@ impl CardView<Outgoing> {
         (empty && self.data.can("body")).then(|| "Write the message first.".into())
     }
 
+    /// Whether it is on its way, as it was when the user answered.
+    fn answering(&self) -> bool {
+        self.deciding.is_some() || self.look.reading
+    }
+
     fn answer(&mut self, choice: &'static str, cx: &mut Context<Self>) {
+        if self.answering() {
+            return;
+        }
+        let (typed, came) = (&self.look.typed, &self.data);
+        let mut edit = json!({
+            "to": addresses(&typed.to, &came.to),
+            "cc": addresses(&typed.cc, &came.cc),
+            "bcc": addresses(&typed.bcc, &came.bcc),
+            "subject": &*typed.subject,
+            "body": &*typed.body,
+            "files": typed.files,
+        });
         let added = if choice == "send" {
-            self.look.typed.added.clone()
+            typed.added.clone()
         } else {
             Vec::new()
         };
@@ -402,16 +419,7 @@ impl CardView<Outgoing> {
                 cx.notify();
                 match added {
                     Ok(added) => {
-                        let (typed, came) = (&this.look.typed, &this.data);
-                        let edit = json!({
-                            "to": addresses(&typed.to, &came.to),
-                            "cc": addresses(&typed.cc, &came.cc),
-                            "bcc": addresses(&typed.bcc, &came.bcc),
-                            "subject": &*typed.subject,
-                            "body": &*typed.body,
-                            "files": typed.files,
-                            "added": added,
-                        });
+                        edit["added"] = added.into();
                         this.decide(choice, Some(edit), cx);
                     }
                     Err(error) => toast::error(&error, cx),
@@ -477,7 +485,7 @@ impl CardView<Outgoing> {
                         .h(px(22.))
                         .text_size(px(12.5))
                         .aria_label(name)
-                        .disabled(self.deciding.is_some()),
+                        .disabled(self.answering()),
                 ),
             )
         } else {
@@ -567,7 +575,7 @@ impl CardView<Outgoing> {
                             .size(px(22.))
                             .rounded(px(11.))
                             .tooltip("Remove")
-                            .disabled(self.deciding.is_some())
+                            .disabled(self.answering())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 remove(this, at);
                                 this.keep(cx);
@@ -748,7 +756,7 @@ impl Look for Outgoing {
                 .into_any_element();
         }
         let look = &this.look;
-        let deciding = this.deciding.is_some() || look.reading;
+        let deciding = this.answering();
         let lit = [&look.to, &look.cc, &look.bcc, &look.subject]
             .iter()
             .any(|field| field.focus_handle(cx).is_focused(window))

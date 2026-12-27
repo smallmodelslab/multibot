@@ -4,8 +4,8 @@
 use futures::future::join_all;
 use gpui::{
     App, AppContext as _, BorrowAppContext as _, Context, Entity, Focusable as _, Global,
-    InteractiveElement as _, IntoElement, ParentElement as _, Render, RenderOnce, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, RenderOnce,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb, white,
 };
 use gpui_component::{
@@ -301,29 +301,33 @@ pub fn live(thread: SharedString, host: Host) -> Live {
     Live { thread, host }
 }
 
-/// The screen while it can be seen: the window shown, and none shown large.
+/// The screen while it can be seen: the window shown, it not scrolled away,
+/// and none shown large.
 struct Watched {
     host: String,
     screen: Option<Entity<Screen>>,
+    in_view: bool,
+    /// How tall it was last, a room kept for it while it isn't seen.
+    tall: Pixels,
     _subscriptions: [Subscription; 2],
 }
 
 impl Watched {
     fn new(host: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut this = Self {
+        Self {
             host,
             screen: None,
+            in_view: false,
+            tall: px(0.),
             _subscriptions: [
                 cx.observe_window_visibility(window, |this, _, window, cx| this.look(window, cx)),
                 cx.observe_global_in::<Large>(window, Self::look),
             ],
-        };
-        this.look(window, cx);
-        this
+        }
     }
 
     fn look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let seen = window.is_visible() && !cx.default_global::<Large>().0;
+        let seen = self.in_view && window.is_visible() && !cx.default_global::<Large>().0;
         if seen == self.screen.is_some() {
             return;
         }
@@ -340,7 +344,24 @@ impl RenderOnce for Live {
         let key = SharedString::from(format!("screen:{}", self.host.id));
         let host = self.host.id.clone();
         let watched = window.use_keyed_state(key, cx, |window, cx| Watched::new(host, window, cx));
-        let screen = watched.read(cx).screen.clone();
+        let (screen, tall) = (watched.read(cx).screen.clone(), watched.read(cx).tall);
+        let place = canvas(
+            move |bounds, window, cx| {
+                let in_view = window.content_mask().bounds.intersects(&bounds);
+                let changed = watched.update(cx, |this, _| {
+                    if this.screen.is_some() {
+                        this.tall = bounds.size.height;
+                    }
+                    std::mem::replace(&mut this.in_view, in_view) != in_view
+                });
+                if changed {
+                    window.defer(cx, move |window, cx| {
+                        watched.update(cx, |this, cx| this.look(window, cx));
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        );
         let hold = hold(&self.host.name, Some(&self.host), &hosts(cx));
         let (thread, host) = (self.thread.clone(), self.host.clone());
         let (over, on) = (thread.clone(), host.clone());
@@ -350,7 +371,9 @@ impl RenderOnce for Live {
             .child(
                 div()
                     .id("open-screen")
+                    .relative()
                     .w_full()
+                    .when(screen.is_none(), |room| room.h(tall))
                     .rounded(px(8.))
                     .overflow_hidden()
                     .cursor_pointer()
@@ -358,7 +381,8 @@ impl RenderOnce for Live {
                     .on_click(move |_, window, cx| {
                         open(thread.clone(), host.clone(), None, false, window, cx);
                     })
-                    .children(screen),
+                    .children(screen)
+                    .child(place.absolute().size_full()),
             )
             .child(
                 quiet_button("take-over", "Take over")

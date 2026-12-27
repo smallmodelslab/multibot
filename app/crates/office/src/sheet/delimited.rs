@@ -6,10 +6,12 @@ pub fn read(text: &str, book: &mut Book) {
     book.start("Sheet1");
     // Excel's own way to say which sign it is.
     let (sign, text) = match text.strip_prefix("sep=").and_then(|rest| {
-        let (first, rest) = rest.split_once('\n')?;
-        let mut characters = first.trim_end_matches('\r').chars();
-        let sign = characters.next()?;
-        characters.next().is_none().then_some((sign, rest))
+        let sign = rest.chars().next()?;
+        let rest = &rest[sign.len_utf8()..];
+        let rest = rest
+            .strip_prefix("\r\n")
+            .or(rest.strip_prefix(['\r', '\n']))?;
+        Some((sign, rest))
     }) {
         Some(given) => given,
         None => (likely_sign(text), text),

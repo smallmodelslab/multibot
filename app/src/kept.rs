@@ -22,6 +22,8 @@ pub struct Kept {
     pub sidebar_width: f32,
     pub sidebar_hidden: bool,
     pub thread: Option<String>,
+    /// The one opened to start, which the servers don't have yet.
+    pub starting: Option<String>,
     pub details: bool,
     /// What is written in a thread's composer, by the thread's id.
     pub written: HashMap<String, String>,
@@ -41,6 +43,7 @@ impl Default for Kept {
             sidebar_width: 280.,
             sidebar_hidden: false,
             thread: None,
+            starting: None,
             details: false,
             written: HashMap::new(),
             seen: HashMap::new(),

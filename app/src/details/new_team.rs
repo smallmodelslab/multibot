@@ -80,6 +80,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         let entered = view.clone();
         dialog
             .w(px(400.))
+            .overlay_closable(!view.read(cx).begun(cx))
             .on_ok(move |_, window, cx| {
                 entered.update(cx, |view, cx| view.next(window, cx));
                 false
@@ -131,6 +132,15 @@ impl NewTeam {
             made: None,
             body: cx.focus_handle(),
             _writing: writing,
+        }
+    }
+
+    /// Whether there is something in it to lose.
+    fn begun(&self, cx: &App) -> bool {
+        match self.step {
+            Step::Name => !Self::says(&self.name, cx).is_empty(),
+            Step::Made => false,
+            _ => true,
         }
     }
 

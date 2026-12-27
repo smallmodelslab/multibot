@@ -25,5 +25,8 @@ ureq.workspace = true
 [dev-dependencies]
 tokio = { version = "1", features = ["time"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }

@@ -42,14 +42,11 @@ use crate::{
     nav::{Tab, go, nav},
     notifications,
     settings::parts::{feature_hold, switch},
-    sidebar::{self, remove},
+    sidebar,
     store::{self, Key},
     talk::{self, Talk, UNNAMED},
     theme::{ActivePalette as _, DISPLAY, MEDIUM, bot_focus},
-    ui::{
-        Held as _, boxed, fade, failure, muted, pill, quiet_button, red_button, row, section,
-        strong,
-    },
+    ui::{Held as _, boxed, fade, failure, muted, pill, quiet_button, row, section, strong},
     window::STRIP,
 };
 
@@ -582,17 +579,6 @@ impl Render for Details {
         }
         if at.is_none() {
             parts.push(self.who(cx).into_any_element());
-        }
-        // The way out of a team bot, which its owner has for everyone.
-        if talk.team.is_some() && at.is_none_or(|at| tabs[at].0 == Tab::Settings) {
-            let says = sidebar::removal(&talk).0;
-            let leave = red_button("leave", format!("{says} {}", talk.name), cx)
-                .ml(px(-8.))
-                .on_click({
-                    let talk = talk.clone();
-                    move |_, window, cx| remove(&talk, window, cx)
-                });
-            parts.push(h_flex().child(leave).into_any_element());
         }
         let reviews = talk.team.as_ref().is_some_and(|team| team.to_review() > 0);
         let bar = at.map(|at| {

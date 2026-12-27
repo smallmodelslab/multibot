@@ -7,7 +7,6 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    kept::kept,
     nav::{go, open_thread},
     store, talk,
     toast::{self, main_window},
@@ -90,15 +89,6 @@ fn deliver(cx: &mut App) {
     let words = words.trim();
     if words.is_empty() {
         return;
-    }
-    if kept(cx).written.contains_key(&*to.id) {
-        return toast::failed(
-            format!(
-                "You have an unsent message in {}, so the link's text wasn't added.",
-                to.name
-            ),
-            cx,
-        );
     }
     let words = SharedString::from(words.to_owned());
     go(cx, |nav| nav.words = Some(words));

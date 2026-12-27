@@ -6,10 +6,12 @@
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 use anyhow::{Result, anyhow, bail};
 use semver::Version;
+use tempfile::TempDir;
 
 use crate::catalog::{Release, check_signature, newest};
 
@@ -46,10 +48,18 @@ pub async fn find(channel: &str, own: bool, current: &str) -> Result<Option<Foun
 }
 
 /// A release on this computer, ready to take the app's place.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Update {
     pub version: String,
     path: PathBuf,
+    /// Its own folder, gone with the last of it.
+    folder: Arc<TempDir>,
+}
+
+impl PartialEq for Update {
+    fn eq(&self, other: &Self) -> bool {
+        self.path == other.path
+    }
 }
 
 impl Found {
@@ -57,8 +67,8 @@ impl Found {
         &self.0.version
     }
 
-    /// Downloads it into `folder`, emptied first, and checks it: for our
-    /// signature too when `signed`, as each release of the app does.
+    /// Downloads it into a folder of its own in `folder`, and checks it: for
+    /// our signature too when `signed`, as each release of the app does.
     pub async fn download(
         self,
         folder: &Path,
@@ -69,20 +79,19 @@ impl Found {
         let asset = name(version)
             .and_then(|name| self.0.asset(&name))
             .ok_or_else(|| anyhow!("Multibot {version} has no release for this computer."))?;
-        if folder.exists() {
-            fs::remove_dir_all(folder)?;
-        }
         fs::create_dir_all(folder)?;
-        let path = folder.join(name(version).unwrap_or_default());
+        let folder = tempfile::tempdir_in(folder)?;
+        let path = folder.path().join(name(version).unwrap_or_default());
         asset.download(&path, progress).await?;
         #[cfg(target_os = "macos")]
-        let path = unzip(&path, folder).await?;
+        let path = unzip(&path, folder.path()).await?;
         if signed {
             check_signature(&path).await?;
         }
         Ok(Update {
             version: version.clone(),
             path,
+            folder: Arc::new(folder),
         })
     }
 }
@@ -144,6 +153,8 @@ impl Update {
         std::process::Command::new(&self.path)
             .args(["--updated", "/S", "--force-run"])
             .spawn()?;
+        // It outlives this app, whose next start clears it away.
+        std::mem::forget(self.folder.clone());
         Ok(None)
     }
 
@@ -152,15 +163,11 @@ impl Update {
         use std::io::ErrorKind;
 
         let app = installed()?;
-        let beside = |what: &str| {
-            let name = app.file_name().unwrap_or_default().to_string_lossy();
-            app.with_file_name(format!(".{name}.{what}"))
-        };
-        let (new, old) = (beside("new"), beside("old"));
+        let name = app.file_name().unwrap_or_default().to_string_lossy();
+        let new = app.with_file_name(format!(".{name}.new"));
         remove(&new)?;
-        remove(&old)?;
         bring(&self.path, &new)
-            .and_then(|()| fs::rename(&app, &old))
+            .and_then(|()| replace(&new, &app))
             .map_err(|error| match error.kind() {
                 ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => anyhow!(
                     "Multibot can't be replaced where it is, in {}. Move it somewhere you can change, or install the new version yourself.",
@@ -168,11 +175,6 @@ impl Update {
                 ),
                 _ => error.into(),
             })?;
-        if let Err(error) = fs::rename(&new, &app) {
-            fs::rename(&old, &app).ok();
-            return Err(error.into());
-        }
-        remove(&old).ok();
         Ok(Some(app))
     }
 }
@@ -186,7 +188,22 @@ fn remove(path: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Copies the new app beside the one it replaces, so that a rename swaps them.
+/// Swaps the two at once, so there is a whole app however this ends.
+#[cfg(target_os = "macos")]
+fn replace(new: &Path, app: &Path) -> std::io::Result<()> {
+    use rustix::fs::{CWD, RenameFlags, renameat_with};
+    renameat_with(CWD, new, CWD, app, RenameFlags::EXCHANGE)?;
+    remove(new).ok();
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn replace(new: &Path, app: &Path) -> std::io::Result<()> {
+    fs::rename(new, app)
+}
+
+/// Copies the new app beside the one it replaces, so that it takes its place at
+/// once.
 #[cfg(target_os = "macos")]
 fn bring(from: &Path, to: &Path) -> std::io::Result<()> {
     if fs::rename(from, to).is_ok() {

@@ -112,6 +112,7 @@ impl Conversation {
                 this.update(cx, |_, cx| cx.notify()).ok();
             }
         });
+        composer.update(cx, |composer, cx| composer.take_back(window, cx));
         let mut this = Self {
             talk,
             composer,
@@ -313,7 +314,7 @@ impl Conversation {
         }
         if let Some(words) = nav.read(cx).words.clone() {
             self.composer
-                .update(cx, |composer, cx| composer.write(words, window, cx));
+                .update(cx, |composer, cx| composer.offer(words, window, cx));
             cx.defer(|cx| go(cx, |nav| nav.words = None));
         }
         let Some(asked) = nav.read(cx).message.clone() else {

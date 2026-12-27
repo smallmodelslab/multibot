@@ -495,7 +495,6 @@ impl Store {
 /// The features this window shows, which the runtime tells the bot of.
 const FEATURES: [&str; 17] = [
     "approvals",
-    "checkins",
     "connectors",
     "drafts",
     "email",
@@ -504,6 +503,7 @@ const FEATURES: [&str; 17] = [
     "memory",
     "notifications",
     "pages",
+    "primary",
     "search",
     "skills",
     "takeover",

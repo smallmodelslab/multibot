@@ -255,6 +255,8 @@ pub struct Editor {
     was_selected: Selection,
     /// Each element's version as last heard from others or told to them.
     known: HashMap<String, i64>,
+    /// What others made meanwhile of elements in the middle of being changed.
+    waiting: HashMap<String, Element>,
     copied_style: Vec<Change>,
     /// An image to be put where the pointer next presses, and its size.
     pub image: Option<(String, (f64, f64))>,
@@ -297,6 +299,7 @@ impl Editor {
             history: History::default(),
             was_selected: Selection::new(),
             known,
+            waiting: HashMap::new(),
             copied_style: Vec::new(),
             image: None,
         };
@@ -342,24 +345,49 @@ impl Editor {
 
     /// Takes elements others changed, but for those newer here.
     pub fn receive(&mut self, elements: Vec<Element>) {
-        for element in &elements {
-            let known = self.known.entry(element.id.clone()).or_default();
-            *known = (*known).max(element.version);
-            // What is being done here is what the others are to have next.
-            if self.is_busy(&element.id) {
-                self.board.outrun(&element.id, element.version);
+        let mut newer = Vec::new();
+        for element in restore(elements, &self.board) {
+            let own = self.board.any(&element.id);
+            if !own.is_none_or(|own| element.newer_than(own)) {
+                self.heard(&element);
+            } else if self.is_busy(&element.id) {
+                self.waiting.insert(element.id.clone(), element);
+            } else {
+                newer.push(element);
             }
         }
-        let elements: Vec<_> = restore(elements, &self.board)
-            .into_iter()
-            .filter(|element| {
-                !self.is_busy(&element.id)
-                    && !self
-                        .board
-                        .any(&element.id)
-                        .is_some_and(|own| own.newer_than(element))
-            })
-            .collect();
+        self.take(newer);
+    }
+
+    fn heard(&mut self, element: &Element) {
+        let known = self.known.entry(element.id.clone()).or_default();
+        *known = (*known).max(element.version);
+    }
+
+    /// Settles what others made of what was being changed here: a change made
+    /// here is the later one, and without one theirs is shown.
+    fn catch_up(&mut self) {
+        let mut newer = Vec::new();
+        for (id, element) in std::mem::take(&mut self.waiting) {
+            let own = self.board.any(&id).map(|own| own.version);
+            if own > self.known.get(&id).copied() {
+                self.board.outrun(&id, element.version);
+                self.heard(&element);
+            } else if self.is_busy(&id) {
+                self.waiting.insert(id, element);
+            } else {
+                newer.push(element);
+            }
+        }
+        if !newer.is_empty() {
+            self.take(newer);
+        }
+    }
+
+    fn take(&mut self, elements: Vec<Element>) {
+        for element in &elements {
+            self.heard(element);
+        }
         let ids: Vec<String> = elements.iter().map(|element| element.id.clone()).collect();
         self.board.take(elements);
         self.measure(&ids);
@@ -414,6 +442,7 @@ impl Editor {
 
     /// The elements changed here since last asked, each as it is now.
     pub fn changes(&mut self) -> Vec<Element> {
+        self.catch_up();
         let mut changes = Vec::new();
         for element in self.board.all() {
             let known = self.known.get(&element.id).copied();
@@ -1645,6 +1674,7 @@ impl Editor {
             return;
         };
         let typed = text::normalize(&written.original_text);
+        let differs = typed != written.original_text;
         let room = self
             .board
             .container(element)
@@ -1653,7 +1683,9 @@ impl Editor {
         writing.select(0..writing.text.len());
         self.select_none();
         self.writing = Some(writing);
-        self.update_writing();
+        if differs {
+            self.update_writing();
+        }
     }
 
     /// Writes in what is selected, as Enter does.

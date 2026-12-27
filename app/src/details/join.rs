@@ -30,8 +30,10 @@ pub fn open(window: &mut Window, cx: &mut App) {
     let field = view.read(cx).link.read(cx).focus_handle(cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let foot = view.update(cx, |view, cx| view.foot(cx));
+        let empty = view.read(cx).link.read(cx).value().trim().is_empty();
         dialog
             .w(px(400.))
+            .overlay_closable(empty)
             .title(heading("Join a team bot"))
             .on_ok(|_, _, _| false)
             .child(view.clone())

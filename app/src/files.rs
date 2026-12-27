@@ -2,7 +2,7 @@
 //! copy read from the server that has it.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::Write as _,
     path::{Component, Path, PathBuf},
@@ -35,7 +35,22 @@ impl Global for Handle {}
 
 pub fn init(cx: &mut App) {
     let copies = cx.new(|_| Copies::default());
-    cx.set_global(Handle(copies));
+    cx.set_global(Handle(copies.clone()));
+    // What couldn't be brought is asked for again once other servers can be
+    // reached.
+    let mut reached = HashSet::new();
+    cx.observe(&store::store(cx), move |_, cx| {
+        let now = reachable(cx);
+        if now == reached {
+            return;
+        }
+        reached = now;
+        copies.update(cx, |copies, cx| {
+            copies.0.retain(|_, copy| !matches!(copy, Copy::Failed));
+            cx.notify();
+        });
+    })
+    .detach();
     // One an app still holds open, as Windows won't remove, stays.
     cx.background_spawn(async {
         fs::remove_dir_all(folder()).ok();
@@ -46,6 +61,15 @@ pub fn init(cx: &mut App) {
 /// For views to observe.
 pub fn copies(cx: &App) -> Entity<Copies> {
     cx.global::<Handle>().0.clone()
+}
+
+fn reachable(cx: &App) -> HashSet<String> {
+    let state = store::state(cx).filter(|_| store::status(cx) == store::Status::Connected);
+    let hosts = state.iter().flat_map(|state| &state.hosts);
+    hosts
+        .filter(|host| host.online)
+        .map(|host| host.id.clone())
+        .collect()
 }
 
 fn folder() -> PathBuf {
@@ -71,7 +95,8 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
         }
         let to = folder().join(&*thread).join(inside);
         fs::create_dir_all(to.parent().context("That file has no folder.")?)?;
-        let partial = to.with_extension("part");
+        // It may be on its way more than once, as when it is shown and opened.
+        let partial = to.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
         let mut file = fs::File::create(&partial)?;
         let mut at = 0;
         loop {
@@ -86,13 +111,18 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
                     store::call(feature_command("library", "read", Some(&thread), input), cx)
                 })
                 .await?;
-            let bytes = BASE64_STANDARD.decode(part.data)?;
-            file.write_all(&bytes)?;
-            at += bytes.len() as u64;
+            let written = cx.background_spawn(async move {
+                let bytes = BASE64_STANDARD.decode(part.data)?;
+                file.write_all(&bytes)?;
+                anyhow::Ok((file, bytes.len() as u64))
+            });
+            let came;
+            (file, came) = written.await?;
+            at += came;
             if at >= part.size {
                 break;
             }
-            if bytes.is_empty() {
+            if came == 0 {
                 bail!("{path} was cut short.");
             }
         }

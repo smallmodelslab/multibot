@@ -27,7 +27,7 @@ pub(super) struct Routine {
 pub(super) struct Suggested;
 
 impl Look for Suggested {
-    const FEATURE: &'static str = "checkins";
+    const FEATURE: &'static str = "primary";
     type Data = Routine;
 
     fn new(_: &Routine, _: &Place, _: &mut Window, _: &mut Context<CardView<Self>>) -> Self {
@@ -138,7 +138,7 @@ impl CardView<SignedOut> {
 }
 
 impl Look for SignedOut {
-    const FEATURE: &'static str = "checkins";
+    const FEATURE: &'static str = "primary";
     type Data = App;
 
     fn new(_: &App, _: &Place, _: &mut Window, cx: &mut Context<CardView<Self>>) -> Self {

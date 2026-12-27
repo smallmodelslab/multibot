@@ -139,7 +139,8 @@ impl Session {
     /// Offers a session, to be answered.
     pub fn offer(fps: u32, tell: UnboundedSender<Told>) -> Result<(Self, String)> {
         let frame = Slot::default();
-        let (frames, coming) = mpsc::channel();
+        let (frames, coming) = mpsc::sync_channel(BEHIND);
+        let mut dropped = false;
         let telling = tell.clone();
         let (peer, offer) = Peer::offer(Carries::Screen, move |event| {
             let told = match event {
@@ -150,7 +151,8 @@ impl Session {
                     Err(_) => return,
                 },
                 Event::Frame { frame, whole } => {
-                    let _ = frames.send((frame, whole));
+                    let whole = whole && !dropped;
+                    dropped = frames.try_send((frame, whole)).is_err();
                     return;
                 }
                 Event::Connected | Event::Sound { .. } => return,
@@ -273,6 +275,9 @@ impl Session {
         self.peer.line().unsent() > 4096 || self.pending.len() >= 16
     }
 }
+
+/// How many frames wait to be decoded before those that come are dropped.
+const BEHIND: usize = 30;
 
 /// How often a frame to go on from is asked for, while there is none.
 const AGAIN: Duration = Duration::from_millis(500);

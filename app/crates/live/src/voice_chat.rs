@@ -33,6 +33,9 @@ use crate::{
     sound::{Meter, Voice},
 };
 
+/// How long past its own length what the bot says may take to play.
+const LATE: Duration = Duration::from_secs(2);
+
 /// Whose voice the bot speaks with: the host says which it has (`Host.voice`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -457,8 +460,11 @@ async fn own(
             };
             deaf.store(true, Ordering::Relaxed);
             let _ = tell.unbounded_send(Told::BotSpeaking(true));
+            let length = Duration::from_secs_f32(samples.len() as f32 / RATE as f32);
             tape.load(samples);
-            tape.done().await;
+            // A speaker that went away never plays it to its end.
+            let late = cx.background_executor().timer(length + LATE);
+            select(pin!(tape.done()), late).await;
             deaf.store(false, Ordering::Relaxed);
             let _ = tell.unbounded_send(Told::BotSpeaking(false));
         }

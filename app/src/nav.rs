@@ -47,7 +47,8 @@ pub struct Nav {
     pub beside: Option<Beside>,
     /// The message to go to once its thread shows it.
     pub message: Option<SharedString>,
-    /// What a link puts in the thread's composer.
+    /// What a link or a page puts in the thread's composer, unless the user
+    /// has something in it.
     pub words: Option<SharedString>,
     /// The threads open before this one, and those gone back from.
     back: Vec<SharedString>,
@@ -64,6 +65,7 @@ impl Global for Handle {}
 pub fn init(cx: &mut App) {
     let nav = Nav {
         thread: kept(cx).thread.clone().map(Into::into),
+        starting: kept(cx).starting.clone().map(Into::into),
         details: kept(cx).details,
         ..Nav::default()
     };
@@ -77,14 +79,19 @@ pub fn nav(cx: &App) -> Entity<Nav> {
 }
 
 pub fn go(cx: &mut App, change: impl FnOnce(&mut Nav)) {
-    let (thread, details) = nav(cx).update(cx, |nav, cx| {
+    let (thread, starting, details) = nav(cx).update(cx, |nav, cx| {
         change(nav);
         cx.notify();
-        (nav.thread.clone(), nav.details)
+        (nav.thread.clone(), nav.starting.clone(), nav.details)
     });
-    if kept(cx).thread.as_deref() != thread.as_deref() || kept(cx).details != details {
+    let now = kept(cx);
+    if now.thread.as_deref() != thread.as_deref()
+        || now.starting.as_deref() != starting.as_deref()
+        || now.details != details
+    {
         keep(cx, |kept| {
             kept.thread = thread.map(Into::into);
+            kept.starting = starting.map(Into::into);
             kept.details = details;
         });
     }

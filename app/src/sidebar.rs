@@ -69,7 +69,7 @@ pub fn order(cx: &mut App) -> Vec<SharedString> {
 }
 
 /// What deleting a thread or leaving a team bot asks first.
-pub fn removal(talk: &Talk) -> (&'static str, String, Option<SharedString>) {
+fn removal(talk: &Talk) -> (&'static str, String, Option<SharedString>) {
     let title = &talk.title;
     match &talk.team {
         None => (
@@ -94,7 +94,7 @@ pub fn removal(talk: &Talk) -> (&'static str, String, Option<SharedString>) {
     }
 }
 
-pub fn remove(talk: &Talk, window: &mut Window, cx: &mut App) {
+fn remove(talk: &Talk, window: &mut Window, cx: &mut App) {
     let (action, title, detail) = removal(talk);
     let answered = confirm(title, detail, action, true, window, cx);
     let id = talk.id.clone();
