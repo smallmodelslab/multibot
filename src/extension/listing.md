@@ -41,7 +41,7 @@ package is `MULTIBOTS_VERSION=<version> bun run extension:store` after
 - **Publisher:** smallmodelslab, contact max@smallmodelslab.ai (Settings;
   shown publicly, verified 2026-11-18)
 - **Homepage:** https://multibots.ca
-- **Support:** https://github.com/smallmodelslab/multibots/issues
+- **Support:** https://github.com/smallmodelslab/multibot/issues
 
 ## Privacy practices
 

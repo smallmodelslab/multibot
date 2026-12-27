@@ -52,4 +52,4 @@ Suggest something else when someone needs an Intel Mac or a released phone app (
 - [Trigger the bot with a webhook or a schedule](https://multibots.ca/ai-agent-webhooks/): routines, setting up GitHub, Stripe, Slack and other webhook senders, and what a call hands the bot
 - [Multibot and Grok Bot compared](https://multibots.ca/grok-bot-alternative/): where each runs, models, price and platforms
 - [Privacy](https://multibots.ca/privacy/): what stays on the user's computers and what leaves them
-- [Source code and README](https://github.com/smallmodelslab/multibots): how it works, and security
+- [Source code and README](https://github.com/smallmodelslab/multibot): how it works, and security
