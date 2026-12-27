@@ -525,7 +525,7 @@ impl Store {
 }
 
 /// The features this window shows, which the runtime tells the bot of.
-const FEATURES: [&str; 17] = [
+const FEATURES: [&str; 18] = [
     "approvals",
     "connectors",
     "drafts",
@@ -543,6 +543,7 @@ const FEATURES: [&str; 17] = [
     "triggers",
     "vault",
     "voice",
+    crate::whiteboard::REPL,
 ];
 
 fn options(cx: &App) -> install::Options {

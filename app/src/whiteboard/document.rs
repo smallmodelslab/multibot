@@ -78,6 +78,13 @@ impl Source {
             Some("Edit the source first")
         } else if text.len() > 128 * 1024 {
             Some("Split this into shorter documents")
+        } else if store::state(cx).is_some_and(|state| {
+            state
+                .hosts
+                .iter()
+                .any(|host| host.this && !host.can(super::REPL))
+        }) {
+            Some("Update Multibot on this computer to typeset documents")
         } else {
             None
         }

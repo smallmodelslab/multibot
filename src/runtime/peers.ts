@@ -152,7 +152,10 @@ export class Peers {
     id: string | null;
   } | null = null;
   private readonly subscribers = new Map<ServerResponse, boolean>();
-  private readonly sentText = new Map<string, number>();
+  private readonly sentText = new Map<
+    string,
+    { timer: ReturnType<typeof setTimeout>; latest?: string }
+  >();
   private readonly connecting = new Set<string>();
   // The user's computers whose Multibot holds another code, by address.
   private readonly unpaired = new Map<string, string>();
@@ -368,6 +371,7 @@ export class Peers {
     this.peers.clear();
     for (const response of this.subscribers.keys()) response.end();
     this.subscribers.clear();
+    this.clearText();
     this.unpaired.clear();
     this.options.onHosts();
     this.follow();
@@ -382,6 +386,7 @@ export class Peers {
   }
 
   close() {
+    this.clearText();
     if (this.timer) clearInterval(this.timer);
     this.cloud?.link?.stop();
     for (const peer of this.peers.values()) peer.stop.abort();
@@ -702,6 +707,11 @@ export class Peers {
         response.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
+  private clearText() {
+    for (const { timer } of this.sentText.values()) clearTimeout(timer);
+    this.sentText.clear();
+  }
+
   // Tells the peers a thread changed, or only its whiteboard, or which there
   // are; or what this server is doing with a thread it writes.
   changed(
@@ -713,17 +723,26 @@ export class Peers {
       boardText?: string;
     },
   ) {
-    // A completed turn always sends a normal change with its final text.
-    // While typing, send remote windows a preview at most every 350 ms.
+    // Send the first words promptly and coalesce the next 350 ms. A pause
+    // for a tool must still show the complete last sentence on other hosts.
     if (threadId) {
-      if (extra?.boardText !== undefined) {
-        const now = Date.now();
-        if (now - (this.sentText.get(threadId) ?? 0) < 350) return;
-        this.sentText.set(threadId, now);
-      } else if (!extra?.whiteboard && !extra?.feature) {
+      const pending = this.sentText.get(threadId);
+      if (extra?.boardText) {
+        if (pending) {
+          pending.latest = extra.boardText;
+          return;
+        }
+        const timer = setTimeout(() => {
+          const latest = this.sentText.get(threadId)?.latest;
+          this.sentText.delete(threadId);
+          if (latest) this.changed(threadId, { boardText: latest });
+        }, 350);
+        this.sentText.set(threadId, { timer });
+      } else if (pending && (extra?.boardText === "" || extra?.status)) {
+        clearTimeout(pending.timer);
         this.sentText.delete(threadId);
       }
-    }
+    } else if (!extra) this.clearText();
     this.send({ threadId, ...extra });
   }
 

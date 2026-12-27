@@ -21,6 +21,7 @@ import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
   apart,
   beat,
+  boardName,
   goneStatus,
   urlOf,
   userHeaders,
@@ -56,7 +57,7 @@ type Setup = { code: string; key: string; timeZone: string };
 type Place = { id: string; address: string };
 
 // What it says it can do (`Host.can`).
-const canDo = features.map((feature) => feature.name);
+const canDo = [...features.map((feature) => feature.name), boardName];
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 

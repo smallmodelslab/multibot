@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { Command, ThreadDetail } from "@wrkrsh/multibots-runtime";
-import type { HostInfo } from "../shared/peer";
+import { boardName, type HostInfo } from "../shared/peer";
 import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
@@ -206,7 +206,10 @@ export const server = ({
   shell?: Shell["run"];
   relay?: (path: string, init?: RequestInit) => Promise<Response>;
 }): Server => {
-  const can = (features ?? everyFeature).map(({ name }) => name);
+  const can = [
+    ...(features ?? everyFeature).map(({ name }) => name),
+    boardName,
+  ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
   const replica: Replica = new Replica({

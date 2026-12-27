@@ -576,16 +576,19 @@ impl Conversation {
             }))
             .children(lit)
             .child(bubble)
-            .when(message.board && !pending, |acted| {
-                acted.child(
-                    quiet_button("open-board", "Open board")
-                        .ghost()
-                        .text_color(colors.link)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.show_board(true, window, cx);
-                        })),
-                )
-            })
+            .when(
+                message.board && message.role == Role::User && !pending,
+                |acted| {
+                    acted.child(
+                        quiet_button("open-board", "Open board")
+                            .ghost()
+                            .text_color(colors.link)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.show_board(true, window, cx);
+                            })),
+                    )
+                },
+            )
             .when(!message.reactions.is_empty(), |acted| {
                 acted.child(self.reactions(&message, cx))
             })

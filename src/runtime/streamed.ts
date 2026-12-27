@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 // Only the provider call for the current board step can publish to its window.
 // A concurrent thread or a tool's separate request has its own context.
-export const liveText = new AsyncLocalStorage<(delta: string) => void>();
+export const liveText = new AsyncLocalStorage<() => (delta: string) => void>();
 
 type Streamed = Parameters<
   NonNullable<LanguageModelMiddleware["wrapGenerate"]>
@@ -37,6 +37,8 @@ export const streamed = async (
   };
   heard();
   try {
+    // Each fallback provider and each retry starts a fresh text stream.
+    const onText = liveText.getStore()?.();
     return await answer(
       name,
       await doStream(
@@ -44,7 +46,7 @@ export const streamed = async (
       ),
       heard,
       errorOf,
-      liveText.getStore(),
+      onText,
     );
   } catch (error) {
     throw quiet.signal.aborted && !signal?.aborted ? stalled : error;

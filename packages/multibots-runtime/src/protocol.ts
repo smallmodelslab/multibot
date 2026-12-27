@@ -247,7 +247,7 @@ export type Message = {
   role: "user" | "bot" | "error";
   text: string;
   at: number;
-  // A prompt sent from the whiteboard. Edits to it go back there too.
+  // A whiteboard prompt or its error. Prompt edits go back to the board.
   board?: true;
   attachments?: Attachment[];
   // Files in the thread's folder the bot shows the user, such as an image it made.

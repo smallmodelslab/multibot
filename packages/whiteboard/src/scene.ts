@@ -742,7 +742,12 @@ export const applyEdit = (
       });
     } else if ("width" in shape) {
       const { x, y, width, height } = shape;
-      made = make(shape.type, { x, y, width, height }, shape);
+      made = make(
+        shape.type,
+        { x, y, width, height },
+        shape,
+        shape.type === "frame" ? { name: shape.name ?? null } : {},
+      );
     } else {
       const [x0, y0] = shape.points[0]!;
       const points = shape.points.map(([x, y]) => [x - x0, y - y0] as const);

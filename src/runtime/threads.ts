@@ -2249,10 +2249,16 @@ export class Threads {
         (this.waits(threadId, thread)
           ? `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
           : null);
+      const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
+      const board = thread.board;
       return {
         call: thread.call?.id ?? null,
         working,
-        ...(thread.board && { boardText: thread.board.text }),
+        ...(board &&
+          (!working ||
+            (next && this.behind(thread, [next])[0] === board.prompt)) && {
+            boardText: board.text,
+          }),
       };
     }
     return (
@@ -4708,6 +4714,9 @@ export class Threads {
                   at: Date.now(),
                   id: randomUUID(),
                   role: "error",
+                  ...(this.reads(thread)[0]?.startsWith(boardMessage) && {
+                    board: true as const,
+                  }),
                   text: errorText(error),
                 },
             fenced,

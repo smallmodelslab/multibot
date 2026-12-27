@@ -69,7 +69,7 @@ import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
 import { logError } from "./log";
 import { OwnModels } from "./ownModels";
-import { defaultPort, type HostInfo } from "../shared/peer";
+import { boardName, defaultPort, type HostInfo } from "../shared/peer";
 import { Peers } from "./peers";
 import { Plugins } from "./plugins";
 import { relay } from "./relay";
@@ -300,9 +300,11 @@ export const serve = async (again: string[]) => {
   const emit = <E extends keyof RuntimeEvents>(
     event: E,
     value: RuntimeEvents[E],
+    requires?: string,
   ) => {
     for (const client of clients)
-      if (!client.limited) send(client.socket, { event, value });
+      if (!client.limited && (!requires || client.can.has(requires)))
+        send(client.socket, { event, value });
   };
   const openFor = (client: Client | null) => (url: string) => {
     const full = [...clients].filter((client) => !client.limited);
@@ -402,7 +404,12 @@ export const serve = async (again: string[]) => {
       return null;
     },
   };
-  const tellChange = (change: Change) => emit("change", change);
+  const tellChange = (change: Change) =>
+    emit(
+      "change",
+      change,
+      change.boardText === undefined ? undefined : boardName,
+    );
 
   // Commands the runtime is answering, which it lets end before it stops.
   const answering = new Set<Promise<unknown>>();
@@ -589,6 +596,7 @@ export const serve = async (again: string[]) => {
     return {
       can: [
         ...canDo,
+        boardName,
         ...(voice.hears() ? [hearsName] : []),
         ...(multiwork.state().linked ? [linkedName] : []),
       ],

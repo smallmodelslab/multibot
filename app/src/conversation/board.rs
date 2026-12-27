@@ -1,8 +1,9 @@
 //! Switching a thread between its transcript and its board.
 
 use gpui::{
-    AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
-    StatefulInteractiveElement as _, Styled as _, Window, div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, v_flex};
 use multibot_client::protocol::Role;
@@ -11,7 +12,7 @@ use super::Conversation;
 use crate::{
     kept::keep,
     nav::go,
-    sending,
+    sending, store,
     theme::ActivePalette as _,
     toast,
     ui::{muted, quiet_button},
@@ -20,6 +21,23 @@ use crate::{
 };
 
 impl Conversation {
+    pub(super) fn hold(&self, cx: &App) -> Option<SharedString> {
+        let hold = self.talk.hold();
+        if !self.on_board || hold.is_some() {
+            return hold;
+        }
+        let state = store::state(cx)?;
+        let old = state.hosts.iter().find(|host| {
+            (host.this || host.id == self.talk.thread.server) && !host.can(crate::whiteboard::REPL)
+        })?;
+        let computer = if old.this {
+            "this computer"
+        } else {
+            old.name.as_str()
+        };
+        Some(format!("Update Multibot on {computer} to ask about the board.").into())
+    }
+
     /// An empty thread needs a server-side board before the first stroke.
     pub(super) fn start_board(&self, window: &mut Window, cx: &mut Context<Self>) {
         let made = sending::make(&self.talk.id, true, cx);
@@ -67,6 +85,7 @@ impl Conversation {
         }
         self.composer.update(cx, |composer, cx| {
             composer.board = on;
+            composer.hold = self.hold(cx);
             composer.rehint(window, cx);
             composer
                 .field
@@ -103,7 +122,10 @@ impl Conversation {
             .stage
             .get_or_insert_with(|| cx.new(|cx| Stage::new(talk.id.clone(), window, cx)))
             .clone();
-        let error = thread.last.as_ref().filter(|last| last.role == Role::Error);
+        let error = thread
+            .last
+            .as_ref()
+            .filter(|last| last.board && last.role == Role::Error);
         let answer = self
             .stream
             .as_deref()

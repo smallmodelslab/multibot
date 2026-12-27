@@ -21,6 +21,10 @@ import {
 
 export const defaultPort = 47100;
 
+// Earlier servers understand drawing commands but would answer a board
+// prompt as a normal chat message.
+export const boardName = "whiteboard:repl";
+
 // Twenty of Crockford's base 32 digits: 100 bits, typed in four groups.
 const digits = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const codeLength = 20;

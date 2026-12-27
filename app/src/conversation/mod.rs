@@ -245,6 +245,7 @@ impl Conversation {
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(talk) = talk::talk(&self.talk.id, cx) {
             if self.talk.thread.working.is_some() && talk.thread.working.is_none()
+                || talk.thread.working.is_some() && talk.thread.board_text.is_none()
                 || talk.thread.board_text.as_deref() == self.stream.as_deref()
             {
                 self.stream = None;
@@ -257,7 +258,7 @@ impl Conversation {
             composer.name = talk.name.clone();
             composer.starts = talk.starts;
             composer.working = talk.thread.working.is_some();
-            composer.hold = talk.hold();
+            composer.hold = self.hold(cx);
             composer.speaks(talk, cx);
             composer.rehint(window, cx);
         });
@@ -553,7 +554,7 @@ impl Conversation {
                 .pb(px(8.))
                 .text_color(cx.palette().text_secondary)
         };
-        if let Some(hold) = self.talk.hold() {
+        if let Some(hold) = self.hold(cx) {
             return Some(
                 line(cx)
                     .child(div().min_w_0().child(hold))

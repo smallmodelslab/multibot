@@ -203,16 +203,16 @@ fn deliver(thread: String, cx: &mut App) {
                 }
                 if !std::mem::replace(&mut outbox.failed, true) {
                     toast::error(&error, cx);
+                    if team::is_chat(&thread) {
+                        store::refresh(&team::key(), cx);
+                        team::teams(cx);
+                    } else {
+                        store::refresh(&store::Key::Threads, cx);
+                        store::threads(cx);
+                    }
                 }
                 if let Err(error) = keep(cx) {
                     toast::error(&error, cx);
-                }
-                if team::is_chat(&thread) {
-                    store::refresh(&team::key(), cx);
-                    team::teams(cx);
-                } else {
-                    store::refresh(&store::Key::Threads, cx);
-                    store::threads(cx);
                 }
             });
             cx.background_executor().timer(RETRY).await;

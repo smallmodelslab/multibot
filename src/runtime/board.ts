@@ -26,13 +26,16 @@ export const boardModel = (
       specificationVersion: "v4",
       wrapGenerate: async ({ doGenerate }) => {
         let text = "";
-        let last = 0;
-        const answer = await liveText.run((delta) => {
-          text = (text + delta).slice(-4000);
-          if (Date.now() - last >= 80) {
-            publish(text);
-            last = Date.now();
-          }
+        const answer = await liveText.run(() => {
+          text = "";
+          let last = 0;
+          return (delta) => {
+            text = (text + delta).slice(-4000);
+            if (Date.now() - last >= 80) {
+              publish(text);
+              last = Date.now();
+            }
+          };
         }, doGenerate);
         if (text) publish(text);
         return answer;
@@ -178,6 +181,7 @@ const summary = (element: BoardElement) => {
   return {
     id,
     type: typstOf(element) ? "typst" : type,
+    ...(type === "frame" && { name: element.name }),
     x,
     y,
     width,

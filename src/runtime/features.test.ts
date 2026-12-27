@@ -383,6 +383,28 @@ test("a server of before a feature is asked nothing of it", async () => {
   assert.equal(await route([before, knows])(command), "answered");
   assert.equal(await route([before])(card), "answered");
   assert.deepEqual(asked, ["knows", "before"]);
+  // Before Board the server would accept both kinds of prompt and reply in chat.
+  const old = route([host("old", ["library"])]);
+  await assert.rejects(
+    old({
+      type: "thread.send",
+      threadId: "b",
+      board: true,
+      text: "Draw",
+      uploads: [],
+    }),
+    /Update Multibot on old/,
+  );
+  await assert.rejects(
+    old({
+      type: "feature",
+      threadId: "b",
+      feature: "library",
+      name: "send",
+      input: { board: true },
+    }),
+    /Update Multibot on old/,
+  );
   // So is a thread of a feature's own elsewhere.
   const own: Command = { threadId: "notes-1", type: "thread.get" };
   assert.equal(await route([before, knows])(own), "answered");

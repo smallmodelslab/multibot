@@ -119,7 +119,8 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
           began.resolve();
           await proceed.promise;
           return cell(
-            `const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial", angle:30})
+            `await board.add({type:"frame", x:-35, y:-70, width:300, height:230, name:"Results"})
+            const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial", angle:30})
             const label = (await board.list()).find(e=>e.containerId===box.id)
             await board.update(label.id, {fontSize:16})
             const current = await board.get(box.id)
@@ -162,6 +163,10 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     });
     const label = elements.find((element) => element.type === "text");
     const box = elements.find((element) => element.type === "rectangle");
+    assert.equal(
+      elements.find((element) => element.type === "frame")?.name,
+      "Results",
+    );
     assert.ok(Math.abs((box?.angle as number) - Math.PI / 6) < 1e-8);
     assert.equal(label?.text, "Net growth");
     assert.equal(label?.fontSize, 16);

@@ -34,6 +34,8 @@ use crate::{
 /// How long a change waits to be sent again.
 const RETRY: Duration = Duration::from_secs(5);
 
+pub const REPL: &str = "whiteboard:repl";
+
 /// A board as its server keeps it, with the ids of its images' files.
 #[derive(Deserialize)]
 struct Kept {
