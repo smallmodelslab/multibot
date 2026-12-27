@@ -498,6 +498,9 @@ export const verifySignature = async (file: string) => {
         "-NonInteractive",
         "-Command",
         [
+          // Load Windows PowerShell's signature checker even when a
+          // PowerShell 7 parent passed down its own module path.
+          "$env:PSModulePath = $PSHOME + '\\Modules'",
           "$name = { param($s) $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }",
           "$theirs = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNED",
           "$ours = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNER",

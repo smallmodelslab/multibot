@@ -242,6 +242,13 @@ fn keep_unfinished(closing: bool, cx: &App) {
     }
 }
 
+/// The composer text lives in window.json. Save it alongside the rest
+/// of the drafts when a recovered message changes hands.
+pub fn checkpoint(cx: &App) {
+    crate::kept::flush(cx);
+    keep_unfinished(false, cx);
+}
+
 /// For views to observe.
 pub fn sending(cx: &App) -> Entity<Sending> {
     cx.global::<Handle>().0.clone()
@@ -407,7 +414,7 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
             } else if outgoing.recovered {
                 // A crash after acknowledgement mustn't offer the same
                 // quote and attachments again on the next launch.
-                keep_unfinished(false, cx);
+                checkpoint(cx);
             }
             match sent {
                 // The conversation, read again as it changes, has it from here

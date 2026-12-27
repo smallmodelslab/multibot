@@ -5,6 +5,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -61,6 +62,9 @@ impl Default for Kept {
 struct Keeper {
     kept: Kept,
     saving: Option<Task<()>>,
+    // A draft checkpoint can overtake a delayed preferences write.
+    // Only the latest queued snapshot may reach disk after it.
+    pending: Arc<Mutex<Option<Kept>>>,
 }
 impl Global for Keeper {}
 
@@ -99,9 +103,13 @@ pub fn init(cx: &mut App) {
         }),
         Err(_) => Kept::default(),
     };
-    cx.set_global(Keeper { kept, saving: None });
+    cx.set_global(Keeper {
+        kept,
+        saving: None,
+        pending: Arc::default(),
+    });
     cx.on_app_quit(|cx| {
-        report(save(&file(), &cx.global::<Keeper>().kept));
+        flush(cx);
         async {}
     })
     .detach();
@@ -109,6 +117,13 @@ pub fn init(cx: &mut App) {
 
 pub fn kept(cx: &App) -> &Kept {
     &cx.global::<Keeper>().kept
+}
+
+pub fn flush(cx: &App) {
+    let keeper = cx.global::<Keeper>();
+    let mut pending = keeper.pending.lock().unwrap();
+    *pending = None;
+    report(save(&file(), &keeper.kept));
 }
 
 /// Changes what is kept, saved a moment later with what else changes until
@@ -123,20 +138,24 @@ pub fn keep(cx: &mut App, change: impl FnOnce(&mut Kept)) {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
                 .await;
-            let kept = cx.update(|cx| {
+            let pending = cx.update(|cx| {
                 cx.update_global(|keeper: &mut Keeper, _| {
                     // Dropping our own task here cancels the write at the
                     // next await, leaving only a clean quit to save the mode.
                     if let Some(task) = keeper.saving.take() {
                         task.detach();
                     }
-                    keeper.kept.clone()
+                    *keeper.pending.lock().unwrap() = Some(keeper.kept.clone());
+                    keeper.pending.clone()
                 })
             });
-            report(
-                cx.background_spawn(async move { save(&file(), &kept) })
-                    .await,
-            );
+            cx.background_spawn(async move {
+                let mut pending = pending.lock().unwrap();
+                if let Some(kept) = pending.take() {
+                    report(save(&file(), &kept));
+                }
+            })
+            .await;
         }));
     });
 }

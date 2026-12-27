@@ -477,10 +477,13 @@ export const applyEdit = (
   now = Date.now(),
 ) => {
   const board = new Map(elements.map((element) => [element.id, element]));
+  const liveFrame = (id: unknown) => {
+    const frame = typeof id === "string" && board.get(id);
+    return frame && frame.type === "frame" && !frame.isDeleted ? frame.id : null;
+  };
   const frameFor = (type: string, id?: string | null) => {
     if (id == null) return null;
-    const frame = board.get(id);
-    if (type === "frame" || frame?.type !== "frame" || frame.isDeleted)
+    if (type === "frame" || !liveFrame(id))
       throw new Error("Choose a live frame for this element. Frames can't be nested.");
     return id;
   };
@@ -563,7 +566,9 @@ export const applyEdit = (
     const size = measure(text, points);
     const middle = middleOf(container);
     return {
-      frameId: typeof container.frameId === "string" ? container.frameId : null,
+      // Another computer may have removed this frame while a member
+      // was added offline. An inherited reference can safely fall away.
+      frameId: liveFrame(container.frameId),
       angle: Array.isArray(container.points) ? 0 : ((container.angle as number | undefined) ?? 0),
       x: middle.x - size.width / 2,
       y: middle.y - size.height / 2,
