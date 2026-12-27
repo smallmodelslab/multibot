@@ -24,8 +24,8 @@ import {
   accessoryNames,
   glasses,
   hats,
-} from "../../../../src/features/avatars/appearance";
-import { botColors } from "../../../../src/features/bots/colors";
+} from "../../../../src/avatars/appearance";
+import { botColors } from "../../../../src/avatars/colors";
 import type {
   Accessories,
   Bot,

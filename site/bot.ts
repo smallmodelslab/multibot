@@ -4,10 +4,10 @@ import {
   hatArt,
   head,
   ink,
-} from "../src/features/avatars/parts";
-import { blinkAt, samplePose } from "../src/features/avatars/motion";
+} from "../src/avatars/parts";
+import { blinkAt, samplePose } from "../src/avatars/motion";
 
-// The app's face (src/features/avatars), with the expressions a page needs:
+// The app's face (src/avatars), with the expressions a page needs:
 // eyes that close into arcs (curve -1 asleep, 1 happy), squash and stretch
 // from its base, and drawn marks around it. Scripts tween the pose; layers
 // add breathing, blinks, talking and a gaze that follows the pointer.

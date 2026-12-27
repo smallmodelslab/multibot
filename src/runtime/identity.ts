@@ -1,8 +1,5 @@
 import type { Bot } from "@wrkrsh/multibots-runtime";
-import {
-  accessoriesSchema,
-  defaultAccessories,
-} from "../features/avatars/appearance";
+import { accessoriesSchema, defaultAccessories } from "../avatars/appearance";
 import { defaultVoice } from "../shared/voice";
 
 // Who the user's bot is, kept in the folder its threads share: any server

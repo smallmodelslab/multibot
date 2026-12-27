@@ -1,7 +1,7 @@
 import { routineLimits, type Trigger } from "@wrkrsh/multibots-runtime";
 import { z } from "zod";
 
-import { appearanceSchema } from "../../features/avatars/appearance";
+import { appearanceSchema } from "../../avatars/appearance";
 import { describeOne } from "../routines";
 
 // A copy of a bot, as its user shared it while Multibots had several: how it

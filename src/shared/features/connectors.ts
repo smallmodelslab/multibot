@@ -73,5 +73,3 @@ export type ConnectorsCommands = {
 // What the Connect card a thread shows holds: the app it needs. A connector id,
 // or the canonical URL for a remote server requested by address.
 export type ConnectCard = { connector: string; name: string };
-// The user's answers to it: `connected` once the app is, and `later`.
-export type ConnectChoice = "connected" | "later";

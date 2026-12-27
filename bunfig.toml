@@ -1,3 +1,0 @@
-[install]
-# Electron's dependency collector resolves packages from the application root.
-linker = "hoisted"

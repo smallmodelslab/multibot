@@ -1,8 +1,8 @@
 import { PlatformColor, View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-import { renderAvatar } from "../../src/features/avatars/artwork";
-import { samplePose } from "../../src/features/avatars/motion";
+import { renderAvatar } from "../../src/avatars/artwork";
+import { samplePose } from "../../src/avatars/motion";
 import type { Bot, Thread } from "@wrkrsh/multibots-runtime";
 
 const rest = samplePose(0);

@@ -5,8 +5,8 @@ import { build } from "vite";
 
 import { browserProtocol } from "../shared/browser";
 
-// The Chrome extension, built into out/extension, which installers and
-// JavaScript updates carry: Multibot copies it to the folder Chrome loads.
+// The Chrome extension, built into out/extension, which the runtime carries:
+// it copies it to the folder Chrome loads.
 
 const path = (name: string) => fileURLToPath(new URL(name, import.meta.url));
 const outDir = path("../../out/extension");
@@ -31,7 +31,7 @@ await writeFile(
   JSON.stringify({ ...manifest, version: String(browserProtocol) }, null, 2),
 );
 await copyFile(path("popup.html"), `${outDir}/popup.html`);
-const icon = await readFile(path("../renderer/public/icon.svg"), "utf8");
+const icon = await readFile(path("icon.svg"), "utf8");
 await writeFile(
   `${outDir}/icon.png`,
   new Resvg(icon, { fitTo: { mode: "width", value: 128 } }).render().asPng(),

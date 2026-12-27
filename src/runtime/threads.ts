@@ -34,7 +34,7 @@ import {
 import { usingScreen } from "../shared/attention";
 import { quoteOf } from "../shared/preview";
 import { nextRun, within } from "../shared/schedule";
-import { accessoriesSchema } from "../features/avatars/appearance";
+import { accessoriesSchema } from "../avatars/appearance";
 import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
 import { sizeOf } from "./pictures";

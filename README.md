@@ -991,9 +991,8 @@ and motion engine in [`src/avatars`](src/avatars/README.md). Make a GIF from the
 command line with `bun run avatar:gif --hue 215 --hat cap --glasses round --out
 bot.gif`.
 
-`packages/` holds copies of the wrkrsh packages Multibot shares with other apps.
-They are kept as they are there, so formatting and lint leave them alone; types
-still check them.
+`packages/` holds copies of the wrkrsh packages Multibot shares with other apps,
+so formatting and lint leave them alone; types still check them.
 
 `MULTIBOTS_HOME` points a client at another data folder and `MULTIBOTS_PORT` at
 another port, so more clients, servers or not, run beside the first on one

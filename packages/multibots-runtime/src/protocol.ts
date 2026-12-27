@@ -300,31 +300,11 @@ export type Card<D = unknown> = {
   data: D;
 };
 
-// How many of a message's cards wait for the user.
-export const waitingCards = ({ cards }: Pick<Message, "cards">) =>
-  cards?.reduce((sum, { state }) => sum + Number(state === "waiting"), 0) ?? 0;
-
 // What a thread whose cards wait says of itself.
 export const cardsWaiting = (cards: number) =>
   cards === 1
     ? "A card waits for your answer"
     : `${cards} cards wait for your answer`;
-
-// Why the user cannot decide a card of a feature's now, as its buttons say
-// it; null when they can. The server writing the thread decides it, so one that
-// doesn't know the feature, or can't be seen to, holds it.
-export const cardHold = (
-  feature: string,
-  { server }: Pick<Thread, "server">,
-  hosts: Pick<Host, "id" | "name" | "can">[],
-) => {
-  const writer = hosts.find(({ id }) => id === server);
-  return !writer
-    ? "The computer running this thread can't be reached."
-    : can(writer, feature)
-      ? null
-      : `Update Multibot on ${writer.name} first.`;
-};
 
 // A text to send from the user's Messages, which leaves only once they press
 // Send. It is `waiting` for them, then `notSent`, or `sending` until the Mac

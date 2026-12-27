@@ -1,5 +1,3 @@
-import type { RuntimeState } from "@wrkrsh/multibots-runtime";
-
 // What a thread asks the user leave for, and the user's settings of when it
 // does, as the runtime keeps them (src/runtime/features/approvals.ts) and
 // windows show them.
@@ -65,28 +63,6 @@ export type ApprovalSettings = {
 export const defaultMay: May = "always";
 
 export const desktopId = (id: string) => `desktop:${id}`;
-
-export const computersOf = (
-  { hosts, multidesktop }: RuntimeState,
-  screens = false,
-) => {
-  const servers = hosts.filter(
-    (host) => host.server && (!screens || (!host.cloud && host.screen != null)),
-  );
-  const names = new Set(servers.map(({ name }) => name.toLowerCase()));
-  return [
-    ...servers.map(({ id, name }) => ({ id, name })),
-    ...(multidesktop.computers ?? [])
-      .filter((name) => !names.has(name.toLowerCase()))
-      .map((name) => {
-        const id = multidesktop.desktopIds?.[name];
-        return {
-          name,
-          id: typeof id === "string" ? desktopId(id) : `name:${name}`,
-        };
-      }),
-  ];
-};
 
 // Keep a server and its Multidesktop alias in sync. Two desktops or two
 // servers with distinct ids must never change one another's choices.

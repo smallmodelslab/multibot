@@ -55,12 +55,3 @@ export type NotificationsCommands = {
   turn: { input: { threadId: string; on: boolean }; result: null };
   see: { input: SeenBots; result: null };
 };
-
-// What the window asks of the app itself (src/main/features).
-export type NotificationsApp = {
-  // The thread that is on screen, by id.
-  shows: (threadId: string | null) => void;
-  // What the window saw of the threads, told to the user's servers once they
-  // are at this computer: a window left open sees what nobody does.
-  saw: (seen: SeenBots) => void;
-};

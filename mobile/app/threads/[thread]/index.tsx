@@ -7,7 +7,7 @@ import {
 } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { botColor } from "../../../../src/features/bots/colors";
+import { botColor } from "../../../../src/avatars/colors";
 import { daysAgo } from "../../../../src/shared/preview";
 import type { Message } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../../../src/bot-avatar";

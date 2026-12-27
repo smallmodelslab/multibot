@@ -12,7 +12,7 @@ import { defineFeature, type FeatureHost } from "../features";
 
 // Whether the user is told when a thread answers or waits for them, and how far
 // they have seen each thread, kept in the folder the threads share. The app on
-// the computer they are at tells them (src/main/features/notifications.ts).
+// the computer they are at tells them (app/src/notifications.rs).
 
 const file = "notifications.json";
 const keep = async ({ shared }: FeatureHost, change: NotificationsKept) => {

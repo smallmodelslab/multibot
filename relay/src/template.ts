@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 
-import { renderAvatar } from "../../src/features/avatars/artwork";
-import { samplePose } from "../../src/features/avatars/motion";
+import { renderAvatar } from "../../src/avatars/artwork";
+import { samplePose } from "../../src/avatars/motion";
 import {
   startsOf,
   type Template as Shared,
