@@ -79,12 +79,13 @@ export const Composer = ({
 }) => {
   const [text, setText] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [attaching, setAttaching] = useState(false);
   const [sending, setSending] = useState(false);
   const [unsent, setUnsent] = useState<
     { text: string; uploads: Upload[]; replyTo: Message | null }[]
   >([]);
   const hasDraft = Boolean(text.trim() || uploads.length);
-  const ready = hasDraft && !sending && !hold;
+  const ready = hasDraft && !attaching && !sending && !hold;
   const room = uploadLimits.count - uploads.length;
 
   const attach = () =>
@@ -92,6 +93,8 @@ export const Composer = ({
       { cancelButtonIndex: 2, options: ["Photos", "Files", "Cancel"] },
       (index) => {
         if (index > 1) return;
+        // What they pick belongs to this draft, so it waits to be sent.
+        setAttaching(true);
         (index === 0 ? pickPhotos(room) : pickFiles())
           .then((picked) => {
             if (picked.length > room)
@@ -104,7 +107,8 @@ export const Composer = ({
               [...current, ...picked].slice(0, uploadLimits.count),
             );
           })
-          .catch(showError);
+          .catch(showError)
+          .finally(() => setAttaching(false));
       },
     );
 
@@ -153,9 +157,11 @@ export const Composer = ({
     >
       <GlassButton
         hold={
-          room <= 0
-            ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
-            : null
+          attaching
+            ? "Your files are still being attached."
+            : room <= 0
+              ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
+              : null
         }
         icon="plus"
         label="Attach"
@@ -172,6 +178,7 @@ export const Composer = ({
         {unsent.length ? (
           <Pressable
             accessibilityRole="button"
+            disabled={attaching}
             onPress={() => {
               const draft = unsent[0]!;
               const next = unsent.slice(1);
@@ -253,7 +260,10 @@ export const Composer = ({
           />
           {hasDraft ? (
             <Pressable
-              accessibilityHint={hold ?? undefined}
+              accessibilityHint={
+                hold ??
+                (attaching ? "Your files are still being attached." : undefined)
+              }
               accessibilityLabel="Send"
               disabled={!ready}
               onPress={send}

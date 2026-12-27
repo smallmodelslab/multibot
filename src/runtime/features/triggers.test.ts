@@ -93,7 +93,8 @@ test(
       response.end(
         `<head><title>Shop</title><script>let a = 1 < 2</script>
          <ul><li class="price"><svg><path d="M0 0"/></svg>$${price} &amp; up
-         <li class="price">$40 delivered<li>Viewed ${Math.random()}</ul>`,
+         <li class="price">$40 delivered<li>Viewed ${Math.random()}</ul>
+         <table><tr><td class="price"><p>$30 used<td>Viewed ${Math.random()}</table>`,
       );
     });
     await new Promise<void>((done) => page.listen(0, "127.0.0.1", done));
@@ -115,7 +116,11 @@ test(
           {
             kind: "watch",
             spec: {
-              source: { kind: "page", selector: "ul > li.price", url },
+              source: {
+                kind: "page",
+                selector: "ul > li.price, td.price",
+                url,
+              },
               what: "a price change in the shop",
             },
           },
@@ -137,7 +142,7 @@ test(
       await say(one, threadId);
       const [routine] = (await rested(one, threadId, 1)).routines;
       assert.ok(
-        asked.some((each) => each.includes("it found 2, which count as seen")),
+        asked.some((each) => each.includes("it found 3, which count as seen")),
       );
       assert.deepEqual(
         routine!.triggers?.map((trigger) =>

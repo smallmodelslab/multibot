@@ -47,7 +47,7 @@ const endsBefore = new Map([
   ["dd", /^(dt|dd)$/],
   [
     "p",
-    /^(address|article|aside|blockquote|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|ul)$/,
+    /^(address|article|aside|blockquote|dd|details|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|p|pre|search|section|table|tbody|td|tfoot|th|tr|ul)$/,
   ],
   ["rt", /^(rt|rp)$/],
   ["rp", /^(rt|rp)$/],
