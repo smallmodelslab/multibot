@@ -610,29 +610,19 @@ export const serve = async (again: string[]) => {
           : (calls ?? null),
     };
   };
-  // The servers online, this one first when it is one.
-  const servers = (): ThreadServer[] => [
-    ...(serving && threads
-      ? [
-          {
-            can: canDo,
-            cloud: false,
-            id: hostId,
-            name,
-            ready: self().model !== null,
-            running: threads.running(),
-          },
-        ]
-      : []),
-    ...peers.servers().map((server) => ({
-      can: server.can ?? [],
-      cloud: server.cloud ?? false,
-      id: server.id,
-      name: server.name,
-      ready: server.model !== null,
-      running: server.running,
-    })),
-  ];
+  // The servers online, this one first when it is one, as it tells the others
+  // of itself: all pick the same one to write a thread.
+  const servers = (): ThreadServer[] =>
+    [...(serving && threads ? [self()] : []), ...peers.servers()].map(
+      ({ can, cloud, id, model, name, running }) => ({
+        can: can ?? [],
+        cloud: cloud ?? false,
+        id,
+        name,
+        ready: model !== null,
+        running,
+      }),
+    );
   // The webhooks of the threads this server writes.
   const webhooks = new Webhooks({
     onRegistered: (routineId, saved) =>

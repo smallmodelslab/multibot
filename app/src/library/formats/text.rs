@@ -74,8 +74,9 @@ impl Lines {
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);
         let text = editor.value();
-        let copied: Vec<_> = editor
-            .selections()
+        let mut selected = editor.selections();
+        selected.sort_by_key(|(range, _)| range.start);
+        let copied: Vec<_> = selected
             .into_iter()
             .filter(|(range, _)| !range.is_empty())
             .map(|(range, _)| {

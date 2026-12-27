@@ -1031,11 +1031,11 @@ export class Threads {
   }
 
   // Makes the user's bot, with its main thread, once this server has caught up
-  // with the others and none has one.
+  // with the others and none has one, or its last thread was deleted.
   async welcome() {
-    if (this.identity) return;
+    if (this.identity && this.threads.size) return;
     const { saved } = this.oldest() ?? (await this.create({}));
-    await this.saveIdentity(newIdentity(saved));
+    if (!this.identity) await this.saveIdentity(newIdentity(saved));
     this.options.onChange(null);
   }
 
@@ -1261,10 +1261,12 @@ export class Threads {
               draft.multiwork.account === account,
           ).length,
         // Those that were bots of their own, which Multiwork may still name
-        // though the user deleted their thread.
-        formerly: Object.keys(this.identity?.former ?? {}).filter(
-          (id) => id !== threadId,
-        ),
+        // though the user deleted their thread, or that of the main one.
+        formerly: this.identity
+          ? [this.identity.main, ...Object.keys(this.identity.former)].filter(
+              (id) => id !== threadId,
+            )
+          : [],
         hook: thread.multiwork,
         hue,
         id: threadId,
@@ -1835,13 +1837,15 @@ export class Threads {
     if (held) return held;
     const pin = online(thread?.saved.runsOn?.id);
     if (pin) return pin;
-    const linked =
-      threadId === this.main()
-        ? servers.filter(({ can }) => can.includes(linkedName))
-        : [];
+    const linked = servers.filter((server) => this.links(threadId, server));
     return (
       picked(threadId, linked.length ? linked : servers) ?? this.options.hostId
     );
+  }
+
+  // Whether a server has what Multiwork gives the bot, in its main thread.
+  private links(threadId: string, { can }: Server) {
+    return threadId === this.main() && can.includes(linkedName);
   }
 
   // Whether this server is the one that does what one alone should for a
@@ -3651,9 +3655,10 @@ export class Threads {
 
   // A thread with something to read goes to the server the user has it run on,
   // else to the one holding the fewest of those with a model to run it on, the
-  // user's computers before Multibot Cloud, this one when it holds no more
-  // than the rest, which runs it once it has the bot's run state saying it
-  // holds it. Settles with whether every server online has that state.
+  // main thread to one linked to Multiwork first, the user's computers before
+  // Multibot Cloud, this one when it holds no more than the rest, which runs it
+  // once it has the bot's run state saying it holds it. Settles with whether
+  // every server online has that state.
   private async place(threadId: string, thread: Record) {
     // Not running now: what reached the bot is kept for whoever runs it.
     if (this.closed || !this.started)
@@ -3682,6 +3687,7 @@ export class Threads {
     ).sort(
       (a, b) =>
         Number(b.id === asked) - Number(a.id === asked) ||
+        Number(this.links(threadId, b)) - Number(this.links(threadId, a)) ||
         Number(a.cloud) - Number(b.cloud) ||
         a.running - b.running ||
         Number(b.id === this.options.hostId) -
@@ -4129,7 +4135,7 @@ export class Threads {
               browser: this.options.browser.state().connected
                 ? {
                     thread: threadId,
-                    name: this.bot().name,
+                    name: this.own(thread).title ?? this.bot().name,
                     onUse: () => setWorking("Using Chrome"),
                     send: (command, timeoutMs) => {
                       chromeTurn ??= computer.turn((waiting) =>

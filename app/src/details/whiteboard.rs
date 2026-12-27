@@ -386,8 +386,10 @@ fn open(board: Entity<Board>, window: &mut Window, cx: &mut App) {
     let stage = cx.new(|cx| {
         let (elements, files) = board.read(cx).shown(cx);
         let thread = board.read(cx).thread.clone();
+        let drawn = board.clone();
         let changed = move |elements: Vec<Element>, files: Vec<BoardFile>, cx: &mut App| {
             save(&thread, elements, files, cx);
+            drawn.update(cx, |_, cx| cx.notify());
         };
         let view = cx.new(|cx| Whiteboard::new(elements, files, changed, window, cx));
         let following = cx.observe(&board, |this: &mut Stage, board, cx| {

@@ -4,12 +4,27 @@ use crate::bytes::{DAMAGED, Unreadable};
 
 pub type Node<'a> = roxmltree::Node<'a, 'a>;
 
+/// The most elements within one another, which the stack has room to read.
+const DEEPEST: usize = 1_000;
+
 pub fn parse(text: &str) -> Result<Document<'_>, Unreadable> {
     let options = ParsingOptions {
         nodes_limit: 6_000_000,
         ..ParsingOptions::default()
     };
-    Document::parse_with_options(text, options).map_err(|_| DAMAGED)
+    let document = Document::parse_with_options(text, options).map_err(|_| DAMAGED)?;
+    // How deep each is, from its parent's, which comes before it.
+    let mut depths: Vec<usize> = Vec::new();
+    for node in document.descendants() {
+        let depth = node
+            .parent()
+            .map_or(0, |parent| depths[parent.id().get_usize()] + 1);
+        if depth > DEEPEST {
+            return Err(DAMAGED);
+        }
+        depths.push(depth);
+    }
+    Ok(document)
 }
 
 /// Newer drawings, which come with an older stand-in: what is read here.

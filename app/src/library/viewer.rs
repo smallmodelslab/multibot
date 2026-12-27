@@ -3,7 +3,7 @@
 
 use std::{
     fs::{self, File},
-    io::Read as _,
+    io::{Cursor, Read as _},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -13,7 +13,8 @@ use gpui::{
     AnyElement, AnyView, App, AppContext as _, ClipboardItem, Context, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, ObjectFit, ParentElement as _, Pixels,
     Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled as _,
-    StyledImage as _, Subscription, Task, Window, div, img, prelude::FluentBuilder as _, px,
+    StyledImage as _, Subscription, SvgRenderer, Task, Window, div, img,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     WindowExt as _,
@@ -23,10 +24,11 @@ use gpui_component::{
     spinner::Spinner,
     v_flex,
 };
+use image::RgbaImage;
 use multibot_client::protocol::Attachment;
 
 use super::{
-    formats::{self, Beside, Picture, Read},
+    formats::{self, Beside, Picture, Read, read_picture},
     kinds::{Format, format_of, icon_of, is_media},
     thumbs::{thumbnail, thumbs},
 };
@@ -128,14 +130,23 @@ impl Shown {
 pub fn copy_picture(shown: &Shown, cx: &mut App) {
     let brought = shown.bring(cx);
     let name = shown.file.name.clone();
+    let svg = cx.svg_renderer();
     cx.spawn(async move |cx| {
         let copied = async {
             let path = brought.await?;
-            let data = cx.background_spawn(async move { fs::read(path) }).await?;
-            let format = image::guess_format(&data)
-                .ok()
-                .and_then(|format| gpui::ImageFormat::from_mime_type(format.to_mime_type()));
-            Ok(format.map(|format| gpui::Image::from_bytes(format, data)))
+            let of = name.clone();
+            cx.background_spawn(async move {
+                let data = fs::read(path)?;
+                let format = image::guess_format(&data)
+                    .ok()
+                    .and_then(|format| gpui::ImageFormat::from_mime_type(format.to_mime_type()));
+                Ok(match format {
+                    Some(format) => Some(gpui::Image::from_bytes(format, data)),
+                    // An SVG, which few apps take, goes as pixels.
+                    None => as_png(&of, data, svg),
+                })
+            })
+            .await
         }
         .await;
         cx.update(|cx| match copied {
@@ -145,6 +156,22 @@ pub fn copy_picture(shown: &Shown, cx: &mut App) {
         });
     })
     .detach();
+}
+
+fn as_png(name: &str, data: Vec<u8>, svg: SvgRenderer) -> Option<gpui::Image> {
+    let drawn = read_picture(name, data, svg).ok()?;
+    let size = drawn.size(0);
+    let mut pixels = drawn.as_bytes(0)?.to_vec();
+    for pixel in pixels.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    let (width, height) = (size.width.0.cast_unsigned(), size.height.0.cast_unsigned());
+    let mut png = Cursor::new(Vec::new());
+    RgbaImage::from_raw(width, height, pixels)?
+        .write_to(&mut png, image::ImageFormat::Png)
+        .ok()?;
+    let png = png.into_inner();
+    Some(gpui::Image::from_bytes(gpui::ImageFormat::Png, png))
 }
 
 /// The viewer's width, which what it shows lays itself out by.
