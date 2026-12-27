@@ -70,7 +70,7 @@ enum Row {
 pub struct Conversation {
     talk: Talk,
     composer: Entity<Composer>,
-    on_board: bool,
+    pub(crate) on_board: bool,
     stage: Option<Entity<Stage>>,
     stream: Option<SharedString>,
     stream_scroll: ScrollHandle,
@@ -615,10 +615,6 @@ impl Conversation {
 
 impl Render for Conversation {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let failure = store::failure(&Key::Thread(self.talk.id.clone()), cx)
-            .filter(|_| self.rows.is_empty() && !self.talk.starts);
-        let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
-        let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
         let page = cx.palette().background_0;
         let progress = moving(
             "board-mode",
@@ -627,8 +623,7 @@ impl Render for Conversation {
             window,
             cx,
         );
-        let board = self.on_board.then(|| self.board(progress, window, cx));
-        v_flex()
+        let pane = v_flex()
             .id("conversation")
             .size_full()
             .relative()
@@ -636,61 +631,63 @@ impl Render for Conversation {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.composer
                     .update(cx, |composer, cx| composer.drop_paths(paths, cx));
-            }))
-            .children(board)
-            .when(!self.on_board, |pane| {
-                pane.child(
-                    div()
-                        .opacity(1. - progress)
-                        .relative()
-                        .flex_1()
-                        .min_h_0()
-                        .child(
-                            list(
-                                self.list.clone(),
-                                cx.processor(|this, index: usize, window, cx| {
-                                    this.row(index, window, cx)
-                                }),
-                            )
-                            .size_full(),
-                        )
-                        .when(empty && self.talk.main, |scroll| {
-                            scroll.child(
-                                div()
-                                    .absolute()
-                                    .top(px(HEAD_ROOM + 80.))
-                                    .left_0()
-                                    .right_0()
-                                    .text_center()
-                                    .child(muted(format!("Say hello to {}.", self.talk.name), cx)),
-                            )
-                        })
-                        .when_some(failure, |scroll, failure| {
-                            let key = Key::Thread(self.talk.id.clone());
-                            scroll.child(
-                                v_flex()
-                                    .absolute()
-                                    .top(px(HEAD_ROOM + 40.))
-                                    .left_0()
-                                    .right_0()
-                                    .items_center()
-                                    .child(crate::ui::failure(
-                                        "thread-retry",
-                                        failure,
-                                        move |_, cx| store::refresh(&key, cx),
-                                        cx,
-                                    )),
-                            )
-                        })
-                        // What goes by under the strip fades out below it.
-                        .child(fade(false, page, HEAD_ROOM, 0.7))
-                        .child(fade(true, page, 20., 0.))
-                        .children(self.to_newest(window, cx)),
+            }));
+        if self.on_board {
+            return pane.child(self.board(progress, window, cx));
+        }
+        let failure = store::failure(&Key::Thread(self.talk.id.clone()), cx)
+            .filter(|_| self.rows.is_empty() && !self.talk.starts);
+        let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
+        let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
+        pane.child(
+            div()
+                .opacity(1. - progress)
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    list(
+                        self.list.clone(),
+                        cx.processor(|this, index: usize, window, cx| this.row(index, window, cx)),
+                    )
+                    .size_full(),
                 )
-            })
-            .child(self.head(cx))
-            .children(self.finder(window, cx))
-            .children(self.notice(cx))
-            .child(self.composer.clone())
+                .when(empty && self.talk.main, |scroll| {
+                    scroll.child(
+                        div()
+                            .absolute()
+                            .top(px(HEAD_ROOM + 80.))
+                            .left_0()
+                            .right_0()
+                            .text_center()
+                            .child(muted(format!("Say hello to {}.", self.talk.name), cx)),
+                    )
+                })
+                .when_some(failure, |scroll, failure| {
+                    let key = Key::Thread(self.talk.id.clone());
+                    scroll.child(
+                        v_flex()
+                            .absolute()
+                            .top(px(HEAD_ROOM + 40.))
+                            .left_0()
+                            .right_0()
+                            .items_center()
+                            .child(crate::ui::failure(
+                                "thread-retry",
+                                failure,
+                                move |_, cx| store::refresh(&key, cx),
+                                cx,
+                            )),
+                    )
+                })
+                // What goes by under the strip fades out below it.
+                .child(fade(false, page, HEAD_ROOM, 0.7))
+                .child(fade(true, page, 20., 0.))
+                .children(self.to_newest(window, cx)),
+        )
+        .child(self.head(cx))
+        .children(self.finder(window, cx))
+        .children(self.notice(cx))
+        .child(self.composer.clone())
     }
 }

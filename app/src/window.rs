@@ -4,9 +4,9 @@
 
 use gpui::{
     AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, ExternalPaths,
-    FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, PlatformInput, Render, SharedString, Styled as _, Subscription,
-    Window, deferred, div, prelude::FluentBuilder as _, px, transparent_black,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton,
+    MouseMoveEvent, ParentElement as _, Pixels, PlatformInput, Render, SharedString, Styled as _,
+    Subscription, Window, deferred, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{TitleBar, WindowExt as _};
 
@@ -28,8 +28,7 @@ use crate::{
         ToggleDetails, ToggleSidebar, show,
     },
     sidebar::{Sidebar, order},
-    starting,
-    store::{self, Status},
+    starting, store,
     talk::{self, Talk},
     theme::{self, ActivePalette as _},
     ui::{IconName, icon_button, moving},
@@ -72,6 +71,8 @@ pub struct MainView {
     /// A page of a thread's in the details' place, which stays as it closes.
     beside: Option<(SharedString, Beside, Entity<pages::Panel>)>,
     pane: Option<(Pane, AnyView)>,
+    /// While a board fills the window, whether we put it in full screen.
+    board_fullscreen: Option<bool>,
     resizing: bool,
     /// The thread last seen, and its newest message then.
     seen: Option<(SharedString, Option<String>)>,
@@ -101,6 +102,9 @@ impl MainView {
                 theme::set(window.appearance(), cx);
             }),
             cx.observe_window_bounds(window, |_, window, cx| {
+                if window.is_fullscreen() {
+                    return;
+                }
                 let bounds = window.window_bounds().get_bounds();
                 let (at, size) = (bounds.origin, bounds.size);
                 keep(cx, |kept| {
@@ -115,6 +119,7 @@ impl MainView {
             details: None,
             beside: None,
             pane: None,
+            board_fullscreen: None,
             resizing: false,
             seen: None,
             _subscriptions: subscriptions,
@@ -160,6 +165,42 @@ impl MainView {
                 self.conversation = Some((talk.id.clone(), view.clone()));
                 view
             }
+        }
+    }
+
+    /// Follow the visible thread, including one restored at launch. Leave a
+    /// window that was already full screen alone when returning to chat.
+    fn board_mode(&mut self, board: bool, window: &mut Window) {
+        if board && self.board_fullscreen.is_none() {
+            self.resizing = false;
+            // Release the page's native web view, keeping its place in Nav.
+            self.beside = None;
+            self.details = None;
+            let enter = !window.is_fullscreen();
+            self.board_fullscreen = Some(enter);
+            if enter {
+                window.toggle_fullscreen();
+            }
+        } else if !board && self.board_fullscreen.take() == Some(true) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+    }
+
+    fn leave_board(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some((_, view)) = &self.conversation
+            && view.read(cx).on_board
+        {
+            view.update(cx, |view, cx| view.show_board(false, window, cx));
+            return true;
+        }
+        false
+    }
+
+    fn show_details(&self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.leave_board(window, cx) {
+            nav::open_details(tab, cx);
+        } else {
+            toggle_details(tab, cx);
         }
     }
 
@@ -277,16 +318,148 @@ impl Render for MainView {
                 )
                 .into_any_element();
         }
-        let Nav { pane, details, .. } = *nav(cx).read(cx);
-        let opened = nav(cx).read(cx).beside.clone();
+        let pane = nav(cx).read(cx).pane;
         let talk = talk::current(cx);
+        let page = match (pane, &talk) {
+            (Some(pane), _) => {
+                self.conversation = None;
+                Some(self.page(pane, window, cx))
+            }
+            (None, Some(talk)) => {
+                self.pane = None;
+                Some(self.conversation(talk, window, cx).into())
+            }
+            (None, None) => {
+                self.conversation = None;
+                None
+            }
+        };
+        let board = self
+            .conversation
+            .as_ref()
+            .is_some_and(|(_, view)| view.read(cx).on_board);
+        self.board_mode(board, window);
+        let composer = self
+            .conversation
+            .as_ref()
+            .map(|(_, view)| view.read(cx).composer().clone());
+        let root = root
+            .key_context("Multibot")
+            .track_focus(&self.focus)
+            .on_action(|_: &NewThread, _, cx| nav::new_thread(cx))
+            .on_action(|_: &Search, window, cx| search::toggle(window, cx))
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                if let Some((_, view)) = &this.conversation
+                    && !window.has_active_dialog(cx)
+                {
+                    view.update(cx, |view, cx| view.find(window, cx));
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| {
+                let board = this.leave_board(window, cx);
+                keep(cx, |kept| {
+                    kept.sidebar_hidden = !board && !kept.sidebar_hidden
+                });
+                cx.notify();
+            }))
+            .on_action({
+                let composer = composer.clone();
+                move |_: &FocusComposer, window, cx| {
+                    if let Some(composer) = &composer {
+                        composer.update(cx, |composer, cx| {
+                            composer
+                                .field
+                                .update(cx, |field, cx| field.focus(window, cx));
+                        });
+                    }
+                }
+            })
+            .on_action(move |_: &SendMessage, window, cx| {
+                if let Some(composer) = &composer {
+                    composer.update(cx, |composer, cx| composer.send(window, cx));
+                }
+            })
+            .on_action(|_: &PreviousThread, _, cx| Self::beside(-1, false, cx))
+            .on_action(|_: &NextThread, _, cx| Self::beside(1, false, cx))
+            .on_action(|_: &CycleThreads, _, cx| Self::beside(1, true, cx))
+            .on_action(|_: &CycleThreadsBack, _, cx| Self::beside(-1, true, cx))
+            .on_action(cx.listener(|this, _: &Back, window, cx| {
+                if !this.leave_board(window, cx) {
+                    let known = order(cx);
+                    revisit(true, |id| known.iter().any(|each| **each == *id), cx);
+                }
+            }))
+            .on_action(|_: &Forward, _, cx| {
+                let known = order(cx);
+                revisit(false, |id| known.iter().any(|each| **each == *id), cx);
+            })
+            .on_action(|OpenNth(place): &OpenNth, _, cx| {
+                if let Some(id) = order(cx).get(*place) {
+                    open_thread(id.clone(), cx);
+                }
+            })
+            .on_action(|_: &OpenLibrary, _, cx| open_pane(Pane::Library, cx))
+            .on_action(|_: &OpenPlugins, _, cx| open_pane(Pane::Plugins, cx))
+            .on_action(|_: &OpenSettings, _, cx| open_pane(Pane::Settings, cx))
+            .on_action(cx.listener(|this, _: &ToggleDetails, window, cx| {
+                this.show_details(None, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ThreadSettings, window, cx| {
+                this.show_details(Some(Tab::Settings), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CommentOnPage, _, cx| {
+                if let Some((.., page)) = &this.beside {
+                    page.update(cx, |page, cx| page.toggle_commenting(cx));
+                }
+            }))
+            .on_action(|_: &ShowShortcuts, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    show(window, cx);
+                }
+            })
+            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &Minimize, window, _| window.minimize_window());
+        // Above dialogs too, but never over a full-screen drawing surface.
+        let buttons = (!board || !window.is_fullscreen()).then(|| {
+            deferred(
+                div()
+                    .id("own-buttons")
+                    .absolute()
+                    .top_0()
+                    .right_0()
+                    .occlude()
+                    .child(TitleBar::new().h(STRIP).pl_0().bg(transparent_black())),
+            )
+            .with_priority(usize::MAX)
+        });
+        let notice = starting::notice(&status, cx);
+        if board {
+            return root
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                        && !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && !window.has_active_dialog(cx)
+                    {
+                        this.leave_board(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .children(page)
+                .children(buttons)
+                .children(notice)
+                .into_any_element();
+        }
+        let Nav { details, .. } = *nav(cx).read(cx);
+        let opened = nav(cx).read(cx).beside.clone();
+        let shown = talk.as_ref().filter(|_| pane.is_none());
         let hidden = kept(cx).sidebar_hidden;
         let width = kept(cx).sidebar_width;
         let pace = if self.resizing { 1 } else { 280 };
         let sidebar = moving("sidebar", if hidden { 0. } else { width }, pace, window, cx);
         let room = f32::from(window.viewport_size().width) - if hidden { 0. } else { width };
         let page_width = pages::width(room);
-        let shown = talk.as_ref().filter(|_| pane.is_none());
         let page_beside = shown.zip(opened);
         let shows = details && shown.is_some_and(|talk| !talk.starts);
         let beside = moving(
@@ -317,21 +490,11 @@ impl Render for MainView {
         {
             self.beside = None;
         }
-        let page = match (pane, &talk) {
-            (Some(pane), _) => {
-                self.conversation = None;
-                Some(self.page(pane, window, cx))
-            }
-            (None, Some(talk)) => {
-                self.pane = None;
-                let view = self.conversation(talk, window, cx);
-                let from = (toggle_at(window) + 38. - sidebar).max(12.);
-                let to = (own_buttons(window) + 8. - beside).max(11.);
-                view.update(cx, |view, _| view.strip = [from, to].map(px));
-                Some(view.into())
-            }
-            _ => None,
-        };
+        if let Some((_, view)) = &self.conversation {
+            let from = (toggle_at(window) + 38. - sidebar).max(12.);
+            let to = (own_buttons(window) + 8. - beside).max(11.);
+            view.update(cx, |view, _| view.strip = [from, to].map(px));
+        }
         let aside = match &talk {
             Some(talk) if beside > 0.5 && self.beside.is_none() => {
                 if self.details.as_ref().is_none_or(|(id, _)| *id != talk.id) {
@@ -352,78 +515,7 @@ impl Render for MainView {
         }
         let paged = self.beside.is_some();
         let aside_width = if paged { page_width } else { details::WIDTH };
-        let composer = self
-            .conversation
-            .as_ref()
-            .map(|(_, view)| view.read(cx).composer().clone());
-        root.key_context("Multibot")
-            .track_focus(&self.focus)
-            .on_action(|_: &NewThread, _, cx| nav::new_thread(cx))
-            .on_action(|_: &Search, window, cx| search::toggle(window, cx))
-            .on_action(cx.listener(|this, _: &Find, window, cx| {
-                if let Some((_, view)) = &this.conversation
-                    && !window.has_active_dialog(cx)
-                {
-                    view.update(cx, |view, cx| view.find(window, cx));
-                }
-            }))
-            .on_action(cx.listener(|_, _: &ToggleSidebar, _, cx| {
-                keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
-                cx.notify();
-            }))
-            .on_action({
-                let composer = composer.clone();
-                move |_: &FocusComposer, window, cx| {
-                    if let Some(composer) = &composer {
-                        composer.update(cx, |composer, cx| {
-                            composer
-                                .field
-                                .update(cx, |field, cx| field.focus(window, cx));
-                        });
-                    }
-                }
-            })
-            .on_action(move |_: &SendMessage, window, cx| {
-                if let Some(composer) = &composer {
-                    composer.update(cx, |composer, cx| composer.send(window, cx));
-                }
-            })
-            .on_action(|_: &PreviousThread, _, cx| Self::beside(-1, false, cx))
-            .on_action(|_: &NextThread, _, cx| Self::beside(1, false, cx))
-            .on_action(|_: &CycleThreads, _, cx| Self::beside(1, true, cx))
-            .on_action(|_: &CycleThreadsBack, _, cx| Self::beside(-1, true, cx))
-            .on_action(|_: &Back, _, cx| {
-                let known = order(cx);
-                revisit(true, |id| known.iter().any(|each| **each == *id), cx);
-            })
-            .on_action(|_: &Forward, _, cx| {
-                let known = order(cx);
-                revisit(false, |id| known.iter().any(|each| **each == *id), cx);
-            })
-            .on_action(|OpenNth(place): &OpenNth, _, cx| {
-                if let Some(id) = order(cx).get(*place) {
-                    open_thread(id.clone(), cx);
-                }
-            })
-            .on_action(|_: &OpenLibrary, _, cx| open_pane(Pane::Library, cx))
-            .on_action(|_: &OpenPlugins, _, cx| open_pane(Pane::Plugins, cx))
-            .on_action(|_: &OpenSettings, _, cx| open_pane(Pane::Settings, cx))
-            .on_action(|_: &ToggleDetails, _, cx| toggle_details(None, cx))
-            .on_action(|_: &ThreadSettings, _, cx| toggle_details(Some(Tab::Settings), cx))
-            .on_action(cx.listener(|this, _: &CommentOnPage, _, cx| {
-                if let Some((.., page)) = &this.beside {
-                    page.update(cx, |page, cx| page.toggle_commenting(cx));
-                }
-            }))
-            .on_action(|_: &ShowShortcuts, window, cx| {
-                if !window.has_active_dialog(cx) {
-                    show(window, cx);
-                }
-            })
-            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
-            .on_action(|_: &CloseWindow, window, _| window.remove_window())
-            .on_action(|_: &Minimize, window, _| window.minimize_window())
-            .on_mouse_move(cx.listener(Self::drag))
+        root.on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -484,19 +576,7 @@ impl Render for MainView {
                             })),
                     ),
             )
-            // Over dialogs too.
-            .child(
-                deferred(
-                    div()
-                        .id("own-buttons")
-                        .absolute()
-                        .top_0()
-                        .right_0()
-                        .occlude()
-                        .child(TitleBar::new().h(STRIP).pl_0().bg(transparent_black())),
-                )
-                .with_priority(usize::MAX),
-            )
+            .children(buttons)
             .child(
                 div()
                     .absolute()
@@ -522,9 +602,7 @@ impl Render for MainView {
                     ),
             )
             .when(!hidden, |root| root.child(self.resizer(sidebar, cx)))
-            .when(status != Status::Connected, |root| {
-                root.children(starting::notice(&status, cx))
-            })
+            .children(notice)
             .into_any_element()
     }
 }

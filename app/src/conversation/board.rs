@@ -5,19 +5,18 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{button::ButtonVariants as _, h_flex, v_flex};
 use multibot_client::protocol::Role;
 
 use super::Conversation;
 use crate::{
     kept::keep,
-    nav::go,
     sending, store,
     theme::ActivePalette as _,
     toast,
-    ui::{muted, quiet_button},
+    ui::{IconName, icon, muted, quiet_button},
     whiteboard::Stage,
-    window::STRIP,
+    window::toggle_at,
 };
 
 impl Conversation {
@@ -59,7 +58,7 @@ impl Conversation {
         }
     }
 
-    pub(super) fn show_board(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_board(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.on_board == on {
             return;
         }
@@ -73,10 +72,6 @@ impl Conversation {
         });
         if on {
             self.finding = false;
-            go(cx, |nav| {
-                nav.details = false;
-                nav.beside = None;
-            });
             if self.talk.starts {
                 self.start_board(window, cx);
             }
@@ -95,7 +90,8 @@ impl Conversation {
         cx.notify();
     }
 
-    /// The model's live text goes above the prompt, outside the drawing.
+    /// Only the canvas takes up space. The controls and the model's live
+    /// answer float above it and never become part of a board screenshot.
     pub(super) fn board(
         &mut self,
         opacity: f32,
@@ -105,24 +101,40 @@ impl Conversation {
         let talk = &self.talk;
         let thread = &talk.thread;
         let colors = cx.palette();
-        let page = v_flex()
-            .opacity(opacity)
-            .flex_1()
-            .min_h_0()
-            .pt(STRIP)
-            .px(px(12.))
-            .pb(px(10.))
-            .gap(px(8.));
-        if talk.starts {
-            return page
+        let page = div().opacity(opacity).relative().size_full();
+        let page = if talk.starts {
+            page.flex()
                 .items_center()
                 .justify_center()
-                .child(muted("Opening board…", cx));
-        }
-        let stage = self
-            .stage
-            .get_or_insert_with(|| cx.new(|cx| Stage::new(talk.id.clone(), window, cx)))
-            .clone();
+                .child(muted("Opening board…", cx))
+        } else {
+            let stage = self
+                .stage
+                .get_or_insert_with(|| cx.new(|cx| Stage::new(talk.id.clone(), window, cx)))
+                .clone();
+            page.child(stage)
+        };
+        let back = div()
+            .absolute()
+            .top(px(12.))
+            .left(px(toggle_at(window)))
+            .occlude()
+            .p(px(4.))
+            .rounded(px(11.))
+            .bg(colors.field)
+            .border_1()
+            .border_color(colors.field_border)
+            .shadow_md()
+            .child(
+                quiet_button("back-to-chat", "Chat")
+                    .ghost()
+                    .icon(icon(IconName::ChevronLeft))
+                    .h(px(28.))
+                    .rounded(px(7.))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.show_board(false, window, cx)),
+                    ),
+            );
         let error = thread
             .last
             .as_ref()
@@ -133,9 +145,20 @@ impl Conversation {
             .or(thread.board_text.as_deref())
             .filter(|text| !text.is_empty())
             .or(thread.working.as_deref());
-        page.child(div().flex_1().min_h_0().child(stage))
+        // Keep the zoom and undo controls reachable even in a small window.
+        let prompt = v_flex()
+            .absolute()
+            .bottom_0()
+            .left(px(224.))
+            .right(px(224.))
+            .gap(px(6.))
+            .children(
+                self.stage
+                    .as_ref()
+                    .map(|stage| stage.read(cx).measure_prompt()),
+            )
             .when(thread.waiting > 0 || thread.drafts > 0, |page| {
-                page.child(h_flex().justify_center().child(
+                page.child(h_flex().mx_auto().occlude().child(
                     quiet_button("review-chat", "Review in chat").on_click(
                         cx.listener(|this, _, window, cx| this.show_board(false, window, cx)),
                     ),
@@ -145,10 +168,14 @@ impl Conversation {
                 page.child(
                     div()
                         .id("board-answer")
+                        .occlude()
                         .w_full()
-                        .max_w(px(736.))
+                        .max_w(px(712.))
                         .mx_auto()
-                        .px(px(24.))
+                        .px(px(12.))
+                        .py(px(4.))
+                        .rounded(px(10.))
+                        .bg(colors.background_0)
                         .max_h(px(88.))
                         .overflow_y_scroll()
                         .track_scroll(&self.stream_scroll)
@@ -162,5 +189,14 @@ impl Conversation {
                         .child(text.to_owned()),
                 )
             })
+            .children(self.notice(cx).map(|notice| {
+                div()
+                    .mx_auto()
+                    .occlude()
+                    .bg(colors.background_0)
+                    .child(notice)
+            }))
+            .child(self.composer.clone());
+        page.child(back).child(prompt)
     }
 }

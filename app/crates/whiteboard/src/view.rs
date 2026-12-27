@@ -67,6 +67,8 @@ pub struct Whiteboard {
     bounds: Option<Bounds<Pixels>>,
     /// The last automatic fit. Panning or zooming by hand takes precedence.
     fitted: Option<View>,
+    /// Space to leave for controls when fitting the drawing.
+    bottom: f64,
     /// The pointer's place on the canvas, and what was held with it.
     pointer: Point,
     keys: Keys,
@@ -160,6 +162,7 @@ impl Whiteboard {
             settling: None,
             bounds: None,
             fitted: None,
+            bottom: 64.,
             pointer: [0., 0.],
             keys: Keys::default(),
             space: false,
@@ -181,10 +184,7 @@ impl Whiteboard {
         files: Vec<BoardFile>,
         cx: &mut Context<Self>,
     ) {
-        let follow = self.fitted == Some(self.editor.view)
-            && !self.editor.is_dragging()
-            && self.editor.writing.is_none()
-            && !self.editor.is_laying()
+        let follow = self.following()
             && elements.iter().any(|element| {
                 !element.is_deleted
                     && self
@@ -478,7 +478,12 @@ impl Whiteboard {
                     editor.select_all();
                 }
             }
-            Command::Escape => editor.escape(),
+            Command::Escape => {
+                if self.picker.take().is_none() && !editor.escape() {
+                    cx.propagate();
+                    return;
+                }
+            }
             Command::Typst => cx.emit(Document::default()),
             Command::Enter => {
                 if let Some(document) = editor.document(None) {
@@ -561,7 +566,7 @@ impl Whiteboard {
             Command::Zoom { closer } => editor.zoom_by(if closer { 0.1 } else { -0.1 }),
             Command::ZoomReset => editor.zoom_to(1.),
             Command::Fit { selected: false } => self.fit(),
-            Command::Fit { selected: true } => editor.zoom_to_fit(true),
+            Command::Fit { selected: true } => editor.zoom_to_fit(true, self.bottom),
             Command::Page(x, y) => {
                 let view = &mut editor.view;
                 for (axis, by) in [x, y].into_iter().enumerate() {
@@ -852,9 +857,29 @@ impl Whiteboard {
 
     // Painting.
 
+    fn following(&self) -> bool {
+        self.fitted == Some(self.editor.view)
+            && !self.editor.is_dragging()
+            && self.editor.writing.is_none()
+            && !self.editor.is_laying()
+    }
+
     fn fit(&mut self) {
-        self.editor.show_all();
+        self.editor.zoom_to_fit(false, self.bottom);
         self.fitted = Some(self.editor.view);
+    }
+
+    /// A prompt can grow as text streams in. Respect a manual pan or zoom.
+    pub fn set_bottom_inset(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        let bottom = (f64::from(height.as_f32()) + 12.).max(64.);
+        if self.bottom == bottom {
+            return;
+        }
+        self.bottom = bottom;
+        if self.following() {
+            self.fit();
+            cx.notify();
+        }
     }
 
     fn lay_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
@@ -862,7 +887,7 @@ impl Whiteboard {
             return;
         }
         let first = self.bounds.is_none();
-        let follow = first || self.fitted == Some(self.editor.view);
+        let follow = first || self.following();
         self.bounds = Some(bounds);
         self.editor.view.size = [
             f64::from(bounds.size.width.as_f32()),
@@ -871,7 +896,7 @@ impl Whiteboard {
         if first {
             self.pointer = self.center();
         }
-        if follow && !self.editor.is_dragging() && self.editor.writing.is_none() {
+        if follow {
             self.fit();
         }
         cx.notify();
@@ -994,7 +1019,6 @@ impl Render for Whiteboard {
             .relative()
             .size_full()
             .overflow_hidden()
-            .rounded(px(11.))
             .bg(background)
             .text_size(px(13.))
             .text_color(cx.theme().foreground)

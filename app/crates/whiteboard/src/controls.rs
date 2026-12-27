@@ -201,36 +201,25 @@ impl Whiteboard {
             self.opacity
                 .update(cx, |slider, cx| slider.set_value(opacity, window, cx));
         }
-        let top = h_flex()
+        let top = v_flex()
             .absolute()
             .top(px(12.))
             .left(px(12.))
             .right(px(12.))
             .gap(px(8.))
-            .items_start()
-            .justify_between()
-            .child(self.main_menu(cx))
+            .items_center()
             .child(
-                v_flex()
-                    .items_center()
+                h_flex()
                     .gap(px(8.))
-                    .child(self.toolbar(cx))
-                    .children(self.hint().map(|hint| {
-                        div()
-                            .text_size(px(12.))
-                            .text_color(cx.theme().muted_foreground)
-                            .child(hint)
-                    })),
+                    .child(self.main_menu(cx))
+                    .child(self.toolbar(cx)),
             )
-            // As wide as the menu, for the tools to be in the middle.
-            .child(div().w(px(SIDE + 10.)));
-        let bottom = h_flex()
-            .absolute()
-            .bottom(px(12.))
-            .left(px(12.))
-            .right(px(12.))
-            .gap(px(8.))
-            .child(div().flex_1().child(self.footer(cx)))
+            .children(self.hint().map(|hint| {
+                div()
+                    .text_size(px(12.))
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint)
+            }))
             .children(self.editor.is_out_of_view().then(|| {
                 floating(cx).child(
                     Button::new("back")
@@ -241,7 +230,14 @@ impl Whiteboard {
                         .text_size(px(12.))
                         .on_click(self.does(Command::Fit { selected: false }, cx)),
                 )
-            }))
+            }));
+        let bottom = h_flex()
+            .absolute()
+            .bottom(px(12.))
+            .left(px(12.))
+            .right(px(12.))
+            .gap(px(8.))
+            .child(div().flex_1().child(self.footer(cx)))
             .child(
                 h_flex()
                     .flex_1()
