@@ -2,9 +2,9 @@ import "@fontsource-variable/inter";
 import "../base.css";
 import "./open.css";
 
-// A link to a bot's chat, for where `multibots://` can't be clicked (webLink
-// in app/src/links.rs). What it carries, the bot and the text for its
-// message box, is after the #, which the browser keeps to itself, and this
+// A link to a thread, for where `multibots://` can't be clicked (`web_link`
+// in app/src/links.rs). What it carries, the thread and the text for
+// its message box, is after the #, which the browser keeps to itself, and this
 // page sends nowhere: it counts no visits.
 const opener = document.querySelector<HTMLAnchorElement>(".button")!;
 const quote = document.querySelector<HTMLElement>("blockquote")!;

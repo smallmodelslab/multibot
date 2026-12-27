@@ -587,7 +587,7 @@ impl Composer {
 
     fn stop_or_send(&self, cx: &mut Context<Self>) -> Button {
         let can_send = self.can_send(cx);
-        if self.working && !can_send {
+        if self.working && !can_send && !self.writing_down(cx) {
             return Button::new("stop")
                 .primary()
                 .icon(icon(IconName::Square).size(px(12.)))

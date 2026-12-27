@@ -3,7 +3,7 @@
 //! library, plugins and settings.
 
 use gpui::{
-    Action, AnyElement, App, AppContext as _, Context, Div, Entity, Focusable as _,
+    Action, AnyElement, App, AppContext as _, ClipboardItem, Context, Div, Entity, Focusable as _,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
     Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
     prelude::FluentBuilder as _, px,
@@ -22,8 +22,9 @@ use multibot_client::protocol::command;
 use serde_json::{Value, json};
 
 use crate::{
-    attention::{mark_unread, unread, waits},
+    attention::{mark_read, mark_unread, unread, waits},
     details::{join, new_team},
+    links::web_link,
     nav::{self, Pane, nav, open_details, open_pane, open_thread},
     search,
     settings::parts::feature_hold,
@@ -126,7 +127,7 @@ pub fn update(talk: &Talk, mut change: Value, cx: &mut App) {
 }
 
 /// What can be done with a thread, from its row or over its conversation.
-pub fn menu(talk: &Talk, menu: PopupMenu) -> PopupMenu {
+pub fn menu(talk: &Talk, menu: PopupMenu, cx: &App) -> PopupMenu {
     let pinned = talk.thread.pinned_at.is_some();
     let own = talk.team.is_none();
     let with = |run: fn(&Talk, &mut Window, &mut App)| {
@@ -159,15 +160,32 @@ pub fn menu(talk: &Talk, menu: PopupMenu) -> PopupMenu {
             )
         })
     };
-    let menu = menu.item(
-        PopupMenuItem::new("Mark as unread")
+    let news = unread(&talk.thread, cx);
+    let menu = menu
+        .item(
+            PopupMenuItem::new(if news {
+                "Mark as read"
+            } else {
+                "Mark as unread"
+            })
             .icon(menu_icon(IconName::MailOpen))
             .disabled(talk.thread.last.is_none())
             .on_click(with(|talk, _, cx| {
-                mark_unread(&talk.thread, cx);
+                if unread(&talk.thread, cx) {
+                    mark_read(&talk.thread, cx);
+                } else {
+                    mark_unread(&talk.thread, cx);
+                }
                 store::store(cx).update(cx, |_, cx| cx.notify());
             })),
-    );
+        )
+        .item(
+            PopupMenuItem::new("Copy link")
+                .icon(menu_icon(IconName::Link))
+                .on_click(with(|talk, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(web_link(&talk.id)));
+                })),
+        );
     if talk.main {
         menu.item(
             PopupMenuItem::new("Details")
@@ -314,8 +332,10 @@ impl Sidebar {
             .child(row)
             .context_menu({
                 let talk = talk.clone();
-                move |shown, _, _| menu(&talk, shown)
+                move |shown, _, cx| menu(&talk, shown, cx)
             })
+            // Or the row's hint shows over its menu.
+            .occlude(true)
             .into_any_element()
     }
 

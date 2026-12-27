@@ -386,7 +386,7 @@ impl Conversation {
             name.into_any_element()
         } else {
             let talk = talk.clone();
-            name.dropdown_menu(move |menu, _, _| sidebar::menu(&talk, menu))
+            name.dropdown_menu(move |menu, _, cx| sidebar::menu(&talk, menu, cx))
                 .into_any_element()
         };
         let place = nav(cx).read(cx);

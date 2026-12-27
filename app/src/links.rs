@@ -7,7 +7,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    nav::{Words, go, open_thread},
+    nav::{Words, go, nav, open_thread},
     store, talk, team,
     toast::{self, main_window},
 };
@@ -42,6 +42,12 @@ pub fn open(link: &str, cx: &mut App) {
     deliver(cx);
 }
 
+/// The same for a thread, as a page of the site's (`site/open`) that opens it
+/// here, for where the app's own can't be clicked.
+pub fn web_link(thread: &str) -> String {
+    format!("https://multibots.ca/open/#id={thread}")
+}
+
 /// Brings the window to the front, opened again once it was closed.
 pub fn show(cx: &mut App) {
     let Some(window) = main_window(cx) else {
@@ -68,8 +74,9 @@ fn deliver(cx: &mut App) {
             .map(|(_, value)| value.into_owned())
     };
     let to = said("id");
+    let last = nav(cx).read(cx).thread.clone();
     let known = store::threads(cx).is_some()
-        && (!to.as_deref().is_some_and(team::is_chat)
+        && (!to.as_deref().or(last.as_deref()).is_some_and(team::is_chat)
             || team::teams(cx).is_some()
             || store::failure(&team::key(), cx).is_some());
     if !known {

@@ -53,8 +53,8 @@ impl Global for Handle {}
 pub fn init(cx: &mut App) {
     let copies = cx.new(|_| Copies::default());
     cx.set_global(Handle(copies.clone()));
-    // What couldn't be brought is asked for again once other servers can be
-    // reached.
+    // What couldn't be brought is asked for again once other servers, or team
+    // bots, can be reached.
     let mut reached = HashSet::new();
     cx.observe(&store::store(cx), move |_, cx| {
         let now = reachable(cx);
@@ -80,12 +80,16 @@ pub fn copies(cx: &App) -> Entity<Copies> {
     cx.global::<Handle>().0.clone()
 }
 
-fn reachable(cx: &App) -> HashSet<String> {
+fn reachable(cx: &mut App) -> HashSet<String> {
+    let teams = team::teams(cx);
+    let here = teams.iter().flat_map(|teams| &**teams);
+    let here = here.filter(|team| !team.away);
     let state = store::state(cx).filter(|_| store::status(cx) == store::Status::Connected);
     let hosts = state.iter().flat_map(|state| &state.hosts);
     hosts
         .filter(|host| host.online)
         .map(|host| host.id.clone())
+        .chain(here.map(|team| team.chat.id.clone()))
         .collect()
 }
 

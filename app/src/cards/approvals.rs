@@ -217,6 +217,7 @@ impl Look for Approving {
                 })
                 .into_any_element();
         }
+        let deciding = this.deciding(cx).is_some();
         let answer = |choice: &'static str,
                       label: &'static str,
                       hint: Option<SharedString>,
@@ -224,7 +225,9 @@ impl Look for Approving {
             this.button(choice, label, cx, move |this, _, cx| {
                 this.decide(choice, None, cx);
             })
-            .when_some(hint, |button, hint| button.tooltip(hint))
+            .when_some(hint.filter(|_| !deciding), |button, hint| {
+                button.tooltip(hint)
+            })
             .held(hold.clone())
         };
         let allow = |label: &'static str, cx: &mut Context<CardView<Self>>| {
