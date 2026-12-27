@@ -2,7 +2,6 @@ import type {
   TemplateCard,
   TemplatesCommands,
 } from "../../shared/features/templates";
-import { templateLink } from "../../shared/templateLink";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 import { relay } from "../relay";
 import { hookId } from "../webhook";
@@ -94,7 +93,12 @@ export const templates = defineFeature<TemplatesCommands>({
     },
     shared: async (_input, { threadId, host }) => {
       const { secret, shared } = await keptOf(host, threadId!);
-      return secret && shared ? { link: templateLink(hookId(secret)) } : null;
+      if (!secret || !shared) return null;
+      // The page on multibots.ca (site/template.ts), or its development site.
+      const site = (
+        process.env.MULTIBOTS_SITE ?? "https://multibots.ca"
+      ).replace(/\/+$/, "");
+      return { link: `${site}/bots/${hookId(secret)}` };
     },
   },
   cards: {

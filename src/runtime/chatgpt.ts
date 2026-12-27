@@ -1,3 +1,5 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import type { AccountState } from "@wrkrsh/multibots-runtime";
 import {
   chatgptModel,
@@ -14,55 +16,31 @@ import {
   type ChatgptModel,
   type Tokens,
 } from "./codex";
+import { writeQueue } from "./queue";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 import { startVoiceCall } from "./voice";
 
 // The model threads run on where the account offers it; else its best.
 const preferred = "gpt-6.3-astra";
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((done) => {
-    if (signal.aborted) return done();
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      done();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      done();
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
-
 // This computer's ChatGPT sign-in, which its threads run on. It stays on this
 // computer: another computer signs in for itself, since a refresh token works
 // once and two holders would sign each other out. What a sign-in, refresh or
 // model list brings back counts only if the user has not since signed out or in
-// again (`session`), and a code being fetched only if no sign-in began or was
-// cancelled since (`attempt`).
+// again (session), and a pending sign-in only until it is aborted.
 export class Chatgpt {
   private tokens: Tokens | null = null;
   private session = 0;
-  private attempt = 0;
   private pending: { code: string; url: string } | null = null;
   private active: AbortController | null = null;
   private refreshing: Promise<Tokens> | null = null;
   private models: ChatgptModel[] | null = null;
-  private disk = Promise.resolve();
+  private readonly queue = writeQueue();
 
   constructor(
     private readonly file: string,
     private readonly onChange: () => void,
   ) {}
-
-  private queue<T>(run: () => Promise<T>): Promise<T> {
-    const next = this.disk.then(run, run);
-    this.disk = next.then(
-      () => {},
-      () => {},
-    );
-    return next;
-  }
 
   private async restoreDisk() {
     if (this.tokens) await writeSealed(this.file, this.tokens).catch(() => {});
@@ -77,7 +55,7 @@ export class Chatgpt {
     return {
       email: this.tokens?.email ?? null,
       signedIn: Boolean(this.tokens),
-      pending: this.pending ? { ...this.pending } : null,
+      pending: this.pending,
     };
   }
 
@@ -87,7 +65,6 @@ export class Chatgpt {
     this.active?.abort();
     this.active = null;
     this.pending = null;
-    this.attempt += 1;
     if (hadPending) this.onChange();
   }
 
@@ -96,17 +73,16 @@ export class Chatgpt {
   async signIn() {
     this.active?.abort();
     this.pending = null;
-    const attempt = (this.attempt += 1);
     const stop = new AbortController();
     this.active = stop;
     let login: Awaited<ReturnType<typeof startLogin>>;
     try {
       login = await startLogin(stop.signal);
     } catch (error) {
-      if (attempt !== this.attempt || stop.signal.aborted) return;
+      if (stop.signal.aborted) return;
       throw error;
     }
-    if (attempt !== this.attempt || stop.signal.aborted) return;
+    if (stop.signal.aborted) return;
     this.pending = { code: login.userCode, url: verificationUri };
     this.onChange();
     const until = Date.now() + loginMs;
@@ -116,26 +92,26 @@ export class Chatgpt {
           Math.max(0, login.intervalSeconds) * 1000,
           until - Date.now(),
         );
-        await sleep(waitMs, stop.signal);
+        await delay(waitMs, undefined, { signal: stop.signal }).catch(() => {});
         if (stop.signal.aborted) return;
         let tokens: Tokens | null;
         try {
           tokens = await pollLogin(login, stop.signal);
         } catch (error) {
-          if (attempt !== this.attempt || stop.signal.aborted) return;
+          if (stop.signal.aborted) return;
           throw error;
         }
         if (stop.signal.aborted) return;
         if (!tokens) continue;
         await this.queue(async () => {
-          if (attempt !== this.attempt || stop.signal.aborted) return;
+          if (stop.signal.aborted) return;
           try {
             await writeSealed(this.file, tokens);
           } catch (error) {
-            if (attempt !== this.attempt || stop.signal.aborted) return;
+            if (stop.signal.aborted) return;
             throw error;
           }
-          if (attempt !== this.attempt || stop.signal.aborted) {
+          if (stop.signal.aborted) {
             await this.restoreDisk();
             return;
           }
@@ -148,7 +124,7 @@ export class Chatgpt {
       }
       if (!stop.signal.aborted) throw new Error("The ChatGPT code expired.");
     } finally {
-      if (attempt === this.attempt) {
+      if (!stop.signal.aborted) {
         this.pending = null;
         this.active = null;
       }

@@ -13,6 +13,7 @@ import {
   type Result,
 } from "../../shared/features/library";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
+import { plain } from "../entities";
 import { tooMuch } from "../route";
 
 // The library and results: the files a thread sends and the user sends it, read
@@ -61,23 +62,7 @@ type Pins = { [id: string]: { at: number; pinned: boolean } };
 // passes over it once.
 const linkWithin = 5000;
 const pageStart = 512 * 1024;
-const entities: { [name: string]: string } = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  nbsp: " ",
-  quot: '"',
-};
-const decoded = (text: string) =>
-  text
-    .replace(/&(?:#(\d+)|#x([\da-f]+)|(\w+));/gi, (whole, dec, hex, name) => {
-      if (name) return entities[(name as string).toLowerCase()] ?? whole;
-      const code = dec ? Number(dec) : Number.parseInt(hex as string, 16);
-      return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-    })
-    .replace(/\s+/g, " ")
-    .trim();
+const decoded = (text: string) => plain(text).replace(/\s+/g, " ").trim();
 const linkPreview = (page: string, url: string): LinkPreview => {
   const metas = new Map<string, string>();
   for (const [tag] of page.matchAll(/<meta\s[^<>]*>/gi)) {

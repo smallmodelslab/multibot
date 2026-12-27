@@ -207,7 +207,6 @@ export const startRelay = async () => {
       await stop();
       running = await start();
     },
-    said: () => said,
     stop: async () => {
       anthropic.close();
       e2b.close();

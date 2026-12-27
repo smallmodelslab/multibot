@@ -1,3 +1,5 @@
+import { plain } from "../../entities";
+
 // What a web page reads as, in lines of text, without opening it in a
 // browser: what its scripts add later is not there.
 
@@ -28,7 +30,6 @@ const unseen = new Set([
 // Calls `act` where an element ends: at once for one that closes itself, as
 // “<path/>” in an icon does.
 const atEnd = (element: Element, act: () => void) => {
-  if (alone.has(element.tagName.toLowerCase())) return act();
   try {
     element.onEndTag(act);
   } catch {
@@ -42,32 +43,7 @@ const inline = new Set(
     " ",
   ),
 );
-const alone = new Set(
-  "area base br col embed hr img input link meta param source track wbr".split(
-    " ",
-  ),
-);
 
-const entities: { [name: string]: string } = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  hellip: "…",
-  lt: "<",
-  mdash: "—",
-  middot: "·",
-  nbsp: " ",
-  ndash: "–",
-  quot: '"',
-};
-const plain = (text: string) =>
-  text.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (whole, name: string) => {
-    if (!name.startsWith("#")) return entities[name.toLowerCase()] ?? whole;
-    const code = /^#x/i.test(name)
-      ? parseInt(name.slice(2), 16)
-      : Number(name.slice(1));
-    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
-  });
 const linesOf = (text: string) =>
   text
     .split("\n")

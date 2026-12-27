@@ -90,7 +90,6 @@ test("what is remembered in one thread is known in every other", async () => {
         { kind: "rule", text: "Ask before any email." },
         {
           day: "2025-11-03",
-          id: null,
           kind: "log",
           text: "Bought the 2-day pass.",
         },

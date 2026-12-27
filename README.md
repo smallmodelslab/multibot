@@ -817,8 +817,8 @@ export const notes = defineFeature<NotesCommands>({
   page, and waits for nothing. One that shows what the user did themselves is
   `known`, and doesn't mark the thread unread.
 - **Voice**: `host.voice` writes down what the user says and reads out the bot's
-  words in its voice, on the models this server's voice chats have; `hears` and
-  `speaks` say whether it can. `voiceChat` hears of each voice chat that ended,
+  words in its voice, using this server's voice models. `speaks` says whether it can
+  read aloud. `voiceChat` hears of each voice chat that ended,
   with what was said in it.
 - **A tool the bot already has**, its own or an app's, is stood in for by
   `wrap(tools, run)`, given every tool of the run and answering with those it

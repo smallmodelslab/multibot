@@ -2,6 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 
 import { framePolicy, frameSandbox } from "../../src/shared/frame";
 import type { Env } from "./env";
+import { readBody, refused } from "./http";
 
 // The pages users share from Multibot (src/runtime/features/pages.ts): each
 // a bot's own HTML, whole in one document, that anyone with its link may
@@ -20,7 +21,7 @@ import type { Env } from "./env";
 //                      (src/shared/frame.ts).
 
 // The largest document a page may be, its images in it.
-export const pageLimit = 16 * 1024 * 1024;
+const pageLimit = 16 * 1024 * 1024;
 
 // In a browser, which lets no script open a tab of its own accord, the page's
 // links open in one, and it may print itself.
@@ -140,15 +141,11 @@ const shell = (status: number, title: string, body: string, code = "") => {
 const gone = () =>
   shell(404, "Page not found", "<main>This page isn’t shared.</main>");
 
-// A request about a page, of this id; `secret` is the one it shows, checked to
-// be the page's, if it shows any.
 export const answerPage = async (
   request: Request,
   env: Env,
   id: string,
   view: boolean,
-  secret: boolean,
-  readBody: (limit: number) => Promise<string | null>,
 ): Promise<Response> => {
   const page = env.PAGES.getByName(id);
   const url = new URL(request.url);
@@ -178,15 +175,13 @@ export const answerPage = async (
   }
   if (view || !["DELETE", "PUT"].includes(request.method))
     return new Response(null, { status: 405 });
-  if (!secret) return new Response(null, { status: 401 });
-  const from = request.headers.get("cf-connecting-ip") ?? "";
-  if (!(await env.COMPUTERS.limit({ key: from })).success)
-    return new Response(null, { status: 429 });
+  const refusal = await refused(request, env, id);
+  if (refusal) return refusal;
   if (request.method === "DELETE") {
     await page.forget();
     return new Response(null, { status: 204 });
   }
-  const body = await readBody(pageLimit);
+  const body = await readBody(request, pageLimit);
   if (body === null) return new Response(null, { status: 413 });
   let shared: { html?: unknown; title?: unknown } = {};
   try {

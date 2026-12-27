@@ -1,4 +1,4 @@
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { FlatList, Pressable, Text, View } from "react-native";
 import {
@@ -96,7 +96,6 @@ export default function Conversation() {
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
-      <Stack.Screen options={{ headerShown: false }} />
       <FlatList
         contentContainerStyle={{
           paddingBottom: top + topBarHeight,

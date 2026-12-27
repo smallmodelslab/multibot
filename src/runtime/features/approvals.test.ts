@@ -11,6 +11,8 @@ import type {
   ApprovalSettings,
 } from "../../shared/features/approvals";
 import {
+  pair,
+  until,
   thread,
   folder,
   noPlugins,
@@ -275,8 +277,7 @@ test("what the user allowed is done once, though the server stops while it runs"
           messageId: id,
           type: "card.decide",
         });
-    for (let tries = 0; commands.length < 2 && tries < 400; tries += 1)
-      await new Promise((wait) => setTimeout(wait, 5));
+    await until(() => commands.length >= 2);
     await one.threads.close();
     const again = await started(
       server({ asked, dir, says: ["I'll look whether it went out."] }),
@@ -345,8 +346,6 @@ test("another message closes what a chat asked, but not what it allowed or a run
 });
 
 test("a run goes on where it asked, though the bot runs elsewhere meanwhile", async () => {
-  const dirs = [await folder(), await folder()];
-  const all = new Map<string, Server>();
   const ranOn: string[] = [];
   let free = () => {};
   const busy = new Promise<void>((done) => (free = done));
@@ -354,25 +353,15 @@ test("a run goes on where it asked, though the bot runs elsewhere meanwhile", as
     [run("rm -r March"), says(asks), "Gone."],
     [run("ls"), "Here."],
   ];
-  for (const [index, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        dir: dirs[index]!,
-        hostId,
-        others: () => new Map([...all].filter(([id]) => id !== hostId)),
-        says: said[index]!,
-        shell: async (command) => {
-          ranOn.push(`${hostId}: ${command}`);
-          if (command === "ls") await busy;
-          return { exitCode: 0, output: "" };
-        },
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, close, all } = await pair((hostId, index) => ({
+    says: said[index]!,
+    shell: async (command) => {
+      ranOn.push(`${hostId}: ${command}`);
+      if (command === "ls") await busy;
+      return { exitCode: 0, output: "" };
+    },
+  }));
   try {
-    await started(one);
-    await started(two);
     const { id: threadId } = await one.threads.handle(thread("Ada"));
     const to = (id: string) =>
       all.get(one.threads.writer(threadId))!.threads.handle({
@@ -396,8 +385,7 @@ test("a run goes on where it asked, though the bot runs elsewhere meanwhile", as
       type: "thread.send",
       uploads: [],
     });
-    for (let tries = 0; !ranOn.length && tries < 400; tries += 1)
-      await new Promise((wait) => setTimeout(wait, 5));
+    await until(() => ranOn.length > 0);
     assert.deepEqual(ranOn, ["two: ls"]);
     const { threads } = all.get(one.threads.writer(threadId))!;
     await threads.handle({ threadId, runsOn: null, type: "thread.update" });
@@ -412,9 +400,7 @@ test("a run goes on where it asked, though the bot runs elsewhere meanwhile", as
     await rested(one, threadId, 3);
     assert.deepEqual(ranOn, ["two: ls", "one: rm -r March"]);
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 
@@ -651,46 +637,28 @@ test("a computer's own setting comes before the review, and stands without it", 
 });
 
 test("rules made on two servers apart come together, and one deleted stays so", async () => {
-  const dirs = [await folder(), await folder()];
-  let linked = true;
-  const all = new Map<string, Server>();
-  for (const [index, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        dir: dirs[index]!,
-        hostId,
-        others: () =>
-          new Map(linked ? [...all].filter(([id]) => id !== hostId) : []),
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, two, close, link } = await pair();
   const texts = async (on: Server) =>
     ((await ask(on, "settings", null)) as ApprovalSettings).rules
       .map(({ text }) => text)
       .toSorted();
   try {
-    await started(one);
-    await started(two);
     await ask(one, "saveRule", { ask: true, id: "a", text: "Send email" });
     assert.deepEqual(await texts(two), ["Send email"]);
-    linked = false;
+    link.on = false;
     await ask(one, "deleteRule", { id: "a" });
     await ask(two, "saveRule", { ask: false, id: "b", text: "Run tests" });
-    linked = true;
+    link.on = true;
     await one.replica.meet("two");
     await two.replica.meet("one");
-    for (let tries = 0; tries < 400; tries += 1) {
+    await until(async () => {
       const both = [await texts(one), await texts(two)];
-      if (both.every((each) => each.join() === "Run tests")) break;
-      await new Promise((wait) => setTimeout(wait, 5));
-    }
+      return both.every((each) => each.join() === "Run tests");
+    });
     assert.deepEqual(await texts(one), ["Run tests"]);
     assert.deepEqual(await texts(two), ["Run tests"]);
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 

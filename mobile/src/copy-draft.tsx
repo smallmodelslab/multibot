@@ -1,9 +1,8 @@
-import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
 import type { CopyDraft } from "../../src/shared/features/drafts";
-import { showError } from "./actions";
+import { useCopy } from "./actions";
 import { colors, Icon } from "./ui";
 
 export const CopyDraftCard = ({
@@ -15,7 +14,7 @@ export const CopyDraftCard = ({
 }) => {
   const [text, setText] = useState(draft.body);
   const [editing, setEditing] = useState(false);
-  const [copied, setCopied] = useState<string | null>(null);
+  const { copied, copy } = useCopy(text);
   const body = { color: colors.label, fontSize: 17, lineHeight: 22 };
   return (
     <View
@@ -54,17 +53,9 @@ export const CopyDraftCard = ({
             {editing ? "Done" : "Edit"}
           </Text>
         </Pressable>
-        <Pressable
-          hitSlop={8}
-          onPress={() =>
-            Clipboard.setStringAsync(text).then(
-              () => setCopied(text),
-              showError,
-            )
-          }
-        >
+        <Pressable hitSlop={8} onPress={copy}>
           <Text style={{ ...body, color: colors.blue, fontWeight: "600" }}>
-            {copied === text ? "Copied" : "Copy"}
+            {copied ? "Copied" : "Copy"}
           </Text>
         </Pressable>
       </View>

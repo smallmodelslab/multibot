@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import type { VoiceSettings } from "@wrkrsh/multibots-runtime";
+import type { Clip } from "../shared/features/voice";
 import type { VoiceTurn } from "../shared/voice";
 import type { Chatgpt } from "./chatgpt";
 import { codex, headers, type Tokens } from "./codex";
-import { inOrder } from "./fallback";
+import { inOrder, messageOf } from "./fallback";
 import type { OwnModels, OwnVoice, SpeechModel } from "./ownModels";
 import { speechChars, synthesize, transcribe } from "./ownServer";
 
@@ -32,8 +33,6 @@ const Socket = WebSocket as unknown as new (
   url: string,
   init: { headers: Record<string, string> },
 ) => WebSocket;
-
-export type Clip = { audio: string; type: string };
 
 export type VoiceCall = {
   id: string;
@@ -405,9 +404,7 @@ export const startOwnVoiceCall = (
             // once when the window has all that was said before.
             ending = true;
             if (!clips.length) close();
-            options.onError(
-              error instanceof Error ? error.message : String(error),
-            );
+            options.onError(messageOf(error));
             return null;
           });
           if (!spoken || closed) return;

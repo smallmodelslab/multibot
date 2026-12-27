@@ -14,6 +14,8 @@ import {
   type Called,
   type Went,
 } from "../connectors/connectors";
+import { bare } from "../connectors/names";
+import { replOutput } from "../tools";
 import { catalog } from "../connectors/catalog";
 import { localHost } from "../oauth";
 import { sentCall } from "../connectors/messages";
@@ -163,9 +165,6 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
   harmless: { connect_app: true },
   merge: mergeSaved,
   name: "connectors",
-  // What starts routines when it happens in an app, such as mail that came,
-  // goes here: a kind in `triggers` for each, and `host.fire` from a `start`
-  // that listens to the app or a `tick` that asks it, by `Connectors.call`.
   // A routine's watch (./triggers/watch.ts) can't ask with run_code, which
   // may change things.
   prompt: async ({ host }) => {
@@ -225,8 +224,6 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           )
             return "Use an HTTPS MCP domain without credentials, query or fragment. For local servers or private settings use Plugins.";
           const all = await at.list();
-          const bare = (text: string) =>
-            text.toLowerCase().replace(/[^a-z0-9]/g, "");
           const known =
             endpoint && catalog.find((each) => each.url === endpoint.href);
           const found = endpoint
@@ -317,8 +314,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
       run_code: tool({
         description: `Runs JavaScript that uses the apps the user connected. Each is an object, such as \`const pages = await notion.search("launch plan")\`: a method takes an object of its fields, or its main one alone, and answers data. \`await help(notion)\` lists an app's methods and \`await help(notion.search)\` says what one takes: ask before you use one for the first time. Top-level await; variables last until your run ends, so keep what is long in one and print the part you need. The last value is printed, and console.log adds to it. wait(ms) waits; run things at once with Promise.all. There is no fetch, no files and no import here. A method that sends someone a message, such as an email, does not send it: the user is shown it as a draft in this conversation to review, change and send, and it answers the draft's id. If they turned drafts off for you, it goes out at once, so then call it only when they asked you to send. To write a draft again in place of one still waiting, add \`replaces_draft\`, its id, to the method's fields.${programs.length ? " `in` names a program to run the code in instead, with the objects it has instead of these; most stop a cell after two minutes." : ""}`,
         execute: async (input, { abortSignal }) => {
-          // A routine's watch asks with what the bot gave it, defaults left out.
-          const { code, timeoutSeconds = 120 } = input;
+          const { code, timeoutSeconds } = input;
           const place = (input as { in?: string }).in;
           const ms = timeoutSeconds * 1000;
           if (place === undefined) {
@@ -333,23 +329,12 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           code: z.string().min(1),
           ...(programs.length
             ? {
-                in: z.enum(programs.map(({ id }) => id) as [string]).optional(),
+                in: z.enum(programs.map(({ id }) => id)).optional(),
               }
             : {}),
           timeoutSeconds: z.number().int().min(1).max(mostSeconds).default(120),
         }),
-        toModelOutput: ({ output }) => ({
-          type: "content",
-          value: output.content.map((part) =>
-            part.type === "image"
-              ? {
-                  data: { data: part.data, type: "data" as const },
-                  mediaType: part.mimeType,
-                  type: "file" as const,
-                }
-              : { text: part.text, type: "text" as const },
-          ),
-        }),
+        toModelOutput: ({ output }) => replOutput(output),
       }),
     };
   },

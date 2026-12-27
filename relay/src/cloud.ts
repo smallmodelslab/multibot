@@ -8,7 +8,11 @@ import {
   type RunsOn,
 } from "@wrkrsh/multibots-runtime";
 import { Threads } from "../../src/runtime/threads";
-import { checkKey, claudeModel } from "../../src/runtime/claude";
+import {
+  checkKey,
+  claudeModel,
+  claudeModelName,
+} from "../../src/runtime/claude";
 import { features } from "../../src/runtime/features/index";
 import {
   largestFile,
@@ -148,7 +152,7 @@ export class Cloud extends DurableObject<Env> {
       cloud: true,
       id: place.id,
       largest,
-      model: "Claude Opus 5.5",
+      model: claudeModelName,
       name,
       os: "Cloud",
       protocol,
@@ -315,7 +319,6 @@ export class Cloud extends DurableObject<Env> {
     return this.server !== null;
   }
 
-  // A computer's request, its path from "/openbots" on.
   // Whether a request is the user's: signed with their pairing code, for this
   // cloud, just now. Gives its signature.
   signed(request: Parameters<typeof verify>[2]) {
@@ -324,6 +327,7 @@ export class Cloud extends DurableObject<Env> {
     return verify(setup.code, place.address, request);
   }
 
+  // A computer's request, its path from "/openbots" on.
   override async fetch(request: Request) {
     const { server } = this;
     if (!server) return new Response(null, { status: goneStatus });
@@ -453,12 +457,16 @@ export class Cloud extends DurableObject<Env> {
       await this.open(place, setup);
       this.tell({ host: this.server.self() });
       for (const [threadId, runsOn] of pinned)
-        await runOn(threadId, runsOn).catch(() => {});
+        await runOn(threadId, runsOn).catch((failure: unknown) => {
+          console.error(
+            "Could not restore a thread's server.",
+            messageOf(failure),
+          );
+        });
       throw error;
     }
     this.server = null;
     this.leaving = false;
-    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     for (const { socket } of this.links.values())
       socket.close(1000, "Multibot Cloud was turned off.");

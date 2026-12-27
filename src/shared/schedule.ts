@@ -45,19 +45,21 @@ const offsetAt = (at: number, timeZone: string) => {
 // from before it, then after it. A repeated time is the first; a skipped one
 // is read with the offset from before, which puts it later by the jump.
 const zonedMoment = (
-  date: { year: number; month: number; day: number },
+  date: Date,
   hour: number,
   minute: number,
   timeZone: string,
 ) => {
-  const asUtc = Date.UTC(date.year, date.month - 1, date.day, hour, minute);
+  const asUtc = new Date(date).setUTCHours(hour, minute);
   const day = 24 * 60 * 60 * 1000;
   const before = asUtc - offsetAt(asUtc - day, timeZone);
   const after = asUtc - offsetAt(asUtc + day, timeZone);
   const shows = (at: number) => {
     const shown = wallClock(at, timeZone);
     return (
-      shown.day === date.day && shown.hour === hour && shown.minute === minute
+      shown.day === date.getUTCDate() &&
+      shown.hour === hour &&
+      shown.minute === minute
     );
   };
   return shows(before) || !shows(after) ? before : after;
@@ -111,11 +113,7 @@ export const nextRun = (schedule: Schedule, after: number): number | null => {
     );
     if (!schedule.days.includes(day.getUTCDay())) continue;
     const at = zonedMoment(
-      {
-        day: day.getUTCDate(),
-        month: day.getUTCMonth() + 1,
-        year: day.getUTCFullYear(),
-      },
+      day,
       schedule.hour,
       schedule.minute,
       schedule.timeZone,
@@ -138,7 +136,14 @@ const dayNames = [
 const sameDays = (days: number[], others: number[]) =>
   days.length === others.length && days.every((day, i) => day === others[i]);
 
-const listed = (names: string[]) =>
+export const intervalText = (minutes: number) =>
+  minutes % 60
+    ? `${minutes} min`
+    : minutes === 60
+      ? "hour"
+      : `${minutes / 60} hours`;
+
+export const listed = (names: string[]) =>
   names.length > 1
     ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
     : (names[0] ?? "");
@@ -203,12 +208,6 @@ export const describeSchedule = (
     .filter(Boolean)
     .join(" ")
     .replace(/^(Every|Weekdays|Weekends)/, (word) => word.toLowerCase());
-  const { minutes } = schedule;
-  const every =
-    minutes === 60
-      ? "Every hour"
-      : minutes % 60 === 0
-        ? `Every ${minutes / 60} hours`
-        : `Every ${minutes} min`;
+  const every = `Every ${intervalText(schedule.minutes)}`;
   return when ? `${every}, ${when}` : every;
 };

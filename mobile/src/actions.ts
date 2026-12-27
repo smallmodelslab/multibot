@@ -1,3 +1,5 @@
+import * as Clipboard from "expo-clipboard";
+import { useState } from "react";
 import { Alert } from "react-native";
 
 import type { Team } from "../../src/shared/features/team";
@@ -14,6 +16,14 @@ import {
 
 export const showError = (error: unknown) =>
   Alert.alert("Something went wrong", messageOf(error));
+
+// Show the copied state only while the text still matches.
+export const useCopy = (text: string) => {
+  const [copied, setCopied] = useState<string | null>(null);
+  const copy = () =>
+    Clipboard.setStringAsync(text).then(() => setCopied(text), showError);
+  return { copied: copied === text, copy };
+};
 
 // Shows a change at once, ahead of the computer; if the computer refuses
 // it, says why and reads what it has again.

@@ -41,13 +41,11 @@ const json = async (response: Response, what: string) => {
   return (await response.json()) as Record<string, unknown>;
 };
 
-const claims = (jwt: string) => {
-  const payload = jwt.split(".")[1] ?? "";
-  const padded = payload.replaceAll("-", "+").replaceAll("_", "/");
-  return JSON.parse(
-    atob(padded + "=".repeat((4 - (padded.length % 4)) % 4)),
-  ) as Record<string, unknown>;
-};
+export const tokenPayload = (token: string | null) =>
+  Buffer.from(token?.split(".")[1] ?? "", "base64url").toString();
+
+const claims = (jwt: string) =>
+  JSON.parse(tokenPayload(jwt)) as Record<string, unknown>;
 
 // The access token says when it expires. A refresh that sends no new
 // refresh token leaves the one it was given good.
@@ -246,7 +244,8 @@ export const listModels = async (
 };
 
 // Codex's errors arrive in its stream as { type: "error", error } or a
-// failed response, which the provider passes on only as raw chunks.
+// failed response. Read the raw event for the message before the provider
+// turns it into a plain object or a validation error.
 const codexError = (raw: unknown) => {
   const event = raw as {
     error?: { message?: string };
@@ -278,6 +277,16 @@ const runnable = (schema: unknown): unknown =>
         )
       : schema;
 
+export const grokPart = (part: {
+  type: string;
+  providerExecuted?: boolean;
+  providerOptions?: Record<string, unknown>;
+}) =>
+  (part.type === "reasoning" ||
+    part.type === "tool-result" ||
+    (part.type === "tool-call" && part.providerExecuted)) &&
+  part.providerOptions?.grok;
+
 // Codex only streams ("Stream must be set to true"): a call for one whole
 // answer streams it and puts it together. Its raw chunks are read for its
 // errors and not passed on. It takes the system prompt as instructions.
@@ -290,15 +299,7 @@ const codexStream: LanguageModelMiddleware = {
       if (message.role !== "assistant") return [message];
       // Drop Grok-emitted encrypted reasoning and provider-executed tool parts
       // so fallback never sends them to OpenAI.
-      const content = message.content.filter(
-        (part) =>
-          !(
-            (part.type === "reasoning" ||
-              part.type === "tool-result" ||
-              (part.type === "tool-call" && part.providerExecuted)) &&
-            part.providerOptions?.grok
-          ),
-      );
+      const content = message.content.filter((part) => !grokPart(part));
       return content.length ? [{ ...message, content }] : [];
     }),
     providerOptions: {
@@ -328,23 +329,6 @@ const codexStream: LanguageModelMiddleware = {
         : tool,
     ),
   }),
-  wrapStream: async ({ doStream }) => {
-    const { stream, ...rest } = await doStream();
-    return {
-      ...rest,
-      stream: stream.pipeThrough(
-        new TransformStream({
-          transform: (part, controller) => {
-            if (part.type !== "raw") controller.enqueue(part);
-            else {
-              const error = codexError(part.rawValue);
-              if (error) controller.enqueue({ error, type: "error" });
-            }
-          },
-        }),
-      ),
-    };
-  },
   wrapGenerate: ({ model, params }) =>
     streamed(
       "ChatGPT",
@@ -386,10 +370,7 @@ export const chatgptModel = (
       fetch: (async (input, init) => {
         init?.signal?.throwIfAborted();
         const current = await getTokens();
-        const merged = new Headers(
-          init?.headers ??
-            (input instanceof Request ? input.headers : undefined),
-        );
+        const merged = new Headers(init?.headers);
         for (const [name, value] of Object.entries(headers(current)))
           merged.set(name, value);
         return globalThis.fetch(input, { ...init, headers: merged });

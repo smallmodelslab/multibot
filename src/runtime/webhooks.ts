@@ -1,12 +1,6 @@
 import { logError } from "./log";
 import { relay } from "./relay";
-import {
-  changeWebhook,
-  makeWebhook,
-  urlOf,
-  viewWebhook,
-  type SavedWebhook,
-} from "./webhook";
+import { urlOf, type SavedWebhook } from "./webhook";
 
 // Silence this long means the connection died, as it does when the computer
 // sleeps, though nothing closed it; the relay answers each ping.
@@ -45,10 +39,6 @@ export class Webhooks {
       onRegistered: (routineId: string, saved: SavedWebhook) => void;
     },
   ) {}
-
-  readonly make = makeWebhook;
-  readonly view = viewWebhook;
-  readonly change = changeWebhook;
 
   // A deleted routine's webhook goes from the relay too, tried again while
   // the relay is busy or can't be reached, each time a little later, up to

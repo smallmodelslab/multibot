@@ -1,13 +1,6 @@
 {
   "$schema": "node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "import"],
-  "categories": {
-    "correctness": "off"
-  },
-  "env": {
-    "builtin": true,
-    "serviceworker": true
-  },
   "ignorePatterns": ["node_modules/**", "dist/**", ".wrangler/**"],
   "rules": {
     "no-unused-vars": "error",

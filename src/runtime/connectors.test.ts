@@ -16,6 +16,7 @@ import { patience } from "./connectors/renewing";
 import { connectors } from "./features/connectors";
 import { draftsFeature } from "./features/drafts";
 import {
+  until,
   thread,
   folder,
   idle,
@@ -200,12 +201,6 @@ const listed = async (one: Server, id: string) =>
   ((await ask(one, "list", null)) as Connector[]).find(
     (each) => each.id === id,
   );
-const until = async (what: () => Promise<boolean> | boolean) => {
-  for (const end = Date.now() + 5000; !(await what());) {
-    if (Date.now() > end) throw new Error("It never came to that.");
-    await new Promise((wait) => setTimeout(wait, 10));
-  }
-};
 const mail = (url: string): NewConnector => ({
   clientId: "",
   clientSecret: "",
@@ -470,7 +465,7 @@ test("a call on another server that outlives its run leaves the bot free to run 
         uploads: [],
       });
     await say();
-    await until(() => seen.calls.length > 0);
+    assert.ok(await until(() => seen.calls.length > 0, 5000));
     await two.threads.handle({ threadId, type: "thread.stop" });
     await idle(two);
     answer();
@@ -653,10 +648,14 @@ lines.on("line", (line) => {
     const { last } = await told(one, asked, 1);
     assert.ok(last.includes("total 42"));
     const ended = join(dir, "ended");
-    await until(() =>
-      readFile(ended, "utf8").then(
-        (text) => text === "42",
-        () => false,
+    assert.ok(
+      await until(
+        () =>
+          readFile(ended, "utf8").then(
+            (text) => text === "42",
+            () => false,
+          ),
+        5000,
       ),
     );
   } finally {

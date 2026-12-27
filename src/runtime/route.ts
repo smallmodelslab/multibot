@@ -4,7 +4,7 @@ import type { Threads } from "./threads";
 import { elsewhereOf } from "./features";
 import type { Computer } from "./computer";
 import type { Imessage } from "./imessage";
-import type { Copy, Manifests, Replica } from "./replica";
+import type { Copy, Replica } from "./replica";
 
 // What a server answers to a command handed to it for a thread it no longer
 // writes, or as it stops: the server that handed it asks again.
@@ -183,15 +183,7 @@ export const router =
 export const answerer =
   (options: {
     handle: (command: Command, handedOn: boolean) => Promise<unknown>;
-    replica: {
-      manifest: () => Manifests;
-      copy: (
-        threadId: string,
-        path: string,
-        largest?: number,
-      ) => Promise<Copy | null>;
-      apply: (copy: Copy) => Promise<void>;
-    };
+    replica: Pick<Replica, "apply" | "copy" | "manifest">;
   }) =>
   async (path: string, body: unknown): Promise<unknown> => {
     const { handle, replica } = options;

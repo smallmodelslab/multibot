@@ -14,6 +14,7 @@ import {
   speechVoices,
   type OwnServer,
 } from "./ownServer";
+import { writeQueue } from "./queue";
 import { readSealed, writeSealed } from "./seal";
 
 type Saved = OwnServer & {
@@ -86,7 +87,7 @@ export class OwnModels {
   // whose answer counted, so an older answer coming late is let go.
   private readonly asked = new Map<string, number>();
   private readonly heard = new Map<string, number>();
-  private disk = Promise.resolve();
+  private readonly queue = writeQueue();
 
   constructor(
     private readonly file: string,
@@ -217,19 +218,13 @@ export class OwnModels {
   }
 
   private update(change: (lists: Lists) => Lists): Promise<void> {
-    const run = async () => {
+    return this.queue(async () => {
       const next = change(this.lists);
       if (next === this.lists) return;
       await writeSealed(this.file, { models: next });
       this.lists = next;
       this.onChange();
-    };
-    const next = this.disk.then(run, run);
-    this.disk = next.then(
-      () => {},
-      () => {},
-    );
-    return next;
+    });
   }
 
   // The bot's models, in the order it tries them.
@@ -271,13 +266,9 @@ export class OwnModels {
       );
       if (!existing || existing.contextWindow === said) return lists;
       const next = { ...existing, contextWindow: said };
-      const replace = <E extends BotsEntry>(entry: E) =>
-        !isBuiltIn(entry) && entry.id === model.id ? (next as E) : entry;
       return {
-        bots: lists.bots.map(replace),
-        images: lists.images.map(replace),
-        videos: lists.videos.map(replace),
-        voice: lists.voice.map(replace),
+        ...lists,
+        bots: lists.bots.map((entry) => (entry === existing ? next : entry)),
       };
     }).catch(() => {});
     return ownChatModel(current);

@@ -81,9 +81,6 @@ const counted = (parts: Part[]) => {
   };
 };
 
-const listed = (addresses: string[]) => [
-  ...new Set(addresses.map((address) => address.trim().toLowerCase())),
-];
 // An address, out of `Name <address>`.
 export const addressIn = (text: string) =>
   (/<([^<>]+)>\s*$/.exec(text)?.[1] ?? text).trim().toLowerCase();
@@ -127,7 +124,7 @@ export class Mailbox extends DurableObject<Env> {
   // computer. Failing, it is brought again (./mail.ts).
   async receive(emailId: string, at: number, to: string[]) {
     if (!this.owner()) return;
-    const id = `${new Date(at).toISOString().slice(0, 10)}-${(await sha256(emailId)).slice(0, 10)}`;
+    const id = `${new Date(at).toISOString().slice(0, 10)}-${sha256(emailId).slice(0, 10)}`;
     let fetching = this.coming.get(id);
     if (!fetching) {
       fetching = this.take(id, emailId, at, to).finally(() =>
@@ -195,7 +192,7 @@ export class Mailbox extends DurableObject<Env> {
     // A sender may bring one mail several times, as once for each address in
     // its To.
     if (message_id) {
-      const message = await sha256(
+      const message = sha256(
         JSON.stringify([message_id, sender, authenticated, to]),
       );
       if (
@@ -340,7 +337,7 @@ export class Mailbox extends DurableObject<Env> {
     if (this.owner())
       this.ctx.storage.sql.exec(
         "INSERT INTO people (address, blocked) VALUES (?, 1) ON CONFLICT (address) DO UPDATE SET blocked = 1",
-        address.toLowerCase(),
+        address,
       );
   }
   // Whose link it is, and with `leave`, that they leave.
@@ -484,7 +481,8 @@ export class Mailbox extends DurableObject<Env> {
     const skipped: string[] = [];
     const strangers: string[] = [];
     for (const field of ["to", "cc", "bcc"] as const)
-      for (const address of listed(letter[field])) {
+      for (const recipient of letter[field]) {
+        const address = recipient.toLowerCase();
         if (told.has(address)) continue;
         told.add(address);
         const person = people.get(address);
@@ -604,10 +602,7 @@ export class Mailbox extends DurableObject<Env> {
         tags: [
           {
             name: "only",
-            value:
-              part.to.length + part.cc.length + part.bcc.length === 1
-                ? "yes"
-                : "no",
+            value: recipientsOf(part).length === 1 ? "yes" : "no",
           },
         ],
         text,

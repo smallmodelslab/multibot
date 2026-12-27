@@ -78,7 +78,7 @@ const run = async (
   const dir = await folder();
   const asked: string[] = [];
   const one = await started(server({ asked, dir, makers, says }));
-  const { id } = await one.threads.handle({ ...thread("Ada") });
+  const { id } = await one.threads.handle(thread("Ada"));
   await one.threads.handle({
     threadId: id,
     text: "Please.",

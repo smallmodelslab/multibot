@@ -81,7 +81,7 @@ export const changeWebhook = (
 
 // A thread's hook for Multiwork's wakes, which sign with its secret.
 export const newHook = (): SavedWebhook => ({
-  listen: randomBytes(32).toString("base64url"),
+  listen: newSecret(),
   registered: false,
   secret: `whsec_${randomBytes(32).toString("base64")}`,
   sender: "standard",

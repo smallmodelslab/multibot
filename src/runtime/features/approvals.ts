@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import type { Card, Message } from "@wrkrsh/multibots-runtime";
+import { after } from "../../shared/attention";
 import {
   chosenFor,
   desktopId,
@@ -47,10 +48,6 @@ const none: Stored = { computers: {}, rules: {} };
 
 const read = (host: FeatureHost) => host.shared.read(file, none);
 
-// Later than what it takes the place of, whatever the clocks say.
-const stamp = (before?: { at: number }) =>
-  Math.max(Date.now(), (before?.at ?? 0) + 1);
-
 const choices = (computers: Permissions) =>
   Object.fromEntries(
     Object.entries(computers).map(([id, { may, name }]) => [id, { may, name }]),
@@ -85,10 +82,10 @@ const withComputer = (
       ...Object.fromEntries(
         chosenFor(computers, { id, name }).map(([key, chosen]) => [
           key,
-          { ...chosen, at: stamp(chosen), may },
+          { ...chosen, at: after(chosen.at), may },
         ]),
       ),
-      [id]: { at: stamp(computers[id]), may, name },
+      [id]: { at: after(computers[id]?.at), may, name },
     },
   };
 };
@@ -107,7 +104,7 @@ const withAllowed = (stored: Stored, id: string, text: string): Stored => {
       ...Object.fromEntries(
         (allowed.length >= ruleLimits.each ? over : []).map((rule) => [
           rule.id,
-          { at: stamp(stored.rules[rule.id]), gone: true as const },
+          { at: after(stored.rules[rule.id]?.at), gone: true as const },
         ]),
       ),
       [id]: { ask: false, at: now, made: now, text },
@@ -491,7 +488,7 @@ export const approvals = defineFeature<ApprovalCommands>({
         ...stored,
         rules: {
           ...stored.rules,
-          [id]: { at: stamp(stored.rules[id]), gone: true as const },
+          [id]: { at: after(stored.rules[id]?.at), gone: true as const },
         },
       }));
       return null;
@@ -512,7 +509,7 @@ export const approvals = defineFeature<ApprovalCommands>({
           throw new Error(
             `You have ${ruleLimits.each} rules that ${ask ? "ask first" : "allow automatically"}. Delete one first.`,
           );
-        const at = stamp(before);
+        const at = after(before?.at);
         return {
           ...stored,
           rules: {
@@ -543,7 +540,7 @@ export const approvals = defineFeature<ApprovalCommands>({
     setReview: async ({ on }, { host }) => {
       await host.shared.update(file, none, (stored) => ({
         ...stored,
-        review: { at: stamp(stored.review), on },
+        review: { at: after(stored.review?.at), on },
       }));
       return null;
     },
@@ -586,7 +583,11 @@ export const approvals = defineFeature<ApprovalCommands>({
             ...now,
             [kind]: {
               ...now[kind],
-              [host.id]: { ...current, at: stamp(current), name: host.name },
+              [host.id]: {
+                ...current,
+                at: after(current.at),
+                name: host.name,
+              },
             },
           };
         });

@@ -1,6 +1,9 @@
+import { setTimeout as delay } from "node:timers/promises";
+
 import type { AccountState } from "@wrkrsh/multibots-runtime";
 
 import { RefreshRefused } from "./codex";
+import { writeQueue } from "./queue";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 import {
   grokModel,
@@ -57,46 +60,22 @@ const choose = (models: GrokModel[]) => {
   );
 };
 
-const sleep = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((done) => {
-    if (signal.aborted) return done();
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      done();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      done();
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
-
 // This computer's Grok sign-in, which its threads can run on. It stays on this
 // computer: another computer signs in for itself, since a refresh token may
 // rotate on use and two holders would sign each other out.
 export class Grok {
   private tokens: GrokTokens | null = null;
   private session = 0;
-  private attempt = 0;
   private active: AbortController | null = null;
   private pending: { code: string; url: string } | null = null;
   private refreshing: Promise<GrokTokens> | null = null;
   private models: GrokModel[] | null = null;
-  private disk = Promise.resolve();
+  private readonly queue = writeQueue();
 
   constructor(
     private readonly file: string,
     private readonly onChange: () => void,
   ) {}
-
-  private queue<T>(run: () => Promise<T>): Promise<T> {
-    const next = this.disk.then(run, run);
-    this.disk = next.then(
-      () => {},
-      () => {},
-    );
-    return next;
-  }
 
   private async restoreDisk() {
     if (this.tokens) await writeSealed(this.file, this.tokens).catch(() => {});
@@ -110,7 +89,7 @@ export class Grok {
   state(): AccountState {
     return {
       email: this.tokens?.email ?? null,
-      pending: this.pending ? { ...this.pending } : null,
+      pending: this.pending,
       signedIn: Boolean(this.tokens),
     };
   }
@@ -120,25 +99,24 @@ export class Grok {
   async signIn() {
     this.active?.abort();
     this.pending = null;
-    const attempt = (this.attempt += 1);
     const stop = new AbortController();
     this.active = stop;
     let login: Awaited<ReturnType<typeof startLogin>>;
     try {
       login = await startLogin(stop.signal);
     } catch (error) {
-      if (attempt !== this.attempt || stop.signal.aborted) return;
+      if (stop.signal.aborted) return;
       throw error;
     }
-    if (attempt !== this.attempt || stop.signal.aborted) return;
+    if (stop.signal.aborted) return;
     this.pending = { code: login.userCode, url: login.verificationUri };
     this.onChange();
     const until = Date.now() + login.expiresInSeconds * 1_000;
     let intervalSeconds = login.intervalSeconds;
     try {
-      while (!stop.signal.aborted && Date.now() < until) {
+      while (Date.now() < until) {
         const waitMs = Math.min(intervalSeconds * 1_000, until - Date.now());
-        await sleep(waitMs, stop.signal);
+        await delay(waitMs, undefined, { signal: stop.signal }).catch(() => {});
         if (stop.signal.aborted) return;
         let result: Awaited<ReturnType<typeof pollLogin>>;
         try {
@@ -154,14 +132,14 @@ export class Grok {
           continue;
         }
         await this.queue(async () => {
-          if (attempt !== this.attempt || stop.signal.aborted) return;
+          if (stop.signal.aborted) return;
           try {
             await writeSealed(this.file, result.tokens);
           } catch (error) {
-            if (attempt !== this.attempt || stop.signal.aborted) return;
+            if (stop.signal.aborted) return;
             throw error;
           }
-          if (attempt !== this.attempt || stop.signal.aborted) {
+          if (stop.signal.aborted) {
             await this.restoreDisk();
             return;
           }
@@ -172,9 +150,9 @@ export class Grok {
         });
         return;
       }
-      if (!stop.signal.aborted) throw new Error("The Grok code expired.");
+      throw new Error("The Grok code expired.");
     } finally {
-      if (attempt === this.attempt) {
+      if (!stop.signal.aborted) {
         this.pending = null;
         this.active = null;
       }
@@ -206,7 +184,6 @@ export class Grok {
     this.active?.abort();
     this.active = null;
     this.pending = null;
-    this.attempt += 1;
     if (hadPending) this.onChange();
   }
 

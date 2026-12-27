@@ -27,7 +27,9 @@ import {
   type Run,
   type Sent,
 } from "../features";
+import { absent } from "../replica";
 import { MaybeSent } from "../plugins";
+import { messageOf } from "../fallback";
 import { draftingByApp, sendByApp } from "./appMessages";
 
 // The messages threads write to someone for the user (`run.send`): each waits
@@ -110,12 +112,7 @@ const typeOf = (name: string) =>
 const hashOf = (data: Buffer) =>
   createHash("sha256").update(data).digest("hex");
 const read = (host: FeatureHost, threadId: string, path: string) =>
-  host.disk
-    .readFile(join(host.thread(threadId).folder, path))
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
-      throw error;
-    });
+  host.disk.readFile(join(host.thread(threadId).folder, path)).catch(absent);
 
 // The files a thread names, in its folder, as they are now.
 const filesOf = async (run: Run, paths: string[]) => {
@@ -284,7 +281,7 @@ const deliver = async (
     return host.send(threadId, message).catch((error: unknown) => {
       if (error instanceof MaybeSent) throw error;
       throw new Error(
-        `${reason(error)} ${from.name}, which wrote it, is offline.`,
+        `${messageOf(error)} ${from.name}, which wrote it, is offline.`,
       );
     });
   const went = (await host
@@ -299,13 +296,11 @@ const deliver = async (
       },
     })
     .catch((error: unknown) => {
-      throw new MaybeSent(reason(error));
+      throw new MaybeSent(messageOf(error));
     })) as DraftsCommands["deliver"]["result"];
   if (went.maybe) throw new MaybeSent(went.error);
   if (went.error !== undefined) throw new Error(went.error);
 };
-const reason = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 const maybe = (app: string) =>
   `It may have been sent: ${app} didn't answer. Look there before you send it again.`;
 
@@ -360,11 +355,11 @@ export const draftsFeature = defineFeature<DraftsCommands>({
         const { changed, files, sent } = await look(host, threadId, next.files);
         next.files = files;
         if (changed) return { data: next, state: "waiting" };
-        const { by, edited: _e, files: _f, from, ...rest } = next;
+        const { edited: _, from, ...rest } = next;
         if (await claim(host, threadId, id, "sending"))
           return { data: { ...next, outcome: "replaced" } };
         try {
-          await deliver(host, threadId, from, { ...rest, by, files: sent, id });
+          await deliver(host, threadId, from, { ...rest, files: sent, id });
         } catch (error) {
           await mark(null);
           return {
@@ -373,7 +368,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
               error:
                 error instanceof MaybeSent
                   ? maybe(data.app)
-                  : `Not sent: ${reason(error)}`,
+                  : `Not sent: ${messageOf(error)}`,
             },
             state: "waiting",
           };
@@ -415,7 +410,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
         return {};
       } catch (error) {
         return {
-          error: reason(error),
+          error: messageOf(error),
           ...(error instanceof MaybeSent ? { maybe: true as const } : {}),
         };
       }

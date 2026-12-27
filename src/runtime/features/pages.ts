@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { extname, resolve, sep } from "node:path";
 import { z } from "zod";
 
+import { hookId } from "../webhook";
 import type {
   PageCard,
   PageData,
@@ -200,14 +201,7 @@ const ask = async (
   secret: string,
   init: { method: "DELETE" | "PUT"; body?: string },
 ) => {
-  const id = Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret)),
-    ),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  )
-    .join("")
-    .slice(0, 32);
+  const id = hookId(secret);
   let answer: Response;
   try {
     answer = await host.relay(`/page/${id}`, {

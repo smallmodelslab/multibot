@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { senders } from "@wrkrsh/webhooks";
 import { tool } from "ai";
 import { randomUUID } from "node:crypto";
@@ -17,7 +18,7 @@ import {
   triggersOf,
 } from "../../shared/routines";
 import { defineFeature, type FeatureHost, type Run } from "../features";
-import { sameTimes, scheduleOf, times, type Time } from "./triggers/schedule";
+import { scheduleOf, times, type Time } from "./triggers/schedule";
 import {
   isPage,
   lookAround,
@@ -123,16 +124,12 @@ export const checkLimits = (
     triggers.filter(({ kind }) => kind === "webhook").length > 1,
     "A routine has one webhook: narrow it, or make another routine.",
   );
-  const watches = triggers.filter(
-    (trigger) => trigger.kind === "event" && trigger.on === watched,
-  );
+  const watches = watchesOf(startedBy(triggers));
   limit(
     watches.length > watchLimits.routine,
     `A routine watches at most ${watchLimits.routine} apps or pages.`,
   );
-  const pages = watches.filter((trigger) =>
-    isPage((trigger as { spec: unknown }).spec),
-  ).length;
+  const pages = watches.filter(({ spec }) => isPage(spec)).length;
   const others = host.routines
     .all()
     .flatMap(([, routines]) => routines)
@@ -205,7 +202,7 @@ export const setRoutine = async (
         was &&
         was.nextRunAt !== null &&
         was.nextRunAt > now &&
-        sameTimes(schedulesOf(was), schedulesOf(started))
+        isDeepStrictEqual(schedulesOf(was), schedulesOf(started))
           ? was.nextRunAt
           : nextOf(started, now),
       ...started,

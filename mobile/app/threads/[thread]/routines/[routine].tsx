@@ -1,8 +1,7 @@
 import { Host, Picker, Text as SwiftText } from "@expo/ui/swift-ui";
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { senders, type Sender } from "@wrkrsh/webhooks";
-import * as Clipboard from "expo-clipboard";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -15,7 +14,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeTrigger } from "../../../../../src/shared/routines";
-import { showError } from "../../../../src/actions";
+import { showError, useCopy } from "../../../../src/actions";
 import { call, useThreadDetail } from "../../../../src/data";
 import { TopBar } from "../../../../src/top-bar";
 import { colors, Group, Icon, Note, Row } from "../../../../src/ui";
@@ -34,9 +33,7 @@ const WebhookValue = ({
   value: string;
 }) => {
   const [shown, setShown] = useState(!secret);
-  // What was copied, so a value changed since, as by a new sender, isn't
-  // shown as copied.
-  const [copied, setCopied] = useState<string | null>(null);
+  const { copied, copy } = useCopy(value);
   return (
     <Row>
       <Text style={{ color: colors.label, fontSize: 17 }}>{label}</Text>
@@ -66,17 +63,9 @@ const WebhookValue = ({
       <Pressable
         accessibilityLabel={`Copy the ${name}`}
         hitSlop={8}
-        onPress={() =>
-          Clipboard.setStringAsync(value).then(
-            () => setCopied(value),
-            showError,
-          )
-        }
+        onPress={copy}
       >
-        <Icon
-          color={colors.blue}
-          name={copied === value ? "checkmark" : "doc.on.doc"}
-        />
+        <Icon color={colors.blue} name={copied ? "checkmark" : "doc.on.doc"} />
       </Pressable>
     </Row>
   );
@@ -166,7 +155,6 @@ export default function Routine() {
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
-      <Stack.Screen options={{ headerShown: false }} />
       {routine ? (
         <ScrollView
           contentContainerStyle={{

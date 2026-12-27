@@ -132,7 +132,7 @@ export type FeatureHost = {
   relay: (path: string, init?: RequestInit) => Promise<Response>;
   // What this server writes down of what the user says, and reads out in the
   // bot's voice, where it has the models that takes.
-  voice: Pick<ServerVoice, "hears" | "speaks" | "transcribe"> & {
+  voice: Pick<ServerVoice, "speaks" | "transcribe"> & {
     say: (text: string, signal?: AbortSignal) => ReturnType<ServerVoice["say"]>;
   };
   cards: {
@@ -738,14 +738,6 @@ export type Reviewed =
   | { refuse: string }
   | { ask: { feature: string; kind: string; data: unknown; until?: number } }
   | undefined;
-const nothing: Given = {
-  about: [],
-  news: [],
-  review: null,
-  told: {},
-  tools: {},
-  wrap: (tools) => tools,
-};
 
 // The features of a server: what each is handed, and what they add together.
 export const featureSet = (features: Feature[], base: Base) => {
@@ -829,7 +821,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         bot: base.bot,
         canLook: base.canLook,
         cards: base.cards(feature),
-        changed: (threadId, only = undefined) =>
+        changed: (threadId, only) =>
           base.changed(
             threadId ?? sharedId,
             threadId && elsewhere(threadId) ? { ...only } : { feature },
@@ -1105,8 +1097,6 @@ export const featureSet = (features: Feature[], base: Base) => {
       // a run.
       without?: string,
     ): Promise<Given> => {
-      if (![tooled, prompted, wrapping, reviewers].some(({ length }) => length))
-        return nothing;
       const run = begun();
       const of = (feature: Feature): Run => ({
         ...run,

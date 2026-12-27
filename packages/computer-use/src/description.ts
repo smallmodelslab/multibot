@@ -1,7 +1,7 @@
 // What agent code is told about the functions in guest.ts and how to use
 // them. Each product says where they are (globals, or methods of a machine)
 // and what it adds, and tells only of what its computers can do.
-// multidesktop/m11 includes this file as text, so each part is a String.raw
+// multidesktop/proto includes this file as text, so each part is a String.raw
 // without backticks.
 
 export const screenText = String.raw`Points are pixels of a full screenshot. A target is a point {x, y}, or a region {x, y, width, height} meaning its centre.

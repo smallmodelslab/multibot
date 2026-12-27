@@ -1,7 +1,7 @@
 import { defineConfig, type Plugin } from "vite";
 import { markPlatform } from "./platform.ts";
 
-// multibots.ca: `bun run site` from multibots/, built into site/dist.
+// multibots.ca: `bun run build` from site/, built into site/dist.
 
 const origin = "https://multibots.ca";
 

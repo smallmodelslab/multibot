@@ -32,15 +32,15 @@ export default function Layout() {
             />
             <Stack.Screen
               name="threads/[thread]/index"
-              options={{ headerTransparent: true, title: "" }}
+              options={{ headerShown: false }}
             />
             <Stack.Screen
               name="threads/[thread]/about"
-              options={{ headerTransparent: true, title: "" }}
+              options={{ headerShown: false }}
             />
             <Stack.Screen
               name="threads/[thread]/routines/[routine]"
-              options={{ headerTransparent: true, title: "" }}
+              options={{ headerShown: false }}
             />
             <Stack.Screen
               name="threads/[thread]/call"

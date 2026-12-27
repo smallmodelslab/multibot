@@ -3,12 +3,14 @@ import { asSchema } from "ai";
 import { z } from "zod";
 
 import type { Routine } from "@wrkrsh/multibots-runtime";
+import { intervalText } from "../../../shared/schedule";
 import { triggersOf } from "../../../shared/routines";
 import {
   defineTrigger,
   type FeatureHost,
   type RoutineEvent,
 } from "../../features";
+import { messageOf } from "../../fallback";
 import { pageText } from "./page";
 
 // A routine that looks at an app or a web page on an interval, with no model,
@@ -319,17 +321,8 @@ const compared = (seen: { [id: string]: string }, items: Item[]) => {
   return { changes, items: Object.fromEntries(kept) };
 };
 
-const whyOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
 const textOfWatch = (spec: Watch) => {
-  const minutes = minutesOf(spec);
-  const every =
-    minutes % 60
-      ? `${minutes} min`
-      : minutes === 60
-        ? "hour"
-        : `${minutes / 60} hours`;
+  const every = intervalText(minutesOf(spec));
   return `${spec.what[0]!.toUpperCase()}${spec.what.slice(1)}, checked every ${every}`;
 };
 
@@ -346,7 +339,7 @@ export const watch = defineTrigger<Watch>({
       items = await look(spec, threadId, host, signal);
     } catch (error) {
       throw new Error(
-        `The routine is not saved, as checking “${spec.what}” failed: ${whyOf(error)}`,
+        `The routine is not saved, as checking “${spec.what}” failed: ${messageOf(error)}`,
       );
     }
     await host.thread(threadId).update<State>(file, {}, (state) => ({
@@ -394,6 +387,16 @@ export const startLooking = (host: FeatureHost) => {
 // One a server starts on or just wakes for is looked at.
 const lateMs = 60_000;
 
+const keysOn = (host: FeatureHost, threadId: string) =>
+  new Set(
+    host.routines
+      .of(threadId)
+      .filter((routine) => routine.enabled)
+      .flatMap((routine) =>
+        watchesOf(routine).map(({ spec }) => keyOf(routine.id, spec)),
+      ),
+  );
+
 const all = (host: FeatureHost) =>
   host.routines.all().flatMap(([threadId, routines]) => {
     const watches = routines.flatMap((routine) =>
@@ -432,15 +435,7 @@ export const lookAround = async (host: FeatureHost) => {
       if (Object.keys(state).some((key) => !on.has(key)))
         await host.turn(threadId, () =>
           host.thread(threadId).update<State>(file, {}, (state) => {
-            const now = new Set(
-              host.routines
-                .of(threadId)
-                .flatMap((routine) =>
-                  watchesOf(routine).map(({ spec }) =>
-                    routine.enabled ? keyOf(routine.id, spec) : "",
-                  ),
-                ),
-            );
+            const now = keysOn(host, threadId);
             return Object.fromEntries(
               Object.entries(state).filter(([key]) => now.has(key)),
             );
@@ -481,16 +476,7 @@ const lookAt = async (
 ) => {
   const keep = (next: Seen) =>
     host.turn(threadId, async () => {
-      const still = host.routines
-        .of(threadId)
-        .some(
-          (routine) =>
-            routine.enabled &&
-            watchesOf(routine).some(
-              (trigger) => keyOf(routine.id, trigger.spec) === key,
-            ),
-        );
-      if (still)
+      if (keysOn(host, threadId).has(key))
         await host
           .thread(threadId)
           .update<State>(file, {}, (state) => ({ ...state, [key]: next }));
@@ -513,7 +499,7 @@ const lookAt = async (
         host.routines.failed(
           threadId,
           routineId,
-          `Checking for ${spec.what} fails: ${whyOf(error)}`,
+          `Checking for ${spec.what} fails: ${messageOf(error)}`,
         ),
       );
     return;

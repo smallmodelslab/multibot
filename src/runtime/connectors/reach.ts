@@ -1,3 +1,4 @@
+import { messageOf } from "../fallback";
 import type {
   AuthProvider,
   CallToolResult,
@@ -39,9 +40,6 @@ export class SignInNeeded extends Error {
     super(`${name} needs the user to sign in to it.`);
   }
 }
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 // Whether only this computer reaches an address.
 export const onlyHere = (url: string) =>

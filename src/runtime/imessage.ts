@@ -13,6 +13,7 @@ import {
   messagesApp,
   verifyMessagesApp,
 } from "@wrkrsh/multibots-runtime/install";
+import { messageOf } from "./fallback";
 import { logError } from "./log";
 import { RELEASE } from "./release";
 
@@ -740,11 +741,17 @@ export class Imessage {
       ),
       draft.chat && this.overImessage(draft.chat),
       draft.address ? null : this.all(),
-    ]).catch(() => null);
-    if (!found) {
-      void this.poll();
-      return end("failed", allowFirst);
-    }
+    ]).catch(async (error: unknown) => {
+      await this.poll();
+      if (this.current === "ready")
+        logError("imessage", "Messages could not be read.", { error });
+      return null;
+    });
+    if (!found)
+      return end(
+        "failed",
+        this.current === "ready" ? "Messages could not be read." : allowFirst,
+      );
     const [newest, chat, all] = found;
     if (all) {
       if (!chat) return end("failed", notImessage);
@@ -842,9 +849,6 @@ export class Imessage {
     );
   }
 }
-
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 const run = (file: string, args: string[]) =>
   spawn(file, args, { detached: true, stdio: "ignore" })

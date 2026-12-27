@@ -6,7 +6,7 @@ import {
 import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { Image } from "expo-image";
 import { File, Paths } from "expo-file-system";
-import { router, Stack, useIsFocused, useLocalSearchParams } from "expo-router";
+import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import {
   ActivityIndicator,
@@ -568,7 +568,6 @@ export default function About() {
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
-      <Stack.Screen options={{ headerShown: false }} />
       {chat ? (
         <ScrollView
           contentContainerStyle={{

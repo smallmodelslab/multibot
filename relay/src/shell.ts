@@ -104,15 +104,17 @@ export const sandboxShell = (
         .map((file) => [file.path, file]),
     );
 
-  // A folder's machine, awake, and for at least this long after: one command
-  // finds or makes one at a time, so those that share it share one.
-  const waking = new Map<string, Promise<unknown>>();
+  // Wake one machine per key at a time and move each folder's files in
+  // one direction at a time. Commands can still run side by side.
+  const turns = new Map<string, Promise<unknown>>();
+  const inTurn = <T>(key: string, work: () => Promise<T>) => {
+    const done = (turns.get(key) ?? Promise.resolve()).then(work, work);
+    turns.set(key, done);
+    return done;
+  };
   const machine = (folder: string, timeoutMs: number) => {
     const key = apart ? ownKey(folder) : sandboxes;
-    const turn = () => wake(folder, key, timeoutMs);
-    const awake = (waking.get(key) ?? Promise.resolve()).then(turn, turn);
-    waking.set(key, awake);
-    return awake;
+    return inTurn(key, () => wake(folder, key, timeoutMs));
   };
   const wake = async (folder: string, key: string, timeoutMs: number) => {
     const apiKey = env.E2B_API_KEY;
@@ -270,20 +272,11 @@ export const sandboxShell = (
     }
   };
 
-  // One folder's files cross one way at a time, though commands may run
-  // side by side.
-  const crossing = new Map<string, Promise<unknown>>();
-  const cross = <T>(folder: string, work: () => Promise<T>) => {
-    const done = (crossing.get(folder) ?? Promise.resolve()).then(work, work);
-    crossing.set(folder, done);
-    return done;
-  };
-
   return {
     name: "bash",
     run: async (command, { folder, secrets = {}, signal, timeoutSeconds }) => {
       const box = await machine(folder, timeoutSeconds * 1000 + idleMs);
-      await cross(folder, () => push(box, folder));
+      await inTurn(folder, () => push(box, folder));
       signal?.throwIfAborted();
       const output = clipped();
       const [out, err] = [0, 1].map(() => withoutSecrets(secrets, output.add));
@@ -325,7 +318,7 @@ export const sandboxShell = (
       }
       out!.end();
       err!.end();
-      await cross(folder, () => pull(box, folder));
+      await inTurn(folder, () => pull(box, folder));
       return {
         exitCode: stopped ? null : exitCode,
         output: output.end(stopped),

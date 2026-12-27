@@ -237,9 +237,9 @@ const userOf = async (request: Request, env: Env) => {
     : null;
 };
 // Whether a user may claim an address.
-const allowed = async (user: string | null, env: Env) =>
+const allowed = (user: string | null, env: Env) =>
   user !== null &&
-  (await Promise.all(invitesIn(env.MAIL_INVITES).map(cloudOf))).includes(user);
+  invitesIn(env.MAIL_INVITES).some((invite) => cloudOf(invite) === user);
 
 const page = (title: string, body: string) =>
   new Response(
@@ -294,7 +294,7 @@ export const mail = async (request: Request, env: Env): Promise<Response> => {
   if (pathname === "/mail")
     return method === "GET"
       ? json(200, {
-          allowed: await allowed(await userOf(request, env), env),
+          allowed: allowed(await userOf(request, env), env),
           domain: open ? env.MAIL_DOMAIN : null,
         })
       : answer(405);
@@ -308,14 +308,14 @@ export const mail = async (request: Request, env: Env): Promise<Response> => {
     return json(200, { address, free: (await box.owner()) === null });
   }
   if (secret.length < 32 || secret.length > 200) return answer(401);
-  const holder = await sha256(secret);
+  const holder = sha256(secret);
   if (method === "PUT" && id === undefined) {
     const taken = json(409, { error: `${address} is taken.` });
     const owner = await box.owner();
     if (owner !== null)
       return owner === holder ? json(200, { address }) : taken;
     const user = await userOf(request, env);
-    if (user === null || !(await allowed(user, env)))
+    if (user === null || !allowed(user, env))
       return json(403, { error: "Email addresses aren't on for you yet." });
     const had = await env.ALLOWANCE.getByName(`user ${user}`).claim(
       name,

@@ -70,6 +70,71 @@ const sse = (events: unknown[]) =>
     { headers: { "content-type": "text/event-stream" } },
   );
 
+const textReply = (model: string, text: string) =>
+  sse([
+    {
+      response: {
+        created_at: 1_700_000_000,
+        id: "resp_1",
+        model,
+        status: "in_progress",
+      },
+      type: "response.created",
+    },
+    {
+      item: {
+        content: [],
+        id: "msg_1",
+        role: "assistant",
+        status: "in_progress",
+        type: "message",
+      },
+      output_index: 0,
+      type: "response.output_item.added",
+    },
+    {
+      content_index: 0,
+      delta: text,
+      item_id: "msg_1",
+      output_index: 0,
+      type: "response.output_text.delta",
+    },
+    {
+      response: {
+        created_at: 1_700_000_000,
+        id: "resp_1",
+        incomplete_details: null,
+        model,
+        output: [],
+        status: "completed",
+        usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+      },
+      type: "response.completed",
+    },
+  ]);
+
+const signInAnswer = (url: string) => {
+  if (url.endsWith("openid-configuration"))
+    return jsonResponse({
+      device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
+      token_endpoint: "https://auth.x.ai/oauth2/token",
+    });
+  if (url.endsWith("/device/code"))
+    return jsonResponse({
+      device_code: "d",
+      expires_in: 60,
+      interval: 0.01,
+      user_code: "CODE-1",
+      verification_uri: "https://accounts.x.ai/oauth2/device",
+    });
+  return jsonResponse({
+    access_token: "a",
+    expires_in: 3600,
+    id_token: jwt({ email: "u@x.ai", sub: "u-1" }),
+    refresh_token: "r",
+  });
+};
+
 test("Chatgpt prefers gpt-6.3-astra when the account lists it", async () => {
   const dir = await tempDir();
   const file = join(dir, "chatgpt.json");
@@ -123,12 +188,7 @@ test("Grok signs in via device code, picks the newest frontier model, and stream
     globalThis,
     "fetch",
     async (input: string | URL | Request, init?: RequestInit) => {
-      const url =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url;
+      const url = String(input);
       if (url === "https://auth.x.ai/.well-known/openid-configuration")
         return jsonResponse({
           device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
@@ -185,47 +245,7 @@ test("Grok signs in via device code, picks the newest frontier model, and stream
           string,
           unknown
         >;
-        return sse([
-          {
-            response: {
-              created_at: 1_700_000_000,
-              id: "resp_1",
-              model: "grok-4.7",
-              status: "in_progress",
-            },
-            type: "response.created",
-          },
-          {
-            item: {
-              content: [],
-              id: "msg_1",
-              role: "assistant",
-              status: "in_progress",
-              type: "message",
-            },
-            output_index: 0,
-            type: "response.output_item.added",
-          },
-          {
-            content_index: 0,
-            delta: "Hello from Grok",
-            item_id: "msg_1",
-            output_index: 0,
-            type: "response.output_text.delta",
-          },
-          {
-            response: {
-              created_at: 1_700_000_000,
-              id: "resp_1",
-              incomplete_details: null,
-              model: "grok-4.7",
-              output: [],
-              status: "completed",
-              usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
-            },
-            type: "response.completed",
-          },
-        ]);
+        return textReply("grok-4.7", "Hello from Grok");
       }
       throw new Error(`Unexpected fetch: ${url}`);
     },
@@ -461,31 +481,8 @@ test("Grok does not cache empty model lists and stays signed out when sealing fa
   failWrite = true;
   const file2 = join(dir, "grok2.json");
   mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    if (url.endsWith("openid-configuration"))
-      return jsonResponse({
-        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
-        token_endpoint: "https://auth.x.ai/oauth2/token",
-      });
-    if (url.endsWith("/device/code"))
-      return jsonResponse({
-        device_code: "d",
-        expires_in: 60,
-        interval: 0.01,
-        user_code: "CODE-1",
-        verification_uri: "https://accounts.x.ai/oauth2/device",
-      });
-    return jsonResponse({
-      access_token: "a",
-      expires_in: 3600,
-      id_token: jwt({ email: "u@x.ai", sub: "u-1" }),
-      refresh_token: "r",
-    });
+    const url = String(input);
+    return signInAnswer(url);
   });
   const grok2 = new Grok(file2, () => {});
   await assert.rejects(() => grok2.signIn(), /keychain locked/);
@@ -499,57 +496,12 @@ test("Grok reasoning is tagged and stripped when falling back to ChatGPT", async
     globalThis,
     "fetch",
     async (input: string | URL | Request, init?: RequestInit) => {
-      const url =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url;
+      const url = String(input);
       if (url.startsWith("https://chatgpt.com/")) {
         chatgptCalls += 1;
         if (chatgptCalls === 1) return new Response("busy", { status: 429 });
         chatgptBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
-        return sse([
-          {
-            response: {
-              created_at: 1_700_000_000,
-              id: "resp_c",
-              model: "gpt-6.3-astra",
-              status: "in_progress",
-            },
-            type: "response.created",
-          },
-          {
-            item: {
-              content: [],
-              id: "msg_c",
-              role: "assistant",
-              status: "in_progress",
-              type: "message",
-            },
-            output_index: 0,
-            type: "response.output_item.added",
-          },
-          {
-            content_index: 0,
-            delta: "from chatgpt",
-            item_id: "msg_c",
-            output_index: 0,
-            type: "response.output_text.delta",
-          },
-          {
-            response: {
-              created_at: 1_700_000_000,
-              id: "resp_c",
-              incomplete_details: null,
-              model: "gpt-6.3-astra",
-              output: [],
-              status: "completed",
-              usage: { input_tokens: 5, output_tokens: 2, total_tokens: 7 },
-            },
-            type: "response.completed",
-          },
-        ]);
+        return textReply("gpt-6.3-astra", "from chatgpt");
       }
       return sse([
         {
@@ -742,36 +694,11 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
   };
   let discoveries = 0;
   mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    if (url.endsWith("openid-configuration")) {
-      discoveries += 1;
-      if (discoveries === 2) return new Response("down", { status: 503 });
-      return jsonResponse({
-        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
-        token_endpoint: "https://auth.x.ai/oauth2/token",
-      });
-    }
-    if (url.endsWith("/device/code"))
-      return jsonResponse({
-        device_code: "d",
-        expires_in: 60,
-        interval: 0.01,
-        user_code: "CODE-1",
-        verification_uri: "https://accounts.x.ai/oauth2/device",
-      });
-    return jsonResponse({
-      access_token: "stale-access",
-      expires_in: 3600,
-      id_token: jwt({ email: "u@x.ai", sub: "u-1" }),
-      refresh_token: "stale-ref",
-    });
+    const url = String(input);
+    if (url.endsWith("openid-configuration") && ++discoveries === 2)
+      return new Response("down", { status: 503 });
+    return signInAnswer(url);
   });
-
   const grok2 = new Grok(file2, () => {});
   const attempt1 = grok2.signIn();
   await writeStarted;
@@ -793,31 +720,8 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
     return new Promise<void>((_, reject) => (rejectWrite = reject));
   };
   mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    if (url.endsWith("openid-configuration"))
-      return jsonResponse({
-        device_authorization_endpoint: "https://auth.x.ai/oauth2/device/code",
-        token_endpoint: "https://auth.x.ai/oauth2/token",
-      });
-    if (url.endsWith("/device/code"))
-      return jsonResponse({
-        device_code: "d",
-        expires_in: 60,
-        interval: 0.01,
-        user_code: "CODE-3",
-        verification_uri: "https://accounts.x.ai/oauth2/device",
-      });
-    return jsonResponse({
-      access_token: "a3",
-      expires_in: 3600,
-      id_token: jwt({ email: "u@x.ai", sub: "u-3" }),
-      refresh_token: "r3",
-    });
+    const url = String(input);
+    return signInAnswer(url);
   });
   const grok3 = new Grok(file3, () => {});
   const pending3 = grok3.signIn();
@@ -854,12 +758,7 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
     return new Promise<void>((r) => (release4 = r));
   };
   mock.method(globalThis, "fetch", async (input: string | URL | Request) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
+    const url = String(input);
     if (url.endsWith("/oauth2/token"))
       return jsonResponse({
         access_token: "t2",
@@ -885,10 +784,8 @@ test("Grok preserves state on failed signOut and reverts disk on superseded sign
   assert.equal(saved4.refresh, "r2");
 });
 
-test("follow-up runtime concurrency, per-request refresh, cancel, and fallback", async () => {
+test("ChatGPT retries an empty model list and keeps its session after failed sign-out or cancelled sign-in", async () => {
   const dir = await tempDir();
-
-  // 1. Chatgpt doesn't cache empty model lists and preserves state on failed signOut.
   const chatFile = join(dir, "chatgpt.json");
   await writeFile(
     chatFile,
@@ -927,7 +824,6 @@ test("follow-up runtime concurrency, per-request refresh, cancel, and fallback",
   assert.equal(chatgpt.state().signedIn, true);
   failRemove = false;
 
-  // 2. Chatgpt.cancel() aborts an in-flight signIn without clearing saved tokens.
   mock.restoreAll();
   const signals: (AbortSignal | null | undefined)[] = [];
   let startedLogin!: () => void;
@@ -951,9 +847,10 @@ test("follow-up runtime concurrency, per-request refresh, cancel, and fallback",
   await signingIn;
   assert.equal(Boolean(signals[0]?.aborted), true);
   assert.equal(chatgpt.state().signedIn, true);
+});
 
-  // 3. Grok.model() resolves a fresh token on each request rather than snapshotting once.
-  mock.restoreAll();
+test("Grok refreshes the token on each model request", async () => {
+  const dir = await tempDir();
   const grokFile = join(dir, "grok.json");
   await writeFile(
     grokFile,
@@ -974,12 +871,7 @@ test("follow-up runtime concurrency, per-request refresh, cancel, and fallback",
     globalThis,
     "fetch",
     async (input: string | URL | Request, init?: RequestInit) => {
-      const url =
-        typeof input === "string"
-          ? input
-          : input instanceof URL
-            ? input.href
-            : input.url;
+      const url = String(input);
       if (url.endsWith("/models"))
         return jsonResponse({
           data: [{ api_backend: "responses", id: "grok-4.7" }],
@@ -1027,9 +919,10 @@ test("follow-up runtime concurrency, per-request refresh, cancel, and fallback",
     Date.now() - 1_000;
   await generateText({ model: callable.model, prompt: "second" });
   assert.deepEqual(seenAuth, ["Bearer g1", "Bearer g2"]);
+});
 
-  // 4. OwnModels keeps prior lists when writeSealed fails.
-  mock.restoreAll();
+test("OwnModels keeps the previous order when saving fails", async () => {
+  const dir = await tempDir();
   const ownFile = join(dir, "own.json");
   const own = new OwnModels(ownFile, () => {});
   failWrite = true;
@@ -1039,8 +932,9 @@ test("follow-up runtime concurrency, per-request refresh, cancel, and fallback",
   );
   assert.deepEqual(own.state().bots, ["chatgpt", "grok"]);
   failWrite = false;
+});
 
-  // 5. fallback reports every setup failure when multiple models fail to initialize.
+test("Fallback reports every model setup failure", async () => {
   await assert.rejects(
     () =>
       fallback(

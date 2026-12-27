@@ -1,11 +1,5 @@
 import type { Threads } from "../../src/runtime/threads";
-import {
-  changeWebhook,
-  hookId,
-  makeWebhook,
-  viewWebhook,
-  type SavedWebhook,
-} from "../../src/runtime/webhook";
+import { hookId, type SavedWebhook } from "../../src/runtime/webhook";
 import { hostedLargest } from "../../src/shared/peer";
 import type { Env } from "./env";
 import type { Listener } from "./hook";
@@ -27,6 +21,11 @@ type Options = ConstructorParameters<typeof Threads>[0];
 const no = (what: string) => () =>
   Promise.reject(new Error(`There is no ${what} here.`));
 
+const noScreen = (): never => {
+  throw new Error("There is no screen here.");
+};
+const noPlugins = () => Promise.reject(new Error("There are no plugins here."));
+
 export const hosted = {
   analytics: { capture: () => {}, captureError: () => {} },
   // A team bot is no user's, to the relay's mail.
@@ -37,7 +36,7 @@ export const hosted = {
     state: () => ({ connected: false, setUp: false }),
   },
   chatgpt: {
-    request: () => Promise.reject(new Error("There is no ChatGPT here.")),
+    request: no("ChatGPT"),
     state: () => ({ email: null, pending: null, signedIn: false }),
     voiceCall: () =>
       Promise.reject(new Error("Voice chats run on your computers.")),
@@ -45,19 +44,11 @@ export const hosted = {
   computer: {
     others: () => [],
     reads: () => false,
-    repls: () => {
-      throw new Error("There is no screen here.");
-    },
+    repls: noScreen,
     screen: () => null,
-    target: () => {
-      throw new Error("There is no screen here.");
-    },
-    take: () => {
-      throw new Error("There is no screen here.");
-    },
-    turn: () => {
-      throw new Error("There is no screen here.");
-    },
+    target: noScreen,
+    take: noScreen,
+    turn: noScreen,
   },
   dir: home,
   imessage: {
@@ -79,8 +70,8 @@ export const hosted = {
     apps: async () => null,
     forBots: async () => ({ about: "", tools: {} }),
     ready: () => false,
-    run: () => Promise.reject(new Error("There are no plugins here.")),
-    upload: () => Promise.reject(new Error("There are no plugins here.")),
+    run: noPlugins,
+    upload: noPlugins,
   },
   system: "Linux",
   timers: false,
@@ -138,12 +129,9 @@ export const hookListener = (
       listen(wanted);
     },
     webhooks: {
-      change: changeWebhook,
       delete: (_routineId, { listen }) =>
         ctx.waitUntil(env.HOOKS.getByName(hookId(listen)).forget()),
       listen,
-      make: makeWebhook,
-      view: viewWebhook,
     } satisfies Options["webhooks"],
   };
 };
