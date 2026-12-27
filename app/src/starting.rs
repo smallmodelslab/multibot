@@ -14,6 +14,8 @@ use crate::{
     ui::{Floating as _, failure, muted, strong},
 };
 
+const UPDATE_WIDTH: f32 = 512.;
+
 fn doing(progress: &Progress, again: bool) -> &'static str {
     match progress {
         Progress::Downloading { .. } | Progress::Installing => "Installing Multibot…",
@@ -36,17 +38,21 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
         .px(px(24.))
         .bg(cx.palette().background_0);
     match status {
-        Status::Failed { error, update_app } => screen.child(title("Multibot couldn't start")).child(
-            v_flex()
-                .id("startup-error")
-                .w_full()
-                .max_w(px(460.))
-                .items_center()
-                .text_center()
-                .gap(px(12.))
-                .child(failure("start-retry", error.clone(), |_, cx| store::retry(cx), cx).items_center())
-                .when(*update_app, |view| view.child(crate::settings::update_controls(cx))),
-        ),
+        Status::Failed { error, update_app } => screen
+            .child(title("Multibot couldn't start"))
+            .child(
+                v_flex()
+                    .id("startup-error")
+                    .w_full()
+                    .max_w(px(UPDATE_WIDTH))
+                    .gap(px(20.))
+                    .child(
+                        failure("start-retry", error.clone(), |_, cx| store::retry(cx), cx)
+                            .items_center()
+                            .text_center(),
+                    )
+                    .when(*update_app, |view| view.child(crate::settings::update_controls(cx))),
+            ),
         Status::Doing(progress) => {
             let part = match progress {
                 Progress::Downloading { received, total } => {
@@ -95,10 +101,12 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
     let content = match status {
         Status::Connected => return None,
         Status::Doing(progress) => h_flex()
+            .max_w(px(420.))
             .gap(px(8.))
             .child(Spinner::new().color(cx.palette().text_muted))
             .child(doing(progress, true)),
         Status::Failed { error, update_app } => v_flex()
+            .max_w(px(420.))
             .gap(px(4.))
             .child(strong("Multibot couldn't reconnect"))
             .child(failure(
@@ -108,10 +116,11 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
                 cx,
             ))
             .when(*update_app, |view| {
-                view.child(
+                view.w_full().max_w(px(UPDATE_WIDTH + 24.)).child(
                     div()
                         .id("reconnect-updates")
                         .w_full()
+                        .mt(px(8.))
                         .child(crate::settings::update_controls(cx)),
                 )
             }),
@@ -123,13 +132,7 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
             .left_0()
             .right_0()
             .justify_center()
-            .child(
-                content
-                    .max_w(px(420.))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .floating(px(12.), cx),
-            )
+            .child(content.px(px(12.)).py(px(8.)).floating(px(12.), cx))
             .into_any_element(),
     )
 }

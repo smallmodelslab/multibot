@@ -215,8 +215,7 @@ fn fetch(url: &str, start: u64) -> Result<ureq::http::Response<ureq::Body>> {
             | ureq::Error::ConnectionFailed
             | ureq::Error::BodyStalled),
         ) => Err(error).context(Interrupted(
-            "Multibot couldn't reach the download server. Check your connection and try again."
-                .into(),
+            "Can't reach the download server. Check your connection.".into(),
         )),
         Err(ureq::Error::Tls(_) | ureq::Error::Rustls(_)) => {
             bail!(InvalidSource(
