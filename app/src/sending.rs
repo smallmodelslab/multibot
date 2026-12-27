@@ -3,6 +3,7 @@
 //! they were sent.
 
 mod pending;
+pub(crate) use pending::Drafts;
 
 use std::{
     collections::HashMap,
@@ -225,28 +226,11 @@ pub fn init(cx: &mut App) {
         ..Sending::default()
     });
     cx.set_global(Handle(sending));
-    cx.on_app_quit(|cx| {
-        keep_unfinished(true, cx);
-        async {}
-    })
-    .detach();
 }
 
-fn keep_unfinished(closing: bool, cx: &App) {
-    if let Err(error) = pending::keep(sending(cx).read(cx), closing, cx) {
-        client_log::error(
-            "sending",
-            "Couldn't keep unfinished messages.",
-            json!({"error": error.to_string()}),
-        );
-    }
-}
-
-/// The composer text lives in window.json. Save it alongside the rest
-/// of the drafts when a recovered message changes hands.
-pub fn checkpoint(cx: &App) {
-    crate::kept::flush(cx);
-    keep_unfinished(false, cx);
+pub(crate) fn unfinished(closing: bool, cx: &App) -> Option<Drafts> {
+    let handle = cx.try_global::<Handle>()?;
+    Some(pending::snapshot(handle.0.read(cx), closing, cx))
 }
 
 /// For views to observe.
@@ -414,7 +398,7 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
             } else if outgoing.recovered {
                 // A crash after acknowledgement mustn't offer the same
                 // quote and attachments again on the next launch.
-                checkpoint(cx);
+                crate::kept::checkpoint(cx);
             }
             match sent {
                 // The conversation, read again as it changes, has it from here

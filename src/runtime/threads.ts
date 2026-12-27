@@ -4048,10 +4048,10 @@ export class Threads {
       !thread.inbox[0]?.id.startsWith(multiworkWake)
     )
       return where;
-    const next = thread.inbox.findIndex(
+    const available = thread.inbox.filter(
       ({ id }) => !id.startsWith(multiworkWake),
     );
-    if (next < 0) return where;
+    if (!available.length) return where;
     const pin = thread.saved.runsOn?.id;
     if (
       !this.options
@@ -4064,7 +4064,11 @@ export class Threads {
         )
     )
       return where;
-    thread.inbox.unshift(...thread.inbox.splice(next, 1));
+    // Keep both groups in order. A held wake between queued user messages
+    // would otherwise split what the model can read as a single turn.
+    thread.inbox = available.concat(
+      thread.inbox.filter(({ id }) => id.startsWith(multiworkWake)),
+    );
     return this.placement(threadId, thread);
   }
 

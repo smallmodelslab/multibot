@@ -495,7 +495,7 @@ impl Composer {
             comments::change(&self.thread, cx, |all| *all = back.comments);
             // Read this composer once its update is over. Its text, files
             // and quote must move out of the queue together, even on a swap.
-            cx.defer(|cx| sending::checkpoint(cx));
+            cx.defer(|cx| crate::kept::checkpoint(cx));
         }
     }
 

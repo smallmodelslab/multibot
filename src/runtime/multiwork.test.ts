@@ -58,7 +58,6 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
       /Waiting for Multiwork and a model on One/,
     );
     assert.deepEqual(waiting!.messages, []);
-    ready = true;
     linked = false;
     one.can.splice(one.can.indexOf("multiwork"), 1);
     await one.threads.handle({
@@ -67,10 +66,21 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
       text: "A chat while the link is down",
       uploads: [],
     });
+    ready = true;
+    await one.threads.handle({
+      type: "thread.send",
+      threadId,
+      text: "And a clarification",
+      uploads: [],
+    });
     await idle(one);
     const chatting = await one.threads.handle({ type: "thread.get", threadId });
     assert.equal(chatting!.messages.at(-1)?.text, "Chat works.");
     assert.equal(asked.length, 1);
+    assert.match(
+      asked[0]!,
+      /A chat while the link is down[\s\S]*And a clarification/,
+    );
     linked = true;
     one.can.push("multiwork");
     one.threads.tick();

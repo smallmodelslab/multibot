@@ -147,48 +147,64 @@ pub(super) fn load(cx: &mut App) -> HashMap<SharedString, Vec<Outgoing>> {
     all
 }
 
-pub(super) fn keep(sending: &Sending, closing: bool, cx: &App) -> Result<()> {
-    let restored = crate::composer::restored(cx);
-    let mut drafts = HashMap::<&str, Vec<Draft>>::new();
-    for (thread, out) in &restored {
-        drafts.entry(thread).or_default().push(Draft {
-            in_field: true,
-            ..Draft::save(out)
-        });
-    }
-    for (thread, items) in &sending.unsent {
-        if !items.is_empty() {
-            drafts
-                .entry(thread)
-                .or_default()
-                .extend(items.iter().map(Draft::save));
-        }
-    }
+// Capture image references here. Encoding a large paste belongs on
+// the background writer, after the composer is free to take input.
+pub(crate) struct Drafts {
+    restored: Vec<(SharedString, Outgoing)>,
+    unsent: HashMap<SharedString, Vec<Outgoing>>,
+}
+
+pub(super) fn snapshot(sending: &Sending, closing: bool, cx: &App) -> Drafts {
+    let mut unsent = sending.unsent.clone();
     for (thread, queue) in &sending.waiting {
         // During a recovery, don't add unrelated in-flight sends to
         // disk. They only belong here if quitting interrupts them.
         for item in queue {
             if closing || item.outgoing.recovered {
-                drafts
-                    .entry(thread)
+                unsent
+                    .entry(thread.clone())
                     .or_default()
-                    .push(Draft::save(&item.outgoing));
+                    .push(item.outgoing.clone());
             }
         }
     }
-    let file = path();
-    if drafts.is_empty() {
-        if file.exists() {
-            fs::remove_file(file)?;
-        }
-    } else {
-        fs::create_dir_all(data_folder())?;
-        let part = file.with_extension("json.part");
-        let mut writer = BufWriter::new(File::create(&part)?);
-        serde_json::to_writer(&mut writer, &drafts)?;
-        writer.flush()?;
-        drop(writer);
-        fs::rename(part, file)?;
+    Drafts {
+        restored: crate::composer::restored(cx),
+        unsent,
     }
-    Ok(())
+}
+
+impl Drafts {
+    pub(crate) fn save(self) -> Result<()> {
+        let mut drafts = HashMap::<&str, Vec<Draft>>::new();
+        for (thread, out) in &self.restored {
+            drafts.entry(thread).or_default().push(Draft {
+                in_field: true,
+                ..Draft::save(out)
+            });
+        }
+        for (thread, items) in &self.unsent {
+            if !items.is_empty() {
+                drafts
+                    .entry(thread)
+                    .or_default()
+                    .extend(items.iter().map(Draft::save));
+            }
+        }
+        let file = path();
+        if drafts.is_empty() {
+            if file.exists() {
+                fs::remove_file(file)?;
+            }
+        } else {
+            fs::create_dir_all(data_folder())?;
+            let part = file.with_extension("json.part");
+            let mut writer = BufWriter::new(File::create(&part)?);
+            serde_json::to_writer(&mut writer, &drafts)?;
+            writer.flush()?;
+            drop(writer);
+            fs::rename(part, file)?;
+        }
+        Ok(())
+    }
 }
