@@ -3843,7 +3843,10 @@ export class Bots {
   // However a run ends, a save failing too, the bot stops working and is
   // let go.
   private async runOn(botId: string, bot: Record) {
+    let over = false;
     const setWorking = (working: string | null) => {
+      // A call the run left behind may still say what it does.
+      if (over) return;
       bot.working = working;
       this.changed(botId, bot);
     };
@@ -3854,6 +3857,7 @@ export class Bots {
       ended = true;
     } finally {
       setWorking(null);
+      over = true;
       // Letting the bot go waits its turn among what changes it. A run
       // another server took the bot from, which then came back with more to
       // read, starts again instead.
