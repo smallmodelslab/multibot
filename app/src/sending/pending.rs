@@ -147,7 +147,7 @@ pub(super) fn load(cx: &mut App) -> HashMap<SharedString, Vec<Outgoing>> {
     all
 }
 
-pub(super) fn keep(sending: &Sending, cx: &App) -> Result<()> {
+pub(super) fn keep(sending: &Sending, closing: bool, cx: &App) -> Result<()> {
     let restored = crate::composer::restored(cx);
     let mut drafts = HashMap::<&str, Vec<Draft>>::new();
     for (thread, out) in &restored {
@@ -165,11 +165,15 @@ pub(super) fn keep(sending: &Sending, cx: &App) -> Result<()> {
         }
     }
     for (thread, queue) in &sending.waiting {
-        if !queue.is_empty() {
-            drafts
-                .entry(thread)
-                .or_default()
-                .extend(queue.iter().map(|q| Draft::save(&q.outgoing)));
+        // During a recovery, don't add unrelated in-flight sends to
+        // disk. They only belong here if quitting interrupts them.
+        for item in queue {
+            if closing || item.outgoing.recovered {
+                drafts
+                    .entry(thread)
+                    .or_default()
+                    .push(Draft::save(&item.outgoing));
+            }
         }
     }
     let file = path();

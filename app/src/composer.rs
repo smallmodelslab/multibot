@@ -533,9 +533,13 @@ impl Composer {
             sending::edit(self.thread.clone(), message, text, cx);
             return self.unedited(window, cx);
         }
-        cx.default_global::<Asides>().restored.remove(&self.thread);
+        let recovered = cx
+            .default_global::<Asides>()
+            .restored
+            .remove(&self.thread)
+            .is_some();
         let outgoing = Outgoing {
-            recovered: false,
+            recovered,
             board: self.board,
             text,
             files: std::mem::take(&mut self.files),

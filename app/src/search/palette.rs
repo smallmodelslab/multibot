@@ -347,11 +347,11 @@ impl Palette {
         self.entered = false;
         self.whole.clear();
         self.looking = None;
-        self.answer = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
         if self.query.is_empty() {
             self.asking = None;
+            self.answer = None;
             return;
         }
         let query = self.query.clone();
@@ -653,9 +653,10 @@ impl Palette {
     fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         // What the conversations have isn't of these words yet.
-        if self.stale() && self.chosen == 0 && !rows.first().is_some_and(|row| row.group.here()) {
+        let row = rows.get(self.chosen.min(rows.len().saturating_sub(1)));
+        if self.stale() && !row.is_some_and(|row| row.group.here()) {
             self.entered = true;
-        } else if let Some(row) = rows.get(self.chosen.min(rows.len().saturating_sub(1))) {
+        } else if let Some(row) = row {
             self.take(row, window, cx);
         }
     }
@@ -669,6 +670,7 @@ impl Palette {
     ) -> impl IntoElement + use<> {
         let colors = cx.palette();
         let tall = row.detail.is_some();
+        let stale = !row.group.here() && self.stale();
         let (run, stays) = (row.run.clone(), row.stays);
         h_flex()
             .id(index)
@@ -677,20 +679,23 @@ impl Palette {
             .py(px(5.))
             .gap(px(10.))
             .rounded(px(10.))
-            .when(chosen, |line| line.bg(colors.hover))
-            .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if this.chosen != index {
-                    this.chosen = index;
-                    cx.notify();
-                }
-            }))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if !stays {
-                    this.open = false;
-                    window.close_dialog(cx);
-                }
-                run(this, window, cx);
-            }))
+            .when(stale, |line| line.opacity(0.5))
+            .when(!stale, |line| {
+                line.when(chosen, |line| line.bg(colors.hover))
+                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                        if this.chosen != index {
+                            this.chosen = index;
+                            cx.notify();
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !stays {
+                            this.open = false;
+                            window.close_dialog(cx);
+                        }
+                        run(this, window, cx);
+                    }))
+            })
             .child(
                 h_flex()
                     .w(px(24.))
@@ -777,7 +782,11 @@ impl Render for Palette {
                         .into_any_element(),
                 );
             }
-            places.push(lines.len());
+            // Keep the previous results in place while typing, but only
+            // the local matches can be selected until the new ones arrive.
+            if row.group.here() || !self.stale() {
+                places.push(lines.len());
+            }
             lines.push(
                 self.draw(index, row, index == chosen, cx)
                     .into_any_element(),
@@ -787,6 +796,7 @@ impl Render for Palette {
         let failure = self
             .answer
             .as_ref()
+            .filter(|answer| answer.query == self.query)
             .and_then(|answer| answer.failure.clone());
         let note = failure
             .or_else(|| (count == 0 && !self.stale()).then(|| SharedString::from("Nothing found")));

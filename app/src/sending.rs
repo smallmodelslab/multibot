@@ -226,16 +226,20 @@ pub fn init(cx: &mut App) {
     });
     cx.set_global(Handle(sending));
     cx.on_app_quit(|cx| {
-        if let Err(error) = pending::keep(cx.global::<Handle>().0.read(cx), cx) {
-            client_log::error(
-                "sending",
-                "Couldn't keep unfinished messages.",
-                json!({"error": error.to_string()}),
-            );
-        }
+        keep_unfinished(true, cx);
         async {}
     })
     .detach();
+}
+
+fn keep_unfinished(closing: bool, cx: &App) {
+    if let Err(error) = pending::keep(sending(cx).read(cx), closing, cx) {
+        client_log::error(
+            "sending",
+            "Couldn't keep unfinished messages.",
+            json!({"error": error.to_string()}),
+        );
+    }
 }
 
 /// For views to observe.
@@ -386,6 +390,9 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
                 cx.notify();
             });
             if sent.is_err() {
+                // This attempt failed here, so it can go straight back to
+                // the field even when the first attempt was recovered.
+                outgoing.recovered = false;
                 // One that never started is nowhere to be opened, so its
                 // message goes to the one the user can start now.
                 let back = if starts && talk::talk(&thread, cx).is_none() {
@@ -397,6 +404,10 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
                     sending.unsent.entry(back).or_default().push(outgoing);
                     cx.notify();
                 });
+            } else if outgoing.recovered {
+                // A crash after acknowledgement mustn't offer the same
+                // quote and attachments again on the next launch.
+                keep_unfinished(false, cx);
             }
             match sent {
                 // The conversation, read again as it changes, has it from here

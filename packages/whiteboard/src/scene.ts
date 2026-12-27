@@ -235,6 +235,11 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
   const bounds = boardBounds(shown)!;
   return [
     `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
+    ...(shown.some((element) => element.type === "frame")
+      ? [
+          "Moving a frame carries its members. Specify a member's position only to override where it lands, in board coordinates.",
+        ]
+      : []),
     ...lines,
   ].join("\n");
 };
@@ -395,7 +400,7 @@ export const whiteboardEditSchema = object({
     type: "array",
     maxItems: 200,
     description:
-      "Move, resize, recolour or reword by id. Resize shapes, frames and images with width and height. For text use fontSize. For lines and strokes use points, or x and y to move the whole stroke.",
+      "Move, resize, recolour or reword by id. Moving a frame carries its members. Member positions in this edit override the move in board coordinates. Resize shapes, frames and images with width and height. For text use fontSize. For lines and strokes use points, or x and y to move the whole stroke.",
     items: object(
       {
         id: { type: "string" },
@@ -659,7 +664,12 @@ export const applyEdit = (
     bump(element, { isDeleted: true });
   }
 
-  for (const change of edit.change ?? []) {
+  // Frame moves are relative, member coordinates absolute. Apply frames
+  // first so naming a member before its frame never moves it twice.
+  const changes = [...(edit.change ?? [])];
+  const frame = (id: string) => Number(board.get(id)?.type === "frame");
+  changes.sort((a, b) => frame(b.id) - frame(a.id));
+  for (const change of changes) {
     const element = board.get(change.id);
     if (!element || element.isDeleted)
       throw new Error(`There is no element ${change.id} on the whiteboard.`);
