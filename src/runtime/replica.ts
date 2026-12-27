@@ -23,8 +23,9 @@ import type { Disk } from "./disk";
 // given the bot, which outranks the time, so a server that held the bot before
 // cannot write over the one holding it now, however late it writes.
 export type Version = [at: number, by: string, term?: number];
+type Members = Record<string, Version>;
 type Entry =
-  | { v: Version; size: number; mtime: number }
+  | { v: Version; size: number; mtime: number; members?: Members }
   | { v: Version; gone: true };
 // A thread's files, by their paths in its folder, with `/` between names.
 type Manifest = Record<string, Entry>;
@@ -35,6 +36,7 @@ export type Copy = {
   threadId: string;
   path: string;
   v: Version;
+  members?: Members;
   data: string | null;
 };
 
@@ -43,6 +45,76 @@ const newer = (a: Version, than: Version | undefined) => {
   const terms = (a[2] ?? 0) - (than[2] ?? 0);
   if (terms) return terms > 0;
   return a[0] > than[0] || (a[0] === than[0] && a[1] > than[1]);
+};
+
+// Routines and their sealed webhooks are each kept in one file. Keep the
+// version of each id (even one removed) in the manifest and on the copy.
+// This leaves the files readable by older servers and no secrets in the
+// manifest. A copy from before this information keeps whole-file ordering.
+const grouped = (path: string) =>
+  path === "routines.json" || path === "webhooks.sealed";
+
+const membersOf = (text: string): Map<string, unknown> => {
+  const data = JSON.parse(text);
+  return new Map(
+    Array.isArray(data)
+      ? data.map((row: { id: string }) => [row.id, row] as const)
+      : Object.entries(data),
+  );
+};
+
+const memberVersions = (
+  previous: Entry | undefined,
+  before: string | null,
+  text: string,
+  v: Version,
+) => {
+  const left = before ? membersOf(before) : new Map<string, unknown>();
+  const right = membersOf(text);
+  const versions = new Map(
+    Object.entries(
+      previous && !("gone" in previous) ? (previous.members ?? {}) : {},
+    ),
+  );
+  for (const id of new Set([...left.keys(), ...right.keys()])) {
+    const same = JSON.stringify(left.get(id)) === JSON.stringify(right.get(id));
+    versions.set(id, same && previous ? (versions.get(id) ?? previous.v) : v);
+  }
+  return Object.fromEntries(versions);
+};
+
+const mergeMembers = (
+  path: string,
+  older: string,
+  before: Members,
+  incoming: string,
+  after: Members,
+) => {
+  const here = membersOf(older);
+  const there = membersOf(incoming);
+  const versions = new Map(Object.entries(after));
+  let changed = false;
+  for (const [id, v] of Object.entries(before)) {
+    const theirs = versions.get(id);
+    // A removed routine cannot be edited back to life. A webhook can
+    // deliberately be removed and added again to an existing routine.
+    const removal =
+      path === "routines.json" && theirs && here.has(id) !== there.has(id);
+    if (removal ? here.has(id) : !newer(v, theirs)) continue;
+    if (here.has(id)) there.set(id, here.get(id));
+    else there.delete(id);
+    versions.set(id, v);
+    changed = true;
+  }
+  if (!changed) return null;
+  return {
+    members: Object.fromEntries(versions),
+    text: JSON.stringify(
+      path === "routines.json"
+        ? [...there.values()]
+        : Object.fromEntries(there),
+    ),
+  };
 };
 
 // A thread's library goes before its own files, which refer to it, so a server
@@ -135,6 +207,7 @@ export class Replica {
   private readonly missed = new Map<string, Set<string>>();
   // The servers this one could not catch up with yet.
   private readonly uncaught = new Set<string>();
+  private catchingUp = 0;
   // The retry under way, which a later one waits for rather than repeats,
   // and each server's handing of what it missed, one at a time.
   private retrying: Promise<void> | null = null;
@@ -179,6 +252,12 @@ export class Replica {
   // Whether this server has caught up with every other server it met.
   caughtUp() {
     return this.uncaught.size === 0;
+  }
+
+  // Are copies still arriving in this pass? A failed pass can leave a
+  // server behind for much longer than the actual transfer.
+  receiving() {
+    return this.catchingUp > 0;
   }
 
   // Sends no copies until `sendCopies`: what is going stops, and what
@@ -240,9 +319,9 @@ export class Replica {
   async load() {
     this.cleared = false;
     await this.disk.mkdir(this.options.dir, { recursive: true });
-    for (const { name: threadId } of await this.disk.entries(
-      this.options.dir,
-    )) {
+    for (const folder of await this.disk.entries(this.options.dir)) {
+      if (!folder.isDirectory() || folder.isSymbolicLink()) continue;
+      const threadId = folder.name;
       const saved = await this.disk
         .readFile(this.file(threadId, versions))
         .then(
@@ -250,6 +329,12 @@ export class Replica {
           () => null,
         );
       if (saved) {
+        const marker = saved[deleted];
+        if (marker && "gone" in marker) {
+          this.manifests.set(threadId, { [deleted]: marker });
+          await this.cleanDeleted(threadId);
+          continue;
+        }
         // A write cut short once it was recorded is finished, in a folder of
         // the bot's too, such as its history.
         for (const [path, entry] of Object.entries(saved))
@@ -399,13 +484,13 @@ export class Replica {
     return made;
   }
 
-  private async saveManifest(threadId: string) {
+  private async saveManifest(
+    threadId: string,
+    manifest = this.manifests.get(threadId) ?? {},
+  ) {
     const path = this.file(threadId, versions);
     await this.disk.mkdir(dirname(path), { recursive: true });
-    await this.disk.writeFile(
-      `${path}.tmp`,
-      JSON.stringify(this.manifests.get(threadId) ?? {}),
-    );
+    await this.disk.writeFile(`${path}.tmp`, JSON.stringify(manifest));
     await this.disk.rename(`${path}.tmp`, path);
   }
 
@@ -424,6 +509,7 @@ export class Replica {
     path: string,
     v: Version,
     found?: Info | null,
+    members?: Members,
   ) {
     const manifest = this.manifests.get(threadId) ?? {};
     this.manifests.set(threadId, manifest);
@@ -435,7 +521,7 @@ export class Replica {
             .then((stats) => (stats.isFile() ? stats : null), absent)
         : found;
     manifest[path] = info
-      ? { mtime: info.mtimeMs, size: info.size, v }
+      ? { mtime: info.mtimeMs, size: info.size, v, members }
       : { gone: true, v };
     try {
       await this.saveManifest(threadId);
@@ -617,17 +703,38 @@ export class Replica {
         return { sent: null };
       const file = this.file(threadId, path);
       await this.disk.mkdir(dirname(file), { recursive: true });
+      const v = this.next(threadId, path, made.term);
+      const text =
+        !sealed(path) || grouped(path) ? JSON.stringify(made.data) : null;
+      let members: Members | undefined;
+      if (grouped(path)) {
+        const before = !this.has(threadId, path)
+          ? null
+          : sealed(path)
+            ? await this.opened(threadId, path)
+            : ((await this.readOwn(file))?.toString() ?? null);
+        members = memberVersions(
+          this.manifests.get(threadId)?.[path],
+          before,
+          text!,
+          v,
+        );
+      }
       if (sealed(path)) {
-        await this.disk.writeSealed(file, made.data);
-        await this.record(threadId, path, this.next(threadId, path, made.term));
+        await this.disk.writeSealed(
+          file,
+          text === null ? made.data : JSON.parse(text),
+        );
+        await this.record(threadId, path, v, undefined, members);
       } else {
         const ready = `${file}.tmp`;
-        await this.disk.writeFile(ready, JSON.stringify(made.data));
+        await this.disk.writeFile(ready, text!);
         const undo = await this.record(
           threadId,
           path,
-          this.next(threadId, path, made.term),
+          v,
           await this.disk.lstat(ready),
+          members,
         );
         try {
           await this.disk.rename(ready, file);
@@ -690,13 +797,38 @@ export class Replica {
     return changed ?? 0;
   }
 
-  // A deleted thread leaves only what marks it deleted.
+  // Record the deletion before removing even one file. A crash must leave
+  // either the whole thread or the marker, never a gap that a peer can fill.
+  private async markDeleted(threadId: string, v: Version) {
+    const folder = await this.disk.lstat(this.file(threadId)).catch(absent);
+    if (folder && !folder.isDirectory())
+      throw new Error("The thread's folder was replaced.");
+    const marker: Manifest = { [deleted]: { gone: true, v } };
+    await this.saveManifest(threadId, marker);
+    this.manifests.set(threadId, marker);
+    await this.cleanDeleted(threadId);
+  }
+
+  // A file still open can wait for the next start. Never let cleanup keep
+  // the committed deletion from reaching the other computers.
+  private async cleanDeleted(threadId: string) {
+    const entries = await this.disk
+      .entries(this.file(threadId))
+      .catch(() => []);
+    for (const entry of entries) {
+      if (entry.name === versions) continue;
+      await this.disk
+        .rm(this.file(threadId, entry.name), {
+          force: true,
+          recursive: true,
+        })
+        .catch(() => {});
+    }
+  }
+
   async delete(threadId: string) {
     const { sent } = await this.change(threadId, async () => {
-      const v = this.next(threadId, deleted);
-      await this.disk.rm(this.file(threadId), { force: true, recursive: true });
-      this.manifests.set(threadId, { [deleted]: { gone: true, v } });
-      await this.saveManifest(threadId);
+      await this.markDeleted(threadId, this.next(threadId, deleted));
       return { sent: this.send(threadId, deleted) };
     });
     await sent;
@@ -727,7 +859,8 @@ export class Replica {
       if (entry && "gone" in entry)
         return { threadId, data: null, path, v: entry.v };
       const data = entry ? await this.encode(threadId, path, limit) : null;
-      if (entry && data !== null) return { threadId, data, path, v: entry.v };
+      if (entry && data !== null)
+        return { threadId, data, path, v: entry.v, members: entry.members };
       if (entry && (await this.stays(threadId, path, limit))) return null;
       throw new Error("That file isn't there to send.");
     });
@@ -738,13 +871,11 @@ export class Replica {
     return this.change(copy.threadId, () => this.take(copy));
   }
 
-  private async take({ threadId, data, path, v }: Copy) {
+  private async take({ threadId, data, path, v, members }: Copy) {
     const manifest = this.manifests.get(threadId);
     if (manifest?.[deleted] || !newer(v, manifest?.[path]?.v)) return;
     if (path === deleted) {
-      await this.disk.rm(this.file(threadId), { force: true, recursive: true });
-      this.manifests.set(threadId, { [deleted]: { gone: true, v } });
-      await this.saveManifest(threadId);
+      await this.markDeleted(threadId, v);
       await this.options.onApplied(threadId, path);
       return;
     }
@@ -804,19 +935,41 @@ export class Replica {
           ? await this.opened(threadId, path)
           : ((await this.readOwn(this.file(threadId, path)))?.toString() ??
             null);
-    const merged =
-      older === null
-        ? null
-        : this.options.merge(
-            path,
-            older,
-            Buffer.from(data!, "base64").toString(),
-          );
+    const previous = manifest?.[path];
+    let merged: string | null = null;
+    if (older !== null) {
+      const incoming = Buffer.from(data!, "base64").toString();
+      if (
+        grouped(path) &&
+        members &&
+        previous &&
+        !("gone" in previous) &&
+        previous.members
+      ) {
+        const both = mergeMembers(
+          path,
+          older,
+          previous.members,
+          incoming,
+          members,
+        );
+        if (both) {
+          merged = both.text;
+          members = both.members;
+        }
+      } else merged = this.options.merge(path, older, incoming);
+    }
     if (merged === null) {
       await this.put(threadId, path, data);
       // A removal is recorded as such, not as what another spelling of its
       // path finds where letters' case isn't told apart.
-      await this.record(threadId, path, v, data === null ? null : undefined);
+      await this.record(
+        threadId,
+        path,
+        v,
+        data === null ? null : undefined,
+        members,
+      );
     } else {
       const ours: Version = [
         Math.max(Date.now(), v[0] + 1),
@@ -824,7 +977,7 @@ export class Replica {
       ];
       const both = Buffer.from(merged).toString("base64");
       await this.put(threadId, path, both);
-      await this.record(threadId, path, ours);
+      await this.record(threadId, path, ours, undefined, members);
       void this.send(threadId, path);
     }
     await this.options.onApplied(threadId, path);
@@ -834,6 +987,7 @@ export class Replica {
   // its own files. A file that could not be had leaves the rest to be taken,
   // and the server to catch up with again.
   async catchUp(hostId: string) {
+    this.catchingUp += 1;
     this.uncaught.delete(hostId);
     const failures: unknown[] = [];
     try {
@@ -884,6 +1038,8 @@ export class Replica {
         }
     } catch (error) {
       failures.push(error);
+    } finally {
+      this.catchingUp -= 1;
     }
     if (!failures.length) return;
     this.uncaught.add(hostId);

@@ -1,31 +1,37 @@
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
-import { useEffect, useState } from "react";
+import { useEffect, useReducer } from "react";
 
 import {
   uploadLimits,
   type Attachment,
   type Upload,
 } from "@wrkrsh/multibots-runtime";
-import { call } from "./data";
+import { call, pairing, useComputers } from "./data";
 
 // A file of a thread's, as a data URL, read once from a server.
-const dataUrls = new Map<string, string>();
 export const useDataUrl = (
   threadId: string,
   file: Pick<Attachment, "path" | "type">,
 ) => {
   const key = `${threadId}:${file.path}`;
-  const [url, setUrl] = useState(() => dataUrls.get(key) ?? null);
+  const { hosts } = useComputers();
+  const online = hosts
+    .filter((host) => host.serves)
+    .map((host) => host.id)
+    .sort()
+    .join(" ");
+  const cache = pairing.previews;
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    if (dataUrls.has(key)) return;
+    if (!online || cache.has(key)) return;
     let current = true;
     call({ threadId, path: file.path, type: "file.read" }).then(
       (data) => {
         const value = `data:${file.type};base64,${data}`;
-        dataUrls.set(key, value);
-        if (current) setUrl(value);
+        cache.set(key, value);
+        if (current) refresh();
       },
       // Gone since it was sent.
       () => {},
@@ -33,8 +39,8 @@ export const useDataUrl = (
     return () => {
       current = false;
     };
-  }, [threadId, file.path, file.type, key]);
-  return url;
+  }, [threadId, file.path, file.type, key, online, cache]);
+  return cache.get(key) ?? null;
 };
 
 // A file of a thread's opened in Quick Look, from a copy on the phone.

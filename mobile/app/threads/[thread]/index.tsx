@@ -75,7 +75,7 @@ const itemsOf = (messages: Message[], now: number): Item[] =>
 
 export default function Conversation() {
   const { thread: threadId } = useLocalSearchParams<{ thread: string }>();
-  const { chat, host } = useChat(threadId);
+  const { chat, callHold } = useChat(threadId);
   const { hosts } = useComputers();
   const detail = useThreadDetail(threadId);
   const failure = useFailure(threadKey(threadId));
@@ -171,7 +171,7 @@ export default function Conversation() {
               chat={chat}
               color={color}
               key={threadId}
-              onReplied={() => setReplyTo(null)}
+              onReply={setReplyTo}
               replyTo={replyTo}
             />
           ) : hosts.length ? null : (
@@ -232,8 +232,9 @@ export default function Conversation() {
           ) : null
         }
         right={
-          chat && host?.voice ? (
+          chat ? (
             <GlassButton
+              hold={callHold}
               icon="phone"
               label={`Call ${chat.bot.name}`}
               onPress={() => router.push(`/threads/${threadId}/call`)}

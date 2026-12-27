@@ -85,6 +85,7 @@ impl Conversation {
         }
         self.composer.update(cx, |composer, cx| {
             composer.board = on;
+            composer.take_back(window, cx);
             composer.hold = self.hold(cx);
             composer.rehint(window, cx);
             composer

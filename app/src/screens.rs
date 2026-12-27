@@ -134,7 +134,7 @@ impl Stage {
         let screen = cx.new(|cx| {
             let mut screen = Screen::new(runtime, id, Showing::Large, window, cx);
             if taking {
-                screen.take(window, cx);
+                screen.take(host.os == "macOS", window, cx);
             }
             screen
         });
@@ -244,7 +244,9 @@ impl Stage {
                     quiet_button("take", "Take over")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.taking = true;
-                            this.screen.update(cx, |screen, cx| screen.take(window, cx));
+                            this.screen.update(cx, |screen, cx| {
+                                screen.take(this.host.os == "macOS", window, cx)
+                            });
                             cx.notify();
                         }))
                         .held(hold),

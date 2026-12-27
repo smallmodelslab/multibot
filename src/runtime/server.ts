@@ -5,6 +5,7 @@ import {
   access,
   chmod,
   mkdir,
+  mkdtemp,
   open as openFile,
   readFile,
   readlink,
@@ -13,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { homedir, hostname, userInfo } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -60,7 +61,7 @@ import {
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
-import { linkedName, Multiwork } from "./multiwork";
+import { inboxName, linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
 import { features } from "./features/index";
@@ -76,11 +77,10 @@ import { relay } from "./relay";
 import { follow, moving, update, VERSION } from "./release";
 import { largestFile, Replica } from "./replica";
 import { answerer, moved, reads, router } from "./route";
-import { appSealed, readSealed } from "./seal";
+import { appSealed } from "./seal";
 import { hearsName } from "../shared/voice";
 import { localShell } from "./tools";
 import { serverVoice } from "./voice";
-import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
 import { localZone } from "./zone";
 
@@ -584,6 +584,7 @@ export const serve = async (again: string[]) => {
   let threads: Threads | null = null;
   let serving = false;
   const self = (): HostInfo => {
+    const linked = multiwork.state().linked;
     const chatgptIn = chatgpt.state().signedIn;
     const grokIn = grok.state().signedIn;
     const [calls] = own.voice(chatgptIn);
@@ -598,7 +599,7 @@ export const serve = async (again: string[]) => {
         ...canDo,
         boardName,
         ...(voice.hears() ? [hearsName] : []),
-        ...(multiwork.state().linked ? [linkedName] : []),
+        ...(linked ? [linkedName, inboxName(linked.userId)] : []),
       ],
       id: hostId,
       multiworkAccount: multiwork.account(),
@@ -625,10 +626,11 @@ export const serve = async (again: string[]) => {
   // of itself: all pick the same one to write a thread.
   const servers = (): ThreadServer[] =>
     [...(serving && threads ? [self()] : []), ...peers.servers()].map(
-      ({ can, cloud, id, model, name, running }) => ({
+      ({ can, cloud, id, model, multiworkAccount, name, running }) => ({
         can: can ?? [],
         cloud: cloud ?? false,
         id,
+        multiworkAccount,
         name,
         ready: model !== null,
         running,
@@ -781,30 +783,52 @@ export const serve = async (again: string[]) => {
         "Update and reopen Multibot on this computer to typeset documents.",
       );
     const { command } = registered;
-    return new Promise<string>((done, fail) => {
-      const child = execFile(
-        command[0]!,
-        command.slice(1),
-        {
-          maxBuffer: (document ? 8 : 256) * 1024 * 1024,
-          signal,
-          timeout: document ? 15_000 : 60_000,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) =>
-          error
-            ? fail(
-                new Error(
-                  document
-                    ? stderr.trim().slice(0, 1024) ||
-                        "The Typst document took too long or could not be rendered."
-                    : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
-                ),
-              )
-            : done(stdout.trim()),
-      );
-      child.stdin?.on("error", fail).end(JSON.stringify(input));
-    });
+    // In extraction mode AppImage reuses the same directory per image
+    // and removes it on exit. Keep each render separate from the window.
+    const folder =
+      process.platform === "linux" &&
+      (command.includes("--appimage-extract-and-run") ||
+        (process.env.APPIMAGE_EXTRACT_AND_RUN &&
+          command[0]!.endsWith(".AppImage")))
+        ? await mkdtemp(join(tmpdir(), "multibot-render-"))
+        : undefined;
+    try {
+      const output = await new Promise<string>((done, fail) => {
+        const child = execFile(
+          command[0]!,
+          command.slice(1),
+          {
+            env: folder ? { ...process.env, TMPDIR: folder } : undefined,
+            maxBuffer: (document ? 8 : 256) * 1024 * 1024,
+            signal,
+            timeout: document ? 15_000 : 60_000,
+            windowsHide: true,
+          },
+          (error, stdout, stderr) =>
+            error
+              ? fail(
+                  new Error(
+                    document
+                      ? stderr.trim().slice(0, 1024) ||
+                          "The Typst document took too long or could not be rendered."
+                      : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
+                  ),
+                )
+              : done(stdout.trim()),
+        );
+        child.stdin?.on("error", fail).end(JSON.stringify(input));
+      });
+      if (!folder) return output;
+      // The launcher also writes extracted paths to stdout, sometimes
+      // directly after the JSON from an older renderer.
+      const line = output
+        .split("\n")
+        .find((row) => row.startsWith(document ? "{" : "iVBOR"));
+      if (!line) throw new Error("The Multibot renderer returned no image.");
+      return line.split(join(folder, "appimage_extracted_"), 1)[0]!.trim();
+    } finally {
+      if (folder) await rm(folder, { recursive: true, force: true });
+    }
   };
   const typeset = async (typst: string, signal?: AbortSignal) =>
     JSON.parse(await render({ typst }, signal)) as ReturnType<
@@ -921,6 +945,7 @@ export const serve = async (again: string[]) => {
     // Each server online takes what this one wrote while they were apart
     // before any copy made since, as one coming online later does.
     await Promise.all([...met].map((id) => replica.meet(id)));
+    await made.adopt(join(home, "webhooks.json"));
     serving = true;
     made.start();
     multiwork.serve({
@@ -931,15 +956,6 @@ export const serve = async (again: string[]) => {
         made.wakeFromMultiwork(threadId, wakeId, account, text),
     });
     hostChanged();
-    // Released versions kept webhooks for the whole computer.
-    const legacy = join(home, "webhooks.json");
-    const webhooksBefore = await readSealed<{
-      [routineId: string]: SavedWebhook;
-    }>(legacy).catch(() => null);
-    if (webhooksBefore) {
-      await made.adopt(webhooksBefore);
-      await rm(legacy, { force: true });
-    }
     await computer.start();
     await texting;
     // Not when it serves again after turning server mode off was refused.

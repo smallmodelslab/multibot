@@ -862,9 +862,8 @@ pub fn merge_elements(
             }
         }
     }
-    // Match the runtime's window for merging offline edits.
-    let cutoff = now() - 90 * 24 * 60 * 60 * 1000_i64;
-    merged.retain(|element| !element.is_deleted || element.updated > cutoff);
+    // The runtime keeps compact deletion records for as long as an outbox
+    // on another computer may still have the old elements.
     in_order(&mut merged);
     merged
 }

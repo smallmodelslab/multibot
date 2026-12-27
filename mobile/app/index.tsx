@@ -5,7 +5,7 @@ import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
 import { draftsWaiting } from "@wrkrsh/multibots-runtime";
-import { pin, remove, showError, startThread } from "../src/actions";
+import { pin, showError, startThread } from "../src/actions";
 import { BotAvatar, StatusDot } from "../src/bot-avatar";
 import {
   outdated,
@@ -156,21 +156,6 @@ const ChatRow = ({
           }}
         />
       )}
-      renderRightActions={
-        kind === "thread"
-          ? (_progress, _translation, swipeable) => (
-              <Action
-                color="#FF3B30"
-                icon="trash.fill"
-                label={`Delete ${title}`}
-                onPress={() => {
-                  swipeable.close();
-                  void remove(thread);
-                }}
-              />
-            )
-          : undefined
-      }
     >
       <Pressable
         accessibilityHint={waitingHint(chat)}

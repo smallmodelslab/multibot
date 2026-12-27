@@ -119,15 +119,16 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
           began.resolve();
           await proceed.promise;
           return cell(
-            `await board.add({type:"frame", x:-35, y:-70, width:300, height:230, name:"Results"})
-            const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial", angle:30})
+            `const frame = await board.add({type:"frame", x:-35, y:-70, width:300, height:230, name:"Results"})
+            const box = await board.add({type:"rectangle", frameId:frame.id, x:0, y:0, width:230, height:90, text:"Initial", angle:30})
             const label = (await board.list()).find(e=>e.containerId===box.id)
             await board.update(label.id, {fontSize:16})
             const current = await board.get(box.id)
             await board.update(box.id, {angle:current.angle, text:"Net growth", strokeColor:"#373737"})
             const arrow = await board.add({type:"arrow", points:[[100,130],[120,150],[140,130]], angle:90, text:"Total"})
             const {points} = await board.get(arrow.id)
-            await board.update(arrow.id, {points:points.map(([x,y])=>[x+40,y])})`,
+            await board.update(arrow.id, {points:points.map(([x,y])=>[x+40,y])})
+            await board.update(frame.id, {x:365, y:-20, width:350})`,
           );
         },
         "Added a summary.",
@@ -174,6 +175,9 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     assert.equal(label?.text, "Net growth");
     assert.equal(label?.fontSize, 16);
     assert.equal(label?.angle, box?.angle);
+    assert.deepEqual([box?.x, box?.y, box?.width], [400, 50, 230]);
+    assert.equal(label?.frameId, box?.frameId);
+    assert.equal(label!.x + label!.width / 2, 515);
     assert.equal(label?.strokeColor, "#373737");
     const arrow = elements.find((e) => e.type === "arrow")!;
     assert.deepEqual([arrow.x, arrow.y, arrow.angle], [140, 130, Math.PI / 2]);
@@ -201,6 +205,77 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     );
   } finally {
     proceed.resolve();
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a frame carries its end of an arrow and leaves the other end attached outside", async () => {
+  const dir = await folder();
+  const at = await started(
+    server({
+      dir,
+      features: [],
+      says: [cell('await board.update("frame", {x: 50, y: 25})'), "Moved."],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const shape = {
+      version: 1,
+      versionNonce: 1,
+      index: null,
+      updated: Date.now(),
+      isDeleted: false,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 200,
+    };
+    await at.threads.handle({
+      type: "whiteboard.save",
+      threadId,
+      elements: [
+        { ...shape, type: "frame", id: "frame" },
+        {
+          ...shape,
+          type: "rectangle",
+          id: "outside",
+          x: 400,
+          boundElements: [{ type: "arrow", id: "link" }],
+        },
+        {
+          ...shape,
+          type: "arrow",
+          id: "link",
+          frameId: "frame",
+          x: 100,
+          y: 100,
+          width: 300,
+          height: 0,
+          points: [
+            [0, 0],
+            [300, 0],
+          ],
+          endBinding: { elementId: "outside" },
+        },
+      ],
+    });
+    await send(at, threadId, "Move the frame");
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    const link = elements.find((e) => e.id === "link")!;
+    assert.deepEqual([link.x, link.y], [150, 125]);
+    assert.deepEqual(link.points, [
+      [0, 0],
+      [250, -25],
+    ]);
+    assert.deepEqual(link.endBinding, { elementId: "outside" });
+  } finally {
     await at.threads.close();
     await rm(dir, { recursive: true, force: true });
   }
@@ -314,7 +389,7 @@ test("a concurrent user edit survives a slow typeset and an old copy cannot resu
           ...mine,
           version: mine.version + 1,
           isDeleted: true,
-          updated: Date.now() - 2 * 86_400_000,
+          updated: Date.now() - 365 * 86_400_000,
         },
       ],
     });
@@ -323,11 +398,9 @@ test("a concurrent user edit survives a slow typeset and an old copy cannot resu
       threadId,
       elements: [mine],
     });
-    assert.ok(
-      (await scene()).elements.every(
-        (element) => element.isDeleted && !element.customData,
-      ),
-    );
+    const removed = (await scene()).elements;
+    assert.equal(removed.length, 1);
+    assert.ok(removed[0]!.isDeleted && !removed[0]!.customData);
   } finally {
     proceed.resolve();
     await at.threads.close();

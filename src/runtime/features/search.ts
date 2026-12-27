@@ -122,8 +122,13 @@ const inLinks = (words: Matcher) => {
   return (threadId: string, message: Message, found: FoundLink[]) => {
     const text = textOf(message);
     if (!text.includes("://")) return;
-    for (const [, title, address] of text.matchAll(link)) {
-      const url = address!.replace(/[.,;:!?*_]+$/, "");
+    for (const match of text.matchAll(link)) {
+      const [, title, address] = match;
+      const emphasis =
+        !title && text.slice(0, match.index).match(/_{1,2}$/)?.[0];
+      let url = title ? address! : address!.replace(/[.,;:!?*]+$/, "");
+      if (emphasis && url.endsWith(emphasis))
+        url = url.slice(0, -emphasis.length);
       const key = `${threadId} ${url}`;
       if (seen.has(key) || !words.in(`${title ?? ""} ${url}`)) continue;
       seen.add(key);

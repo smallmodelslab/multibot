@@ -42,7 +42,7 @@ export type LibraryCommands = {
   // size of the whole.
   read: {
     input: { path: string; from: number };
-    result: { data: string; size: number };
+    result: { data: string; size: number; modifiedAt?: number };
   };
   // The part of a file the user sends that starts at `at`, each once the one
   // before is there: with its last the file is in the bot's folder, for

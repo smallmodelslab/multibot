@@ -137,12 +137,14 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
             return written.await;
         }
         let mut file = fs::File::create(&partial.0)?;
-        let (mut at, mut size) = (0, None);
+        let (mut at, mut expected) = (0, None);
         loop {
             #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
             struct Part {
                 data: String,
                 size: u64,
+                modified_at: Option<f64>,
             }
             let part: Part = cx
                 .update(|cx| {
@@ -158,8 +160,9 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
             let came;
             (file, came) = written.await?;
             at += came;
-            let size = *size.get_or_insert(part.size);
-            if part.size != size || at > size || came == 0 && at < size {
+            let version = (part.size, part.modified_at);
+            let size = part.size;
+            if version != *expected.get_or_insert(version) || at > size || came == 0 && at < size {
                 bail!("{path} changed while it was read. Try again.");
             }
             if at == size {

@@ -7,8 +7,8 @@ use std::{collections::HashMap, sync::Arc};
 use gpui::{
     App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
     ExternalPaths, Global, InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
-    div, img, prelude::FluentBuilder as _, px,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription,
+    WeakEntity, Window, div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -28,7 +28,7 @@ use crate::{
     speaking::{Speaking, WRITING_DOWN},
     theme::ActivePalette as _,
     toast,
-    ui::{Held as _, IconName, icon, icon_button},
+    ui::{Held as _, IconName, icon, icon_button, quiet_button},
     words::{bytes, excerpt, excerpt_of},
 };
 
@@ -43,6 +43,7 @@ pub enum ComposerEvent {
 /// or the app closes.
 #[derive(Default)]
 struct Aside {
+    restored: bool,
     replied: Option<Arc<Message>>,
     /// The message they are editing, and its words now.
     edit: Option<(Arc<Message>, String)>,
@@ -50,8 +51,59 @@ struct Aside {
 }
 
 #[derive(Default)]
-struct Asides(HashMap<SharedString, Aside>);
+struct Asides {
+    saved: HashMap<SharedString, Aside>,
+    restored: HashMap<SharedString, WeakEntity<Composer>>,
+}
 impl Global for Asides {}
+
+/// The words are already kept in window.json. Keep the rest of a recovered
+/// upload until it is sent or cleared, even across another restart.
+pub fn restored(cx: &App) -> Vec<(SharedString, Outgoing)> {
+    let Some(asides) = cx.try_global::<Asides>() else {
+        return Vec::new();
+    };
+    let mut drafts = Vec::new();
+    let mut add = |id: &SharedString, files: &[Picked], reply: &Option<Arc<Message>>| {
+        let comments = comments::of(id, cx);
+        if !files.is_empty() || reply.is_some() || !comments.is_empty() {
+            drafts.push((
+                id.clone(),
+                Outgoing {
+                    files: files.to_vec(),
+                    replied: reply.clone(),
+                    comments: comments.to_vec(),
+                    ..Outgoing::default()
+                },
+            ));
+        }
+    };
+    for (id, aside) in &asides.saved {
+        if aside.restored {
+            add(id, &aside.files, &aside.replied);
+        }
+    }
+    for (id, weak) in &asides.restored {
+        if let Some(composer) = weak.upgrade() {
+            let view = composer.read(cx);
+            add(id, &view.files, &view.replied);
+        }
+    }
+    drafts
+}
+
+pub fn reopen(id: SharedString, draft: Outgoing, cx: &mut App) {
+    comments::change(&id, cx, |all| *all = draft.comments);
+    cx.default_global::<Asides>().saved.insert(
+        id,
+        Aside {
+            restored: true,
+            replied: draft.replied,
+            files: draft.files,
+            edit: None,
+        },
+    );
+}
 
 /// Adds to what is written in a thread the user left, or to an edit there.
 pub fn write_later(thread: &str, edited: Option<&str>, words: &str, cx: &mut App) {
@@ -66,7 +118,7 @@ pub fn write_later(thread: &str, edited: Option<&str>, words: &str, cx: &mut App
             add(kept.written.entry(thread.to_owned()).or_default());
         }),
         Some(id) => {
-            let aside = cx.default_global::<Asides>().0.get_mut(thread);
+            let aside = cx.default_global::<Asides>().saved.get_mut(thread);
             let edit = aside.and_then(|aside| aside.edit.as_mut());
             if let Some((_, text)) = edit.filter(|(message, _)| message.id == id) {
                 add(text);
@@ -112,12 +164,19 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let aside = cx.default_global::<Asides>().0.remove(&thread);
+        let aside = cx.default_global::<Asides>().saved.remove(&thread);
         let Aside {
+            restored,
             replied,
             edit,
             files,
         } = aside.unwrap_or_default();
+        if restored {
+            let view = cx.weak_entity();
+            cx.default_global::<Asides>()
+                .restored
+                .insert(thread.clone(), view);
+        }
         let (editing, written) = match edit {
             Some((message, text)) => (Some(message), text),
             None => (None, written(&thread, cx)),
@@ -156,6 +215,7 @@ impl Composer {
         .detach();
         cx.observe_window_activation(window, |this, _, cx| this.drop_dictation(cx))
             .detach();
+        let board = kept(cx).boards.contains(thread.as_ref());
         let mut this = Self {
             thread,
             field,
@@ -166,7 +226,7 @@ impl Composer {
             name,
             working: false,
             starts: false,
-            board: false,
+            board,
             speaking: Speaking::default(),
             hold: None,
             _subscriptions: [changes, commented],
@@ -217,14 +277,23 @@ impl Composer {
     fn put_aside(&mut self, cx: &mut App) {
         let text = self.text(cx).to_string();
         let aside = Aside {
+            restored: cx
+                .default_global::<Asides>()
+                .restored
+                .remove(&self.thread)
+                .is_some(),
             replied: self.replied.take(),
             edit: self.editing.take().map(|message| (message, text)),
             files: std::mem::take(&mut self.files),
         };
-        if aside.replied.is_none() && aside.edit.is_none() && aside.files.is_empty() {
+        if !aside.restored
+            && aside.replied.is_none()
+            && aside.edit.is_none()
+            && aside.files.is_empty()
+        {
             return;
         }
-        let asides = &mut cx.default_global::<Asides>().0;
+        let asides = &mut cx.default_global::<Asides>().saved;
         asides.insert(self.thread.clone(), aside);
     }
 
@@ -398,25 +467,44 @@ impl Composer {
         took
     }
 
-    /// Takes back what didn't reach the thread, before what was written since.
+    /// Unsent messages keep their own mode, quote, comments and files.
+    fn restore(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let busy = !self.text(cx).is_empty()
+            || !self.files.is_empty()
+            || self.replied.is_some()
+            || !comments::of(&self.thread, cx).is_empty();
+        if self.editing.is_some() || busy && !manual || self.writing_down(cx) {
+            return;
+        }
+        let instead = busy.then(|| Outgoing {
+            recovered: false,
+            board: self.board,
+            text: self.text(cx).to_string(),
+            files: self.files.clone(),
+            comments: comments::of(&self.thread, cx).to_vec(),
+            replied: self.replied.clone(),
+        });
+        if let Some(back) = take_unsent(&self.thread, self.board, manual, instead, cx) {
+            let view = cx.weak_entity();
+            cx.default_global::<Asides>()
+                .restored
+                .insert(self.thread.clone(), view);
+            self.write(back.text, window, cx);
+            self.files = back.files;
+            self.replied = back.replied;
+            comments::change(&self.thread, cx, |all| *all = back.comments);
+            // Read this composer once its update is over. Its text, files
+            // and quote must move out of the queue together, even on a swap.
+            cx.defer(|cx| crate::kept::checkpoint(cx));
+        }
+    }
+
     pub fn take_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.editing.is_some() {
             return;
         }
-        while let Some(back) = take_unsent(&self.thread, cx) {
-            let since = self.text(cx);
-            let text = [back.text.as_str(), since.as_ref()]
-                .into_iter()
-                .filter(|text| !text.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            self.write(text, window, cx);
-            self.files.splice(0..0, back.files);
-            comments::change(&self.thread, cx, |all| {
-                all.splice(0..0, back.comments);
-            });
-            self.replied = self.replied.take().or(back.replied);
-        }
+        self.restore(false, window, cx);
+        cx.notify();
         // An edit waits until they aren't writing.
         if !self.busy(cx)
             && self.replied.is_none()
@@ -448,7 +536,13 @@ impl Composer {
             sending::edit(self.thread.clone(), message, text, cx);
             return self.unedited(window, cx);
         }
+        let recovered = cx
+            .default_global::<Asides>()
+            .restored
+            .remove(&self.thread)
+            .is_some();
         let outgoing = Outgoing {
+            recovered,
             board: self.board,
             text,
             files: std::mem::take(&mut self.files),
@@ -510,6 +604,24 @@ impl Composer {
 
     fn chips(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
         let mut chips = Vec::new();
+        if sending::sending(cx)
+            .read(cx)
+            .unsent(&self.thread, self.board)
+        {
+            let why = if self.editing.is_some() {
+                Some("Finish editing this message first.")
+            } else if self.writing_down(cx) {
+                Some("Wait for dictation to finish.")
+            } else {
+                None
+            };
+            chips.push(
+                quiet_button("restore-unsent", "Restore unsent message")
+                    .on_click(cx.listener(|this, _, window, cx| this.restore(true, window, cx)))
+                    .held(why.map(SharedString::from))
+                    .into_any_element(),
+            );
+        }
         if let Some(message) = self.editing.as_ref().or(self.replied.as_ref()) {
             let name = if self.editing.is_some() {
                 "Editing".into()

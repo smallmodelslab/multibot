@@ -27,6 +27,8 @@ pub struct Controls {
     wheel: Point<f32>,
     /// What was copied last was copied there.
     pub copied_there: bool,
+    /// Which shortcut pastes on the computer being controlled.
+    pub mac: bool,
     /// The key that pastes is down.
     pasting: bool,
 }
@@ -174,7 +176,42 @@ impl Controls {
             if !text.is_empty() {
                 session.copy(&text);
             }
-            session.input(&tap("v"));
+            // Switch the shortcut modifier only for the paste, preserving Shift
+            // and restoring what is still physically down on this keyboard.
+            let (paste, other) = if self.mac {
+                ("meta", "control")
+            } else {
+                ("control", "meta")
+            };
+            let mut events = Vec::new();
+            let add = !self.pressed.contains(&paste);
+            let lift = self.pressed.contains(&other);
+            if add {
+                events.push(Input::Key {
+                    key: paste,
+                    down: true,
+                });
+            }
+            if lift {
+                events.push(Input::Key {
+                    key: other,
+                    down: false,
+                });
+            }
+            events.extend(tap("v"));
+            if lift {
+                events.push(Input::Key {
+                    key: other,
+                    down: true,
+                });
+            }
+            if add {
+                events.push(Input::Key {
+                    key: paste,
+                    down: false,
+                });
+            }
+            session.input(&events);
             return;
         }
         // Typed without the shortcut's keys, which stay down here.

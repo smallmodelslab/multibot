@@ -153,6 +153,9 @@ pub(crate) async fn check_signature(file: &Path) -> Result<()> {
         .is_ok()
     } else if cfg!(windows) {
         let script = [
+            // An inherited PowerShell 7 module path can hide Windows
+            // PowerShell's own Get-AuthenticodeSignature.
+            r"$env:PSModulePath = $PSHOME + '\Modules'",
             "$name = { param($s) $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }",
             "$theirs = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNED",
             "$ours = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNER",

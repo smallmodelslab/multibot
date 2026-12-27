@@ -196,9 +196,9 @@ fn main() {
         store::init(cx);
         whiteboard::init(cx);
         files::init(cx);
+        comments::init(cx);
         sending::init(cx);
         nav::init(cx);
-        comments::init(cx);
         shortcuts::init(cx);
         links::init(cx);
         updates::init(cx);
