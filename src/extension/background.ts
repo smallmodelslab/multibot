@@ -21,20 +21,20 @@ import {
   type,
 } from "./page";
 
-// Multibots' hands in the user's Chrome. Bots work in tabs of their own, in
-// a window of each bot's that opens without taking the focus, grouped under
-// the bot's name; the user's own tabs stay theirs. A tab is a bot's while it
-// stays in that bot's window. While a bot acts, Chrome shows its bar saying
-// Multibots is debugging the browser; cancelling it there, or Stop in the
-// popup, stops every bot until the user lets them go on. Nothing connects
-// until the user, told what bots do and where what they read goes, allows
-// it on the page the extension opens when installed.
+// Multibot's hands in the user's Chrome. The bot works in tabs of its own, in a
+// window for each thread that opens without taking the focus, grouped under the
+// thread's title; the user's own tabs stay theirs. A tab is a thread's while it
+// stays in that thread's window. While the bot acts, Chrome shows its bar saying
+// Multibot is debugging the browser; cancelling it there, or Stop in the popup,
+// stops it until the user lets it go on. Nothing connects until the user, told
+// what the bot does and where what it reads goes, allows it on the page the
+// extension opens when installed.
 
-type Owner = { bot: string; window: number };
+type Owner = { thread: string; window: number };
 
 // Kept in session storage for Chrome restarting this worker.
 const owners = new Map<number, Owner>();
-// What bots may not read, in every form a page may show it: in any tab, or in
+// What the bot may not read, in every form a page may show it: in any tab, or in
 // one; and the fields filled in each (`Field.key`). Kept as the owners are, so
 // for as long as Chrome is open.
 let hidden: string[] = [];
@@ -42,7 +42,7 @@ const hiddenIn = new Map<number, string[]>();
 const filled = new Map<number, Set<string>>();
 const attached = new Set<number>();
 const queues = new Map<number, Promise<unknown>>();
-// What bots asked for and wasn't answered yet, by its id.
+// What was asked for and isn't answered yet, by its id.
 const asked = new Map<number, AbortController>();
 let port: chrome.runtime.Port | null = null;
 let connected = false;
@@ -90,13 +90,13 @@ const hide = async (tab: number, fields: BrowserFilling[], keys: string[]) => {
   await saveHidden();
 };
 
-// What a tab's bot may not read there, or in any tab.
+// What the bot may not read there, or in any tab.
 const formsIn = (tab: number | null) => [
   ...hidden,
   ...(tab === null ? [...hiddenIn.values()].flat() : (hiddenIn.get(tab) ?? [])),
 ];
 
-// What a bot is told, without what it may not read. An origin says where a
+// What the bot is told, without what it may not read. An origin says where a
 // field is, whatever it reads like; the outline has it out already, its refs
 // whole; and pictures are taken without it.
 const asIs = new Set(["image", "images", "origin", "outline"]);
@@ -145,17 +145,17 @@ const release = async (tab: number) => {
     await chrome.debugger.detach({ tabId: tab }).catch(() => {});
 };
 
-// The bot's own tab, shown in its window.
-const own = async (bot: string, tab: number) => {
+// The thread's own tab, shown in its window.
+const own = async (thread: string, tab: number) => {
   const owner = owners.get(tab);
   const current = await chrome.tabs.get(tab).catch(() => null);
-  if (owner?.bot !== bot || current?.windowId !== owner.window)
+  if (owner?.thread !== thread || current?.windowId !== owner.window)
     throw new Error(
       `Tab ${tab} is not one of yours. Use tabs to list yours, or open one.`,
     );
   if (!web(current.pendingUrl ?? current.url ?? ""))
     throw new Error(
-      "Bots use web pages only, not Chrome's own or local files.",
+      "Only web pages can be used, not Chrome's own or local files.",
     );
   if (!current.active) await chrome.tabs.update(tab, { active: true });
   return tab;
@@ -180,8 +180,8 @@ const debug = async (tab: number) => {
   }
 };
 
-const open = async (bot: string, name: string, url: string) => {
-  const sibling = [...owners].find(([, owner]) => owner.bot === bot);
+const open = async (thread: string, name: string, url: string) => {
+  const sibling = [...owners].find(([, owner]) => owner.thread === thread);
   let tab: chrome.tabs.Tab;
   if (sibling) {
     tab = await chrome.tabs.create({ url, windowId: sibling[1].window });
@@ -191,7 +191,7 @@ const open = async (bot: string, name: string, url: string) => {
   }
   if (tab?.id === undefined || tab.windowId === undefined)
     throw new Error("Chrome did not open the tab.");
-  owners.set(tab.id, { bot, window: tab.windowId });
+  owners.set(tab.id, { thread, window: tab.windowId });
   await save();
   const group = sibling
     ? (await chrome.tabs.get(sibling[0])).groupId
@@ -209,7 +209,7 @@ const open = async (bot: string, name: string, url: string) => {
 
 const stoppedError = () =>
   new Error(
-    "The user stopped bots in Chrome. They can let them go on in the Multibots extension.",
+    "The user stopped you in Chrome. They can let you go on in the Multibot extension.",
   );
 
 const run = async (
@@ -218,19 +218,19 @@ const run = async (
 ): Promise<unknown> => {
   if (stopped) throw stoppedError();
   signal.throwIfAborted();
-  const { bot } = request;
+  const { thread } = request;
   switch (request.action) {
     case "tabs":
       return Promise.all(
         [...owners]
-          .filter(([, owner]) => owner.bot === bot)
+          .filter(([, owner]) => owner.thread === thread)
           .map(([tab]) => describe(tab)),
       );
     case "open":
       if (!web(request.url)) throw new Error("Open http or https addresses.");
-      return open(bot, request.name, request.url);
+      return open(thread, request.name, request.url);
   }
-  const tab = await own(bot, request.tab);
+  const tab = await own(thread, request.tab);
   switch (request.action) {
     case "navigate":
       if (!web(request.url)) throw new Error("Open http or https addresses.");
@@ -389,7 +389,7 @@ const connect = () => {
         void chrome.alarms.clear("reconnect");
         return;
       }
-      // Multibots updated the folder this was loaded from.
+      // Multibot updated the folder this was loaded from.
       if ("reload" in message) return chrome.runtime.reload();
       if ("error" in message) {
         error = message.error;

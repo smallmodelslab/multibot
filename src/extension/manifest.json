@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
-  "name": "Multibots",
-  "description": "Lets your Multibots bots use tabs of their own in your Chrome.",
+  "name": "Multibot",
+  "description": "Lets Multibot use tabs of its own in your Chrome.",
   "minimum_chrome_version": "125",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAooeSmhxzaBZyMOlut9I0fqN5GQR+JAaca+8elP1UjSnOy4wELRZ3T4zJHHEJZEhdUMI8qyDOgbX23nerP9f0/Y40LndEbyfHZKO05BN1oUGWbBXKSlJvDwzASG1LoQdCZMxn6bIos8ZpYELF0VRJ+jBM4Jh8h91s8HeuG4Vn4SPjCFGWyH8d1GcETRaX7ji0dFKZ/NCzXWxyyozP6mntArH+wM0CaVVtuBAm7vVTQS9KSjgTIyz2DBV481xRWnqkW4O6wWVJky7S1AFou1tq4WCZ/vxIo/IcJnpN8VLXl7mE9VQfdMSmD1AE4wxWDxijdzF1jCEg3B2XT8MEv2iEWQIDAQAB",
   "permissions": [
@@ -13,6 +13,6 @@
     "tabs"
   ],
   "background": { "service_worker": "background.js", "type": "module" },
-  "action": { "default_popup": "popup.html", "default_title": "Multibots" },
+  "action": { "default_popup": "popup.html", "default_title": "Multibot" },
   "icons": { "128": "icon.png" }
 }

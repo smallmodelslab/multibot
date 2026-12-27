@@ -1,8 +1,8 @@
 /// <reference types="chrome" />
 
-// What bots do in Chrome and where what they read goes, and the button that
-// allows it; then whether Multibots is connected and bots are at work, and
-// the button that stops every bot in Chrome, or lets them go on.
+// What the bot does in Chrome and where what it reads goes, and the button that
+// allows it; then whether Multibot is connected and at work, and the button that
+// stops it in Chrome, or lets it go on.
 
 const statusLine = document.querySelector<HTMLParagraphElement>("#status")!;
 const toggle = document.querySelector<HTMLButtonElement>("#toggle")!;
@@ -23,21 +23,21 @@ const show = ({ allowed, connected, error, stopped, tabs }: State) => {
   statusLine.textContent = error
     ? error
     : !connected
-      ? "Open Multibots on this computer. Chrome connects to it by itself."
+      ? "Open Multibot on this computer. Chrome connects to it by itself."
       : stopped
-        ? "Bots are stopped. Their tabs stay as they were."
+        ? "Stopped. Its tabs stay as they were."
         : tabs
-          ? `Bots are using ${tabs === 1 ? "1 tab" : `${tabs} tabs`} of their own.`
-          : "Connected. Bots open tabs of their own when they need them.";
+          ? `Using ${tabs === 1 ? "1 tab" : `${tabs} tabs`} of its own.`
+          : "Connected. Multibot opens tabs of its own when it needs them.";
   toggle.hidden = !allowed || !connected;
-  toggle.textContent = stopped ? "Let bots go on" : "Stop bots";
+  toggle.textContent = stopped ? "Let it go on" : "Stop";
 };
 
 const ask = async (message: string) =>
   show((await chrome.runtime.sendMessage(message)) as State);
 
 toggle.onclick = () =>
-  void ask(toggle.textContent === "Stop bots" ? "stop" : "go on");
+  void ask(toggle.textContent === "Stop" ? "stop" : "go on");
 allow.onclick = () => void ask("allow");
 void ask("connect");
 setInterval(() => void ask("status"), 1000);

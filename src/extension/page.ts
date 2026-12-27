@@ -7,7 +7,7 @@ import type {
 } from "../shared/browser";
 import { concealed } from "../shared/conceal";
 
-// What a bot does in one of its tabs, over the debugger Chrome attaches to
+// What the bot does in one of its tabs, over the debugger Chrome attaches to
 // it: the page's accessibility tree with refs, trusted input that leaves
 // the user's pointer alone, screenshots, and reading a long page or list
 // whole. Scripts of the extension's own run in a world of their own, apart
@@ -204,7 +204,7 @@ const treeOf = async (
 
 // The tab's accessibility tree as an outline, one element a line, each with
 // the ref actions take: the whole page, or the part under a ref. A field
-// `filled` with what bots aren't shown says only that it holds something, and
+// `filled` with what the bot isn't shown says only that it holds something, and
 // `told` takes what they aren't out of any other.
 export const snapshot = async (
   tab: Tab,
@@ -661,7 +661,7 @@ const capture = async (
   return data;
 };
 
-// Without any of `forms`, which bots aren't shown.
+// Without any of `forms`, which the bot isn't shown.
 export const screenshot = async (tab: Tab, forms: string[]) => {
   const size = (
     await evaluate(tab, "({ width: innerWidth, height: innerHeight })")
@@ -966,7 +966,7 @@ function moved(this: Element, below: number) {
 // pins to the view once.
 // Pictures of each step, with what an earlier one showed cut off, make
 // one tall image, cut into parts when that is too tall to read, without any
-// of `forms`, which bots aren't shown.
+// of `forms`, which the bot isn't shown.
 export const scrollCapture = async (
   tab: Tab,
   target: BrowserTarget,

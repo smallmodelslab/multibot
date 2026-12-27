@@ -1,14 +1,14 @@
-// What Multibots and its Chrome extension say to each other, through the native
+// What Multibot and its Chrome extension say to each other, through the native
 // messaging host Chrome starts for the extension (src/runtime/browser.ts).
-// Multibots asks only for what a thread does in its own tabs; the extension
+// Multibot asks only for what a thread does in its own tabs; the extension
 // carries each out with code of its own, and never runs code it was sent.
 
 export const browserHost = "ai.smallmodelslab.multibots";
 // Chrome shows it as the extension's version. An extension Chrome loaded before
-// Multibots updated its folder reloads from it when this differs. 2: the
+// Multibot updated its folder reloads from it when this differs. 2: the
 // extension asks the user before it connects. 4: it fills fields with what
-// threads aren't shown.
-export const browserProtocol = 4;
+// threads aren't shown. 5: tabs are a thread's.
+export const browserProtocol = 5;
 
 // A tab of a thread's: Chrome's id for it, and what it shows.
 export type BrowserTab = { tab: number; url: string; title: string };
@@ -95,12 +95,12 @@ export type BrowserResults = {
 
 // On the line between them: requests carry an id their reply repeats.
 export type BrowserRequest = BrowserCommand & { id: number };
-// Multibots no longer waits for the one of that id. An extension from before
+// Multibot no longer waits for the one of that id. An extension from before
 // it knew this does the command all the same.
 export type BrowserCancel = { cancel: number };
 export type BrowserReply = { id: number; result?: unknown; error?: string };
-// What Multibots tells the extension when it connects: go ahead, reload
-// from the folder Multibots updated, or why it can't.
+// What Multibot tells the extension when it connects: go ahead, reload
+// from the folder Multibot updated, or why it can't.
 export type BrowserWelcome =
   | { ready: true }
   | { reload: true }

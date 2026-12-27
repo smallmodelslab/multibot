@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 
-// Pages the end-to-end test has bots use: a form, a long virtualized list
+// Pages the end-to-end test has the bot use: a form, a long virtualized list
 // in a dialog that scrolls inside itself under a sticky header, as
 // Instagram's group members are, and a page that loads more as it is
 // scrolled to its end.
