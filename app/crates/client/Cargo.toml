@@ -1,0 +1,25 @@
+[package]
+name = "multibot-client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Multibot's connection to its runtime"
+
+[dependencies]
+anyhow.workspace = true
+flate2 = "1"
+futures.workspace = true
+getrandom = "0.4"
+hmac = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.11"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
+ureq.workspace = true
+
+[dev-dependencies]
+tokio = { version = "1", features = ["time"] }
