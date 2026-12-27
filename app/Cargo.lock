@@ -5326,7 +5326,6 @@ dependencies = [
  "image",
  "quick-xml 0.42.0",
  "roxmltree",
- "smallvec",
  "tiny-skia",
  "ttf-parser",
  "typed-arena",
