@@ -315,7 +315,7 @@ impl Composer {
         }
     }
 
-    /// The window was left with them down, so that them going up isn't heard.
+    /// Focus left with the keys down, so their release may not be heard.
     pub fn drop_dictation(&mut self, cx: &mut Context<Self>) {
         if self.speaking.pressed.take().is_some() {
             self.stop_dictating(cx);

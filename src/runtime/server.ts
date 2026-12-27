@@ -553,6 +553,7 @@ export const serve = async (again: string[]) => {
   );
   const multiwork = new Multiwork(join(home, "multiwork.json"), {
     computerName: name,
+    servers: () => peers.servers(),
     // The main thread goes to a computer that is linked.
     onChange: () => {
       hostChanged();
@@ -591,6 +592,7 @@ export const serve = async (again: string[]) => {
         ...(multiwork.state().linked ? [linkedName] : []),
       ],
       id: hostId,
+      multiworkAccount: multiwork.account(),
       model:
         first === "chatgpt"
           ? "ChatGPT"
@@ -721,6 +723,7 @@ export const serve = async (again: string[]) => {
       tellChange(change);
     },
     onHosts: () => {
+      multiwork.serversChanged();
       void pushState();
       void serversChanged();
     },
@@ -861,7 +864,7 @@ export const serve = async (again: string[]) => {
       renderBoard,
       replica,
       servers,
-      earlier: () => peers.earlier(),
+      earlier: (withModel) => peers.earlier(withModel),
       awaited: () =>
         peers.cloudState() === "offline" ? "Multibot Cloud" : null,
       webhooks,

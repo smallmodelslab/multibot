@@ -103,7 +103,10 @@ impl Whiteboard {
         });
         let focus = cx.focus_handle();
         let subscriptions = [
-            cx.on_release(Self::flush),
+            cx.on_release(|this, cx| {
+                this.editor.finish();
+                this.flush(cx);
+            }),
             cx.on_blur(&focus, window, |this, _, cx| {
                 this.space = false;
                 // What a picker changes is still being written.

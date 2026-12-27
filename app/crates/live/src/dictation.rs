@@ -15,7 +15,7 @@ use crate::{
     Runtime, ask_voice,
     audio::{Device, Echo, Microphone},
     hearing::{self, Hearing, loudness, wav},
-    memo::pause_playing,
+    memo::Recording,
 };
 
 /// A dictation shorter than this that heard nothing was a slip.
@@ -64,6 +64,7 @@ impl Dictation {
         thread: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> Self {
+        Recording::watch(cx);
         let (write, mut written) = mpsc::unbounded::<(usize, Task<Result<String>>)>();
         let writing = cx.spawn(async move |this: WeakEntity<Self>, cx| {
             while let Some((start, words)) = written.next().await {
@@ -118,7 +119,7 @@ impl Dictation {
         if self.listening() {
             return;
         }
-        pause_playing(cx);
+        Recording::start(cx);
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let (tell, mut told) = mpsc::unbounded();
             let heard = move |block: &[f32]| drop(tell.unbounded_send(block.to_vec()));
@@ -155,6 +156,7 @@ impl Dictation {
         let Some(mut listening) = self.listening.take() else {
             return;
         };
+        Recording::stop(cx);
         self.level = 0.;
         if let Some(samples) = listening.hearing.pause() {
             listening.heard = true;

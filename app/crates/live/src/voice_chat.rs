@@ -27,7 +27,7 @@ use crate::{
     audio::{BLOCK, Echo, Microphone, Picked, RATE, Speaker},
     clip::{Clip, Tape},
     hearing::{self, Hearing, wav},
-    memo::pause_playing,
+    memo::Recording,
     opus,
     rtc::{Carries, Event, Peer},
     sound::{Meter, Voice},
@@ -107,7 +107,8 @@ impl VoiceChat {
         picked: Picked,
         cx: &mut Context<Self>,
     ) -> Self {
-        pause_playing(cx);
+        Recording::watch(cx);
+        Recording::start(cx);
         let (tell, mut told) = mpsc::unbounded();
         let (over, ended) = oneshot::channel();
         let ended = ended.map(|_| ()).shared();
@@ -190,6 +191,7 @@ impl VoiceChat {
         if self.running.take().is_none() {
             return;
         }
+        Recording::stop(cx);
         self.microphone = None;
         self.call = None;
         cx.emit(VoiceChatEvent::Ended);

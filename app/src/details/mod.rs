@@ -60,7 +60,7 @@ const LIT_MS: u64 = 1600;
 
 /// A team bot's name and instructions are as long as its server takes.
 const LONGEST_NAME: usize = 40;
-const LONGEST_INSTRUCTIONS: usize = 2000;
+const LONGEST_INSTRUCTIONS: usize = 20_000;
 
 pub struct Details {
     talk: Talk,
@@ -148,7 +148,7 @@ impl Details {
         let title = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(UNNAMED)
-                .validate(move |name, _| !shared || name.chars().count() <= LONGEST_NAME)
+                .validate(move |name, _| !shared || name.encode_utf16().count() <= LONGEST_NAME)
                 .default_value(name(&talk))
         });
         let instructions_field = cx.new(|cx| {

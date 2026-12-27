@@ -14,7 +14,7 @@ use gpui_component::{
     h_flex, v_flex,
 };
 use multibot_client::protocol::feature_command;
-use multibot_live::{MemoPlayer, MemoProblem, Playing};
+use multibot_live::{MemoPlayer, MemoProblem, Playing, Recording};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -104,7 +104,7 @@ pub(super) struct Sound {
 pub(super) struct Memo {
     open: bool,
     player: Entity<MemoPlayer>,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 /// How loud the memo is along it, the part that played over the rest.
@@ -140,6 +140,7 @@ impl Look for Memo {
             open: false,
             _subscriptions: [
                 cx.observe(&player, |_, _, cx| cx.notify()),
+                cx.observe_global::<Recording>(|_, cx| cx.notify()),
                 cx.subscribe(&player, |_, _, MemoProblem(problem), cx| {
                     toast::failed(problem.clone(), cx);
                 }),
@@ -162,7 +163,11 @@ impl Look for Memo {
         } else {
             (IconName::Play, "Play voice memo")
         };
-        let hold = this.hold(cx).filter(|_| state == Playing::Stopped);
+        let hold = if Recording::active(cx) {
+            Some("Hang up or stop dictation to play a voice memo".into())
+        } else {
+            this.hold(cx).filter(|_| state == Playing::Stopped)
+        };
         let play = Button::new("play")
             .primary()
             .icon(icon(mark).size(px(14.)))

@@ -638,6 +638,9 @@ test("a server of an earlier release goes on with the routines from before it", 
       ["Before", 0],
       ["Since", 1],
     ]);
+    // Saving Since's next time must not advance Before's on disk.
+    const [still] = JSON.parse(await readFile(kept, "utf8")) as Routine[];
+    assert.deepEqual(still, before);
     // It went, having run what was due then.
     earlier = false;
     one.threads.tick();
@@ -645,6 +648,56 @@ test("a server of an earlier release goes on with the routines from before it", 
       ["Before", 1],
       ["Since", 2],
     ]);
+  } finally {
+    await one.threads.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("an older server without a model leaves a one-off for after the upgrade", async () => {
+  const dir = await folder();
+  let earlier = true;
+  const make = () =>
+    started(
+      server({
+        dir,
+        earlier: (withModel) => earlier && !withModel,
+        features: [],
+      }),
+    );
+  let one = await make();
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Trips"));
+    await one.threads.close();
+    const at = Date.now();
+    const before = {
+      enabled: true,
+      id: "before",
+      instructions: "Say hello.",
+      nextRunAt: at,
+      schedule: { kind: "once", at },
+      title: "Before",
+    };
+    const kept = join(dir, threadId, "routines.json");
+    await writeFile(
+      kept,
+      JSON.stringify([before, { ...before, id: "since", madeAt: at - minute }]),
+    );
+    one = await make();
+    one.threads.tick();
+    const detail = await seen(one, threadId, (now) =>
+      Boolean(now.runs?.since?.[0]?.endedAt),
+    );
+    assert.equal(detail.runs?.before, undefined);
+    await one.threads.close();
+    assert.deepEqual(JSON.parse(await readFile(kept, "utf8")), [before]);
+    earlier = false;
+    one = await make();
+    one.threads.tick();
+    const done = await seen(one, threadId, (now) =>
+      Boolean(now.runs?.before?.[0]?.endedAt),
+    );
+    assert.equal(done.routines.length, 0);
   } finally {
     await one.threads.close();
     await rm(dir, { force: true, recursive: true });

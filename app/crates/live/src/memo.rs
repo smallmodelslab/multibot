@@ -1,9 +1,10 @@
-use std::{pin::pin, sync::Arc, time::Duration};
+use std::{collections::HashSet, pin::pin, sync::Arc, time::Duration};
 
 use anyhow::{Error, Result};
 use futures::future::{Either, select};
 use gpui::{
-    App, AppContext as _, AsyncApp, Context, EventEmitter, Global, SharedString, Task, WeakEntity,
+    App, AppContext as _, AsyncApp, Context, EntityId, EventEmitter, Global, SharedString, Task,
+    WeakEntity,
 };
 use serde_json::json;
 
@@ -45,8 +46,39 @@ struct Current(Option<WeakEntity<MemoPlayer>>);
 
 impl Global for Current {}
 
+/// All calls and dictations using a microphone, across windows.
+#[derive(Default)]
+pub struct Recording(HashSet<EntityId>);
+
+impl Global for Recording {}
+
+impl Recording {
+    pub(crate) fn watch<T: 'static>(cx: &mut Context<T>) {
+        let id = cx.entity_id();
+        cx.on_release(move |_, cx| {
+            cx.default_global::<Self>().0.remove(&id);
+        })
+        .detach();
+    }
+
+    pub(crate) fn start<T: 'static>(cx: &mut Context<T>) {
+        let id = cx.entity_id();
+        cx.default_global::<Self>().0.insert(id);
+        pause_playing(cx);
+    }
+
+    pub(crate) fn stop<T: 'static>(cx: &mut Context<T>) {
+        let id = cx.entity_id();
+        cx.default_global::<Self>().0.remove(&id);
+    }
+
+    pub fn active(cx: &App) -> bool {
+        cx.try_global::<Self>().is_some_and(|all| !all.0.is_empty())
+    }
+}
+
 /// Pauses the voice memo that plays, as the microphone would hear it.
-pub(crate) fn pause_playing(cx: &mut App) {
+fn pause_playing(cx: &mut App) {
     if let Some(player) = cx.default_global::<Current>().0.take() {
         let _ = player.update(cx, |player, cx| player.pause(cx));
     }
@@ -84,7 +116,7 @@ impl MemoPlayer {
     /// Plays it, or goes on where it was paused, on the speaker the user
     /// picked.
     pub fn play(&mut self, speaker: Option<Device>, cx: &mut Context<Self>) {
-        if matches!(self.state, Playing::Loading | Playing::Playing) {
+        if Recording::active(cx) || matches!(self.state, Playing::Loading | Playing::Playing) {
             return;
         }
         let this = cx.weak_entity();

@@ -1,4 +1,4 @@
-import type { Bot } from "@wrkrsh/multibots-runtime";
+import type { Bot, BotChange } from "@wrkrsh/multibots-runtime";
 import { accessoriesSchema, defaultAccessories } from "../avatars/appearance";
 import { defaultVoice } from "../shared/voice";
 
@@ -7,16 +7,57 @@ import { defaultVoice } from "../shared/voice";
 
 export const identityFile = "identity.json";
 
+// A pin or a change of computer on an older release dates the whole bot.json
+// anew. Keep edits made since the upgrade apart from those snapshots.
+type Profile = Omit<Bot, "main">;
+type Edits = {
+  [K in keyof Profile]?: { at: number; value: Profile[K] };
+};
+type Former = Pick<Bot, "instructions" | "name"> & {
+  at: number;
+  edits?: Pick<Edits, "name" | "instructions">;
+};
+
 export type Identity = Bot & {
-  // When its main thread was made, and when it last changed.
+  // When its main thread was made, and when its old profile was last saved.
   born: number;
   at: number;
+  edits?: Edits;
   // When the user picked that as their primary bot, or 0.
   picked: number;
   // What the user's other bots went by, by the threads that are theirs since,
   // each with when it changed.
-  former: {
-    [threadId: string]: Pick<Bot, "instructions" | "name"> & { at: number };
+  former: { [threadId: string]: Former };
+};
+
+export const editProfile = (edits: Edits = {}, change: BotChange): Edits => {
+  const next = { ...edits };
+  for (const key of Object.keys(change) as (keyof Profile)[]) {
+    const value = change[key];
+    if (value === undefined) continue;
+    const at = Math.max(Date.now(), (edits[key]?.at ?? 0) + 1);
+    Object.assign(next, { [key]: { at, value } });
+  }
+  return next;
+};
+
+const mergedEdits = (a: Edits = {}, b: Edits = {}) => {
+  const edits = { ...b };
+  for (const key of Object.keys(a) as (keyof Profile)[]) {
+    const edit = a[key]!;
+    if (!b[key] || edit.at > b[key].at) Object.assign(edits, { [key]: edit });
+  }
+  return edits;
+};
+
+export const profileOf = (base: Identity): Profile => {
+  const { edits } = base;
+  return {
+    accessories: edits?.accessories?.value ?? base.accessories,
+    hue: edits?.hue?.value ?? base.hue,
+    instructions: edits?.instructions?.value ?? base.instructions,
+    name: edits?.name?.value ?? base.name,
+    voice: edits?.voice?.value ?? base.voice,
   };
 };
 
@@ -88,10 +129,23 @@ export const mergeIdentities = (a: Identity, b: Identity): Identity => {
     : [b, a];
   const { at, instructions, main, name } = other;
   const former = { ...kept.former };
-  for (const [id, entry] of Object.entries({
+  for (const [id, entry] of Object.entries<Former>({
     ...other.former,
     ...(apart && { [main]: { at, instructions, name } }),
-  }))
-    if (!(former[id] && former[id].at >= entry.at)) former[id] = entry;
-  return { ...kept, former };
+  })) {
+    if (id === kept.main) continue;
+    const before = former[id];
+    former[id] = before
+      ? {
+          ...(before.at >= entry.at ? before : entry),
+          edits: mergedEdits(entry.edits, before.edits),
+        }
+      : entry;
+  }
+  return {
+    ...kept,
+    edits: mergedEdits(a.edits, b.edits),
+    former,
+    picked: apart ? kept.picked : Math.max(a.picked, b.picked),
+  };
 };

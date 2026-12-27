@@ -238,7 +238,7 @@ const capturedTextLimit = 40_000;
 // The tabs a thread uses in the user's Chrome, through the Multibot extension.
 type BotBrowser = {
   thread: string;
-  name: string;
+  name: () => string;
   send: Browser["send"];
   onUse: () => void;
 };
@@ -285,7 +285,9 @@ scroll_capture {tab, ref or x and y?, maxSteps?} reads a long page, or the list 
       }
       if (action === "open")
         return said(
-          tabLine(await send({ action, thread, name, url: need(url, "url") })),
+          tabLine(
+            await send({ action, thread, name: name(), url: need(url, "url") }),
+          ),
         );
       const tab = need(input.tab, "tab");
       switch (action) {

@@ -30,7 +30,7 @@ import {
 // what the bot does and where what it reads goes, allows it on the page the
 // extension opens when installed.
 
-type Owner = { thread: string; window: number };
+type Owner = { thread: string; window: number; group?: number };
 
 // Kept in session storage for Chrome restarting this worker.
 const owners = new Map<number, Owner>();
@@ -191,17 +191,21 @@ const open = async (thread: string, name: string, url: string) => {
   }
   if (tab?.id === undefined || tab.windowId === undefined)
     throw new Error("Chrome did not open the tab.");
-  owners.set(tab.id, { thread, window: tab.windowId });
+  const owner: Owner = { thread, window: tab.windowId };
+  owners.set(tab.id, owner);
   await save();
   const group = sibling
     ? (await chrome.tabs.get(sibling[0])).groupId
     : chrome.tabGroups.TAB_GROUP_ID_NONE;
   const groupId = await chrome.tabs.group({
     tabIds: tab.id,
-    ...(group !== chrome.tabGroups.TAB_GROUP_ID_NONE
+    ...(group !== chrome.tabGroups.TAB_GROUP_ID_NONE &&
+    group === sibling?.[1].group
       ? { groupId: group }
       : { createProperties: { windowId: tab.windowId } }),
   });
+  owner.group = groupId;
+  await save();
   await chrome.tabGroups.update(groupId, { color: "green", title: name });
   await settle(tab.id);
   return describe(tab.id);
@@ -220,6 +224,25 @@ const run = async (
   signal.throwIfAborted();
   const { thread } = request;
   switch (request.action) {
+    case "rename": {
+      // A tab the user dragged into a different group doesn't name that group.
+      const renamed = new Set<number>();
+      for (const [tab, owner] of owners) {
+        const { group } = owner;
+        if (
+          owner.thread !== thread ||
+          group === undefined ||
+          renamed.has(group)
+        )
+          continue;
+        const current = await chrome.tabs.get(tab).catch(() => null);
+        if (current?.windowId !== owner.window || current.groupId !== group)
+          continue;
+        await chrome.tabGroups.update(group, { title: request.name });
+        renamed.add(group);
+      }
+      return null;
+    }
     case "tabs":
       return Promise.all(
         [...owners]

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 pub use audio::{Device, Devices, Picked};
 pub use dictation::{Dictation, DictationEvent};
-pub use memo::{MemoPlayer, MemoProblem, Playing};
+pub use memo::{MemoPlayer, MemoProblem, Playing, Recording};
 pub use screen::{Screen, Showing};
 pub use voice_chat::{VoiceChat, VoiceChatEvent, VoiceKind};
 

@@ -139,7 +139,7 @@ export const server = ({
   browser?: ConstructorParameters<typeof Threads>[0]["browser"];
   computer?: Partial<ConstructorParameters<typeof Threads>[0]["computer"]>;
   // Whether a server of an earlier release is online.
-  earlier?: () => boolean;
+  earlier?: (withModel?: boolean) => boolean;
   features?: Feature[];
   hostId?: string;
   says?: Says;

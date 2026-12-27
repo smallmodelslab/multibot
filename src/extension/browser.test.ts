@@ -181,7 +181,7 @@ after(async () => {
 const toolsOf = (thread: string) =>
   botTools({
     browser: {
-      name: `Thread ${thread}`,
+      name: () => `Thread ${thread}`,
       thread,
       onUse: () => {},
       send: browser.send,

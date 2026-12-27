@@ -161,6 +161,7 @@ pub fn menu(talk: &Talk, menu: PopupMenu, cx: &App) -> PopupMenu {
         })
     };
     let news = unread(&talk.thread, cx);
+    let id = talk.id.clone();
     let menu = menu
         .item(
             PopupMenuItem::new(if news {
@@ -170,14 +171,17 @@ pub fn menu(talk: &Talk, menu: PopupMenu, cx: &App) -> PopupMenu {
             })
             .icon(menu_icon(IconName::MailOpen))
             .disabled(talk.thread.last.is_none())
-            .on_click(with(|talk, _, cx| {
-                if unread(&talk.thread, cx) {
+            .on_click(move |_, _, cx| {
+                let Some(talk) = talk::talk(&id, cx) else {
+                    return;
+                };
+                if news {
                     mark_read(&talk.thread, cx);
                 } else {
                     mark_unread(&talk.thread, cx);
                 }
                 store::store(cx).update(cx, |_, cx| cx.notify());
-            })),
+            }),
         )
         .item(
             PopupMenuItem::new("Copy link")

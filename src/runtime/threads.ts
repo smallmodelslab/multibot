@@ -96,10 +96,12 @@ import {
 import { features as everyFeature } from "./features/index";
 import { fromRecipe } from "./grokBot";
 import {
+  editProfile,
   identityFile,
   identityOf,
   mergeIdentities,
   newIdentity,
+  profileOf,
   type BotBefore,
   type Identity,
 } from "./identity";
@@ -611,6 +613,9 @@ export class Threads {
   // How many times each routine was paused here, so a webhook request
   // that waited its turn through a pause is let go.
   private readonly pauses = new WeakMap<Routine, number>();
+  // What an older server has run while it still owns the schedule. The
+  // original stays on disk even when another routine in the thread is saved.
+  private readonly skipped = new WeakMap<Routine, Routine | null>();
   // Runs start once this server has caught up with the others.
   private started = false;
   // The runs and commands going on.
@@ -664,7 +669,7 @@ export class Threads {
       servers: () => Server[];
       // Whether a server of a protocol before 8 is online, which goes on with
       // what there was before, until it updates (`leaves`).
-      earlier: () => boolean;
+      earlier: (withModel?: boolean) => boolean;
       // The server with a model the user turned on that isn't online now, as
       // Multibot Cloud while its connection is down: a thread waits for it
       // when no other has one.
@@ -755,9 +760,9 @@ export class Threads {
       take: (threadId, event) => this.takeFired(threadId, event),
       routines: {
         all: () =>
-          [...this.threads].map(([threadId, { routines }]) => [
+          [...this.threads].map(([threadId, thread]) => [
             threadId,
-            routines,
+            this.scheduled(thread),
           ]),
         change: async (threadId, change) => {
           const thread = this.thread(threadId);
@@ -1023,8 +1028,18 @@ export class Threads {
     return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
   }
 
-  private saveIdentity(identity: Identity) {
+  private setIdentity(identity: Identity | null) {
+    const names = this.options.browser.state().connected
+      ? [...this.threads.values()].map(
+          (thread) => [thread, this.tabName(thread)] as const,
+        )
+      : [];
     this.identity = identity;
+    for (const [thread, name] of names) this.renameTabs(thread, name);
+  }
+
+  private saveIdentity(identity: Identity) {
+    this.setIdentity(identity);
     return this.options.replica.write(sharedId, identityFile, () => ({
       data: this.identity,
     }));
@@ -1032,11 +1047,27 @@ export class Threads {
 
   // Makes the user's bot, with its main thread, once this server has caught up
   // with the others and none has one, or its last thread was deleted.
-  async welcome() {
-    if (this.identity && this.threads.size) return;
-    const { saved } = this.oldest() ?? (await this.create({}));
-    if (!this.identity) await this.saveIdentity(newIdentity(saved));
-    this.options.onChange(null);
+  welcome() {
+    return this.exclusive(sharedId, async () => {
+      if (this.closed || (this.identity && this.threads.size)) return;
+      if (!this.threads.size && !this.chosen()) return;
+      const { saved } = this.oldest() ?? (await this.create({}));
+      if (!this.identity) await this.saveIdentity(newIdentity(saved));
+      this.options.onChange(null);
+    });
+  }
+
+  // A pair of computers can each have deleted the other's last bot before
+  // upgrading. Once their copies meet, only one makes the replacement.
+  private chosen() {
+    return picked(sharedId, this.options.servers()) === this.options.hostId;
+  }
+
+  private restoreMain() {
+    if (this.identity && !this.threads.size && this.chosen())
+      void this.welcome().catch((error: unknown) =>
+        this.options.onError(sharedId, error),
+      );
   }
 
   private oldest(): Record | undefined {
@@ -1060,9 +1091,8 @@ export class Threads {
   bot(): Bot {
     if (this.options.bot)
       return { ...this.options.bot(), main: "", voice: defaultVoice };
-    const { accessories, hue, instructions, name, voice } =
-      this.identity ?? newIdentity({ createdAt: 0, id: "" });
-    return { accessories, hue, instructions, main: this.main(), name, voice };
+    const base = this.identity ?? newIdentity({ createdAt: 0, id: "" });
+    return { ...profileOf(base), main: this.main() };
   }
 
   private async updateBot(change: BotChange) {
@@ -1072,12 +1102,13 @@ export class Threads {
       throw new TypeError(`A hue is from 0 to 360; received ${hue}.`);
     await this.saveIdentity({
       ...this.identity,
-      ...(accessories && { accessories: accessoriesSchema.parse(accessories) }),
-      ...(hue !== undefined && { hue }),
-      ...(instructions !== undefined && { instructions }),
-      ...(name?.trim() && { name: name.trim() }),
-      ...(voice && { voice }),
-      at: Math.max(Date.now(), this.identity.at + 1),
+      edits: editProfile(this.identity.edits, {
+        accessories: accessories && accessoriesSchema.parse(accessories),
+        hue,
+        instructions,
+        name: name?.trim() || undefined,
+        voice,
+      }),
     });
     this.options.onChange(null);
   }
@@ -1085,12 +1116,38 @@ export class Threads {
   // What a thread goes by beside the bot: the main one by nothing.
   private own({ saved }: Record): Pick<Thread, "instructions" | "title"> {
     if (saved.id === this.main()) return { instructions: "", title: null };
-    const before =
-      this.identity?.former[saved.id] ?? (saved as Partial<BotBefore>);
+    const before = this.identity?.former[saved.id];
+    const legacy = saved as Partial<BotBefore>;
     return {
-      instructions: before.instructions ?? "",
-      title: saved.title ?? before.name ?? null,
+      instructions:
+        before?.edits?.instructions?.value ??
+        before?.instructions ??
+        saved.instructions ??
+        "",
+      title:
+        before?.edits?.name?.value ??
+        saved.title ??
+        before?.name ??
+        legacy.name ??
+        null,
     };
+  }
+
+  private tabName(thread: Record) {
+    return this.own(thread).title ?? this.bot().name;
+  }
+
+  private renameTabs(thread: Record, before: string) {
+    if (!this.options.browser.state().connected) return;
+    const name = this.tabName(thread);
+    if (name !== before)
+      void this.options.browser
+        .send({
+          action: "rename",
+          thread: thread.saved.id,
+          name,
+        })
+        .catch(() => {});
   }
 
   // Once this server has caught up with the others: what came due while it was
@@ -1151,6 +1208,7 @@ export class Threads {
     this.sendMail();
     this.sendDrafts();
     if (!this.started || this.closed) return;
+    this.restoreMain();
     for (const [threadId, thread] of this.threads) {
       this.checkEvents(threadId, thread);
       if (thread.paused.length)
@@ -1168,6 +1226,8 @@ export class Threads {
   // look for.
   async next(now: number) {
     let next = await this.features.next(now);
+    if (this.identity && !this.threads.size && this.chosen())
+      next = Math.min(next, now + tickMs);
     for (const [threadId, thread] of this.threads) {
       const mine = this.mine(threadId);
       if (
@@ -1185,7 +1245,7 @@ export class Threads {
         for (const { closed, until } of thread.paused)
           if (until !== null && !closed)
             next = Math.min(next, Math.max(until, now + tickMs));
-      for (const { enabled, nextRunAt } of thread.routines)
+      for (const { enabled, nextRunAt } of this.scheduled(thread))
         if (enabled && nextRunAt !== null)
           // One due that another server runs is looked at again in a while,
           // in case it doesn't.
@@ -1878,6 +1938,7 @@ export class Threads {
     for (const from of this.heard.values())
       for (const by of [...from.keys()]) if (!online.has(by)) from.delete(by);
     if (!this.started) return;
+    this.restoreMain();
     for (const [threadId, thread] of this.threads)
       this.takeOn(threadId, thread);
     this.listen();
@@ -1933,7 +1994,9 @@ export class Threads {
     // The folder the threads share is no thread: its windows read it anew.
     if (threadId === sharedId) {
       if (path === identityFile && !this.options.bot) {
-        this.identity = await this.shared<Identity | null>(identityFile, null);
+        this.setIdentity(
+          await this.shared<Identity | null>(identityFile, null),
+        );
         this.options.onChange(null);
       } else this.options.onChange(sharedId, { feature: featureOf(path) });
       return;
@@ -1962,7 +2025,9 @@ export class Threads {
         const read = await this.read(threadId);
         if (!read) break;
         const before = thread.saved.runsOn?.id;
+        const name = this.tabName(thread);
         thread.saved = read.saved;
+        this.renameTabs(thread, name);
         if (this.started && before !== thread.saved.runsOn?.id) {
           this.takeOn(threadId, thread);
           this.listen();
@@ -2105,21 +2170,28 @@ export class Threads {
       throw new Error("The main thread goes by the bot’s own name.");
     const { identity } = this;
     const former = identity?.former[threadId];
-    if (instructions !== undefined && former)
+    if (former && (instructions !== undefined || title?.trim()))
       await this.saveIdentity({
         ...identity,
         former: {
           ...identity.former,
           [threadId]: {
             ...former,
-            at: Math.max(Date.now(), former.at + 1),
-            instructions,
+            edits: editProfile(former.edits, {
+              instructions,
+              name: title?.trim() || undefined,
+            }),
           },
         },
       });
-    else if (instructions !== undefined)
-      thread.saved.instructions = instructions;
-    if (title?.trim()) thread.saved.title = title.trim();
+    else if (!former) {
+      if (instructions !== undefined) thread.saved.instructions = instructions;
+      if (title?.trim()) {
+        const before = this.tabName(thread);
+        thread.saved.title = title.trim();
+        this.renameTabs(thread, before);
+      }
+    }
     if (pinned !== undefined)
       thread.saved.pinnedAt = pinned ? Date.now() : null;
     if (runsOn !== undefined) thread.saved.runsOn = runsOn;
@@ -2271,7 +2343,7 @@ export class Threads {
           files: await this.files(command.threadId),
           messages: thread.messages,
           recap: thread.recap,
-          routines: thread.routines,
+          routines: this.scheduled(thread),
           ...(runs && { runs }),
           webhooks: Object.fromEntries(
             thread.routines.flatMap((routine) => {
@@ -2664,6 +2736,7 @@ export class Threads {
           throw new Error("Its time has passed. Ask the bot to set it again.");
         if (!command.enabled)
           this.pauses.set(routine, (this.pauses.get(routine) ?? 0) + 1);
+        this.skipped.delete(routine);
         routine.enabled = command.enabled;
         if (command.enabled) routine.nextRunAt = nextOf(routine, Date.now());
         await this.saveRoutines(command.threadId, thread);
@@ -3437,6 +3510,13 @@ export class Threads {
     };
   }
 
+  private scheduled(thread: Record) {
+    return thread.routines.flatMap((routine) => {
+      const next = this.skipped.get(routine);
+      return next === undefined ? routine : (next ?? []);
+    });
+  }
+
   // Runs what is due of the threads this server writes, and what a restart, or
   // a server that went, left to read. The routines due wake a thread together:
   // each is saved in its inbox, taken in the same write, and its next time in
@@ -3456,16 +3536,23 @@ export class Threads {
         if (!this.mine(threadId)) return;
         const now = Date.now();
         const model = this.options.servers().some(({ ready }) => ready);
-        const due = thread.routines.filter(
+        const scheduled = this.scheduled(thread);
+        const due = scheduled.filter(
           (routine) =>
             routine.enabled &&
             routine.nextRunAt !== null &&
             routine.nextRunAt <= seen &&
-            (model || !onceDue(routine, seen)),
+            (!onceDue(routine, seen) ||
+              (this.leaves(threadId, routine)
+                ? this.options.earlier(true)
+                : model)),
+        );
+        const deferred = new Set(
+          scheduled.filter((routine) => this.leaves(threadId, routine)),
         );
         const fresh = due.filter(
           (routine) =>
-            !this.leaves(threadId, routine) &&
+            !deferred.has(routine) &&
             (thread.taken[dueOf(routine.id)]?.[0] ?? -1) < routine.nextRunAt! &&
             (seen - routine.nextRunAt! <= lateMs ||
               schedulesOf(routine).some((schedule) =>
@@ -3477,14 +3564,14 @@ export class Threads {
               )),
         );
         // Ones a server of before several triggers left with no next time.
-        const lost = thread.routines.filter(
+        const lost = scheduled.filter(
           (routine) =>
             routine.enabled &&
             routine.nextRunAt === null &&
             nextOf(routine, now) !== null,
         );
         // One-offs whose time passed while their routines were off.
-        const missed = thread.routines.filter(
+        const missed = scheduled.filter(
           (routine) => !routine.enabled && onceDue(routine, now),
         );
         if (fresh.length) {
@@ -3495,33 +3582,31 @@ export class Threads {
           }
           await this.save(threadId, thread);
         }
-        const moved = [...due, ...lost, ...missed];
-        if (moved.length) {
-          for (const routine of [...due, ...lost]) {
-            const next = nextOf(routine, now);
-            routine.nextRunAt =
-              next === null ? null : Math.max(next, now + spacedMs);
-          }
-          // A one-off is done once it has run. Its routine stays the same one,
-          // for a webhook's request that waits for this to end.
-          thread.routines = thread.routines.filter((routine) => {
-            if (
-              routine.enabled &&
-              !due.includes(routine) &&
-              !lost.includes(routine)
-            )
-              return true;
-            const left = withoutPast(routine, now);
-            if (left && left !== routine) {
-              delete routine.triggers;
-              Object.assign(routine, left);
+        const moved = new Set([...due, ...lost, ...missed]);
+        if (moved.size) {
+          let save = false;
+          thread.routines = thread.routines.filter((stored) => {
+            const routine = this.skipped.get(stored) ?? stored;
+            if (!moved.has(routine)) return true;
+            const left = withoutPast({ ...routine }, now);
+            if (left?.enabled) {
+              const next = nextOf(left, now);
+              left.nextRunAt =
+                next === null ? null : Math.max(next, now + spacedMs);
             }
-            return left !== null;
+            if (deferred.has(routine)) {
+              this.skipped.set(stored, left);
+              return true;
+            }
+            save = true;
+            this.skipped.delete(stored);
+            if (!left) return false;
+            // Keep the object a waiting webhook holds.
+            delete stored.triggers;
+            Object.assign(stored, left);
+            return true;
           });
-          // One left to an earlier release's server only moves on here: saved,
-          // it would be newer than what the user changed of it there since.
-          if (moved.some((routine) => !this.leaves(threadId, routine)))
-            await this.saveRoutines(threadId, thread);
+          if (save) await this.saveRoutines(threadId, thread);
           else this.options.onChange(threadId);
         }
         await this.resume(threadId, thread);
@@ -4135,7 +4220,7 @@ export class Threads {
               browser: this.options.browser.state().connected
                 ? {
                     thread: threadId,
-                    name: this.own(thread).title ?? this.bot().name,
+                    name: () => this.tabName(thread),
                     onUse: () => setWorking("Using Chrome"),
                     send: (command, timeoutMs) => {
                       chromeTurn ??= computer.turn((waiting) =>

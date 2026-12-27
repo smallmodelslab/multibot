@@ -18,7 +18,7 @@ const LONGEST: usize = 20_000;
 
 /// The newest link, until the threads are known.
 #[derive(Default)]
-struct Waiting(Option<Url>);
+struct Waiting(Option<(Url, Option<SharedString>)>);
 impl Global for Waiting {}
 
 pub fn is_link(text: &str) -> bool {
@@ -38,7 +38,8 @@ pub fn open(link: &str, cx: &mut App) {
     let Ok(link) = Url::parse(link) else {
         return;
     };
-    cx.set_global(Waiting(Some(link)));
+    let last = nav(cx).read(cx).thread.clone();
+    cx.set_global(Waiting(Some((link, last))));
     deliver(cx);
 }
 
@@ -65,7 +66,7 @@ pub fn show(cx: &mut App) {
 }
 
 fn deliver(cx: &mut App) {
-    let Some(link) = cx.global::<Waiting>().0.clone() else {
+    let Some((link, last)) = cx.global::<Waiting>().0.clone() else {
         return;
     };
     let said = |name: &str| {
@@ -74,12 +75,17 @@ fn deliver(cx: &mut App) {
             .map(|(_, value)| value.into_owned())
     };
     let to = said("id");
-    let last = nav(cx).read(cx).thread.clone();
-    let known = store::threads(cx).is_some()
-        && (!to.as_deref().or(last.as_deref()).is_some_and(team::is_chat)
-            || team::teams(cx).is_some()
-            || store::failure(&team::key(), cx).is_some());
-    if !known {
+    if store::threads(cx).is_none() {
+        return;
+    }
+    if to.as_deref().or(last.as_deref()).is_some_and(team::is_chat) && team::teams(cx).is_none() {
+        if store::failure(&team::key(), cx).is_some() {
+            cx.set_global(Waiting::default());
+            toast::failed(
+                "Couldn't load your team chats. Open the link again when they're available.",
+                cx,
+            );
+        }
         return;
     }
     cx.set_global(Waiting::default());
@@ -88,7 +94,8 @@ fn deliver(cx: &mut App) {
     }
     let to = match to {
         Some(id) => talk::talk(&id, cx),
-        None => talk::current(cx),
+        None if last == nav(cx).read(cx).thread => talk::current(cx),
+        None => last.as_deref().and_then(|id| talk::talk(id, cx)),
     };
     let Some(to) = to else {
         return toast::failed("That link's thread isn't one of yours, or was deleted.", cx);

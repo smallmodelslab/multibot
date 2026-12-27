@@ -8,7 +8,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
-use gpui_component::button::{Button, ButtonVariant, ButtonVariants as _};
+use gpui_component::button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _};
 use gpui_component::input::Input;
 use gpui_component::kbd::Kbd;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -289,10 +289,9 @@ impl Whiteboard {
         floating(cx).child(button("menu", glyph(IconName::Menu), "Menu").dropdown_menu(
             move |menu: PopupMenu, _, _| {
                 let save = Some(IconName::Download);
-                let clear = Some(IconName::Trash);
                 menu.action_context(focus.clone())
                     .item(entry("Save as image…", save, Command::SaveImage, why))
-                    .item(entry("Clear the board…", clear, Command::Clear, why).danger())
+                    .item(entry("Clear the board…", None, Command::Clear, why).danger())
             },
         ))
     }
@@ -1127,13 +1126,15 @@ impl Whiteboard {
             return;
         }
         let board = cx.entity();
-        window.open_alert_dialog(cx, move |dialog, _, _| {
+        window.open_alert_dialog(cx, move |dialog, _, cx| {
             let board = board.clone();
             dialog
                 .confirm()
                 .title(heading("Clear the board for everyone?"))
                 .ok_text("Clear")
-                .ok_variant(ButtonVariant::Danger)
+                .ok_variant(ButtonVariant::Custom(
+                    ButtonCustomVariant::new(cx).foreground(cx.theme().danger),
+                ))
                 .on_ok(move |_, _, cx| {
                     board.update(cx, |board, cx| {
                         board.editor.clear();

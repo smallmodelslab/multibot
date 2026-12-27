@@ -165,12 +165,12 @@ export default function Conversation() {
           }}
           style={{ paddingBottom: bottom + 6 }}
         >
-          {chat?.hold ? (
-            <Note>{chat.hold}</Note>
-          ) : chat ? (
+          {chat?.hold ? <Note>{chat.hold}</Note> : null}
+          {chat ? (
             <Composer
               chat={chat}
               color={color}
+              key={threadId}
               onReplied={() => setReplyTo(null)}
               replyTo={replyTo}
             />

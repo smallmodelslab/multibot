@@ -186,6 +186,8 @@ export const hostedLargest = 10 * 1024 * 1024;
 export type HostInfo = Omit<Host, "self" | "online"> & {
   largest?: number;
   cloudAddress?: string;
+  // Paired computers compare accounts without sharing the sign-in.
+  multiworkAccount?: string;
   // Said by servers of protocols before 8 alone.
   server?: boolean;
 };

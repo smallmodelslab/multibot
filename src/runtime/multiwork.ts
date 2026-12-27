@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 
 import type {
@@ -318,6 +318,7 @@ export class Multiwork {
     private readonly file: string,
     private readonly options: {
       computerName: string;
+      servers: () => { name: string; multiworkAccount?: string }[];
       onChange: () => void;
       // Has a GUI open a page in the user's browser.
       openUrl: (url: string) => void;
@@ -340,10 +341,38 @@ export class Multiwork {
         : null;
   }
 
+  account() {
+    if (!this.saved) return undefined;
+    const { url, user } = this.saved;
+    return createHash("sha256")
+      .update(JSON.stringify([url, user]))
+      .digest("hex");
+  }
+
+  // Two computers that published separate bots may be linked to different
+  // accounts. Neither should publish an empty roster or take the other's mail.
+  private conflict() {
+    if (!this.saved || !this.source) return null;
+    const own = this.account();
+    const other = this.options
+      .servers()
+      .find(
+        ({ multiworkAccount }) => multiworkAccount && multiworkAccount !== own,
+      );
+    return other
+      ? `${other.name} is linked to another Multiwork account. Unlink one computer or link both to the same account to resume.`
+      : null;
+  }
+
+  serversChanged() {
+    if (this.conflict()) this.hooks.close();
+    this.changed();
+  }
+
   state(): MultiworkState {
     const saved = this.saved;
     return {
-      error: this.error ?? this.publishError,
+      error: this.error ?? this.conflict() ?? this.publishError,
       linked: saved?.published
         ? { email: saved.email, url: saved.url, userId: saved.user }
         : null,
@@ -677,10 +706,14 @@ export class Multiwork {
   private async publishNow() {
     const saved = this.saved;
     if (!saved) return;
+    if (this.conflict()) {
+      this.hooks.close();
+      return;
+    }
     const bots = this.source
       ? (await this.source.roster(saved.user)).slice(0, maxBots)
       : [];
-    if (this.saved !== saved || this.unlinking) return;
+    if (this.saved !== saved || this.unlinking || this.conflict()) return;
     this.hooks.listen(this.source?.hooks() ?? new Map());
     const published = await this.tool(
       saved,
@@ -746,6 +779,8 @@ export class Multiwork {
     const saved = this.saved;
     const source = this.source;
     const hook = source?.hook(botId);
+    const conflict = this.conflict();
+    if (conflict) throw new Error(conflict);
     if (!saved || !source || hook?.listen !== listen) return;
     const id = signedWake(hook.secret!, headers, body);
     let wake: Envelope | null = null;
@@ -790,7 +825,7 @@ export class Multiwork {
     looks: boolean,
   ): Promise<{ tools: ToolSet; about: string }> {
     const saved = this.saved;
-    if (!saved || (wake && !this.answers(wake.account)))
+    if (!saved || this.conflict() || (wake && !this.answers(wake.account)))
       return { about: "", tools: {} };
     try {
       if (

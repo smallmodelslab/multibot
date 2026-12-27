@@ -97,7 +97,7 @@ impl NewTeam {
         let name = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("Name")
-                .validate(|name, _| name.chars().count() <= LONGEST_NAME)
+                .validate(|name, _| name.encode_utf16().count() <= LONGEST_NAME)
         });
         let purpose = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -154,6 +154,12 @@ impl NewTeam {
         let missing = |field| Self::says(field, cx).is_empty();
         match self.step {
             Step::Name if missing(&self.name) => Some("Give it a name first"),
+            Step::Purpose
+                if self.purpose.read(cx).value().trim().encode_utf16().count()
+                    > LONGEST_INSTRUCTIONS =>
+            {
+                Some("Shorten the instructions to 20,000 characters or fewer")
+            }
             Step::Hosting if missing(&self.invite) => Some("Paste your invite code first"),
             Step::Hosting if missing(&self.key) => Some("Paste a key first"),
             _ => None,
@@ -209,12 +215,11 @@ impl NewTeam {
             .take(LONGEST_NAME)
             .collect();
         let purpose = self.purpose.read(cx).value();
-        let purpose: String = purpose.trim().chars().take(LONGEST_INSTRUCTIONS).collect();
         let input = json!({
             "bot": {
                 "accessories": self.worn,
                 "hue": self.hue,
-                "instructions": purpose,
+                "instructions": purpose.trim(),
                 "name": Self::says(&self.name, cx),
             },
             "invite": Self::says(&self.invite, cx),

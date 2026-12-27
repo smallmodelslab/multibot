@@ -125,7 +125,11 @@ impl MainView {
     /// means its newest message is seen: as each comes, and on coming to it, so
     /// marking it unread meanwhile holds.
     fn see(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !window.is_window_active() || nav(cx).read(cx).pane.is_some() {
+        if nav(cx).read(cx).pane.is_some() {
+            self.seen = None;
+            return;
+        }
+        if !window.is_window_active() {
             return;
         }
         let Some(talk) = talk::current(cx) else {

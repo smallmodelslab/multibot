@@ -11,7 +11,7 @@ use gpui::{
 use gpui_base::motion::{Transition, transition};
 use gpui_component::{
     Icon, Selectable as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariant, ButtonVariants as _},
     h_flex,
     text::{TextView, TextViewStyle},
     v_flex,
@@ -369,7 +369,7 @@ pub fn confirm(
     let (title, action) = (title.into(), action.into());
     let (answer, answered) = oneshot::channel();
     let answer = std::rc::Rc::new(std::cell::Cell::new(Some(answer)));
-    window.open_alert_dialog(cx, move |dialog, _, _| {
+    window.open_alert_dialog(cx, move |dialog, _, cx| {
         let say = |yes: bool| {
             let answer = answer.clone();
             move |_: &gpui::ClickEvent, _: &mut Window, _: &mut App| {
@@ -385,7 +385,7 @@ pub fn confirm(
             .when_some(detail.clone(), |dialog, detail| dialog.description(detail))
             .ok_text(action.clone())
             .ok_variant(if danger {
-                ButtonVariant::Danger
+                ButtonVariant::Custom(ButtonCustomVariant::new(cx).foreground(cx.palette().red))
             } else {
                 ButtonVariant::Primary
             })

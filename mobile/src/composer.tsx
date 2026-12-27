@@ -67,12 +67,12 @@ const Pending = ({
 // one of its messages. While the bot works there and nothing is written, it
 // stops it.
 export const Composer = ({
-  chat: { bot, thread },
+  chat: { bot, hold, thread },
   color,
   onReplied,
   replyTo,
 }: {
-  chat: Pick<Chat, "bot" | "thread">;
+  chat: Pick<Chat, "bot" | "hold" | "thread">;
   color: string;
   onReplied: () => void;
   replyTo: Message | null;
@@ -80,7 +80,8 @@ export const Composer = ({
   const [text, setText] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [sending, setSending] = useState(false);
-  const ready = (text.trim() || uploads.length) && !sending;
+  const hasDraft = Boolean(text.trim() || uploads.length);
+  const ready = hasDraft && !sending && !hold;
 
   const attach = () =>
     ActionSheetIOS.showActionSheetWithOptions(
@@ -214,17 +215,25 @@ export const Composer = ({
             }}
             value={text}
           />
-          {ready ? (
+          {hasDraft ? (
             <Pressable
+              accessibilityHint={hold ?? undefined}
               accessibilityLabel="Send"
+              disabled={!ready}
               onPress={send}
               style={{ padding: 6 }}
             >
-              <Icon color={color} name="arrow.up.circle.fill" size={32} />
+              <Icon
+                color={ready ? color : colors.tertiary}
+                name="arrow.up.circle.fill"
+                size={32}
+              />
             </Pressable>
-          ) : thread.working && !text ? (
+          ) : thread.working && !text && !sending ? (
             <Pressable
+              accessibilityHint={hold ?? undefined}
               accessibilityLabel={`Stop ${bot.name}`}
+              disabled={Boolean(hold)}
               onPress={() =>
                 call({ threadId: thread.id, type: "thread.stop" }).catch(
                   showError,
@@ -232,7 +241,11 @@ export const Composer = ({
               }
               style={{ padding: 6 }}
             >
-              <Icon color={colors.label} name="stop.circle.fill" size={32} />
+              <Icon
+                color={hold ? colors.tertiary : colors.label}
+                name="stop.circle.fill"
+                size={32}
+              />
             </Pressable>
           ) : null}
         </View>

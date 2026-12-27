@@ -107,10 +107,11 @@ pub fn go(cx: &mut App, change: impl FnOnce(&mut Nav)) {
 
 pub fn open_thread(id: impl Into<SharedString>, cx: &mut App) {
     let id = id.into();
+    let current = talk::current(cx).map(|talk| talk.id);
     go(cx, |nav| {
-        if nav.thread.as_ref() != Some(&id) {
+        if current.as_ref() != Some(&id) {
             nav.beside = None;
-            nav.back.extend(nav.thread.take());
+            nav.back.extend(current);
             nav.forward.clear();
         }
         nav.thread = Some(id);
@@ -128,7 +129,7 @@ pub fn revisit(back: bool, known: impl Fn(&str) -> bool, cx: &mut App) {
             (&mut nav.forward, &mut nav.back)
         };
         while let Some(id) = from.pop() {
-            if known(&id) {
+            if known(&id) || nav.starting.as_ref() == Some(&id) {
                 to.extend(nav.thread.replace(id));
                 nav.pane = None;
                 nav.beside = None;
@@ -164,11 +165,7 @@ pub fn starting(id: SharedString, cx: &mut App) -> SharedString {
 /// Opens an empty thread, which its first message starts.
 pub fn new_thread(cx: &mut App) {
     let id = starting(uuid::Uuid::new_v4().to_string().into(), cx);
-    go(cx, |nav| {
-        nav.thread = Some(id);
-        nav.pane = None;
-        nav.beside = None;
-    });
+    open_thread(id, cx);
 }
 
 pub fn open_message(thread: impl Into<SharedString>, message: SharedString, cx: &mut App) {

@@ -131,8 +131,10 @@ export class Cloud extends DurableObject<Env> {
   }
 
   // Whether one of a protocol before 8 is among them.
-  private earlier() {
-    return [...this.links.values()].some(({ info }) => info.server);
+  private earlier(withModel = false) {
+    return [...this.links.values()].some(
+      ({ info }) => info.server && (!withModel || info.model != null),
+    );
   }
 
   // The runtime of this cloud.
@@ -181,7 +183,7 @@ export class Cloud extends DurableObject<Env> {
       ...hosted,
       ask: (command) => route(command),
       disk,
-      earlier: () => this.earlier(),
+      earlier: (withModel) => this.earlier(withModel),
       hostId: place.id,
       hostName: name,
       models: () => [

@@ -136,6 +136,7 @@ impl Composer {
                 cx.notify();
             }
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
+            InputEvent::Blur => this.drop_dictation(cx),
             _ => cx.notify(),
         });
         field.update(cx, |field, cx| {

@@ -4,7 +4,127 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { memory } from "./features/memory";
-import { folder, server, started, type Server } from "./rig";
+import { folder, rested, server, started, type Server } from "./rig";
+
+// Two computers upgrading apart, with an old copy of each bot.
+const upgrading = async () => {
+  const dirs = [await folder(), await folder()];
+  const all = new Map<string, Server>();
+  let online = false;
+  for (const [i, hostId] of ["one", "two"].entries()) {
+    const dir = dirs[i]!;
+    for (const [at, id] of ["Ada", "Bob"].entries()) {
+      const createdAt = at + 1;
+      const pinnedAt = i ? Date.now() + 60_000 : null;
+      const bot = {
+        id,
+        name: id,
+        createdAt,
+        hue: 30,
+        instructions: "",
+        pinnedAt,
+      };
+      await mkdir(join(dir, id));
+      await writeFile(join(dir, id, "bot.json"), JSON.stringify(bot));
+      await writeFile(
+        join(dir, id, ".versions.json"),
+        JSON.stringify({
+          "bot.json": { mtime: 1, size: 1, v: [pinnedAt ?? createdAt, hostId] },
+        }),
+      );
+    }
+    const at = server({
+      dir,
+      hostId,
+      features: [],
+      others: () =>
+        new Map(online ? [...all].filter(([id]) => id !== hostId) : []),
+    });
+    at.can.push("multiwork");
+    all.set(hostId, at);
+  }
+  const one = all.get("one")!;
+  const two = all.get("two")!;
+  const meet = async () => {
+    online = true;
+    await one.replica.meet("two");
+    await two.replica.meet("one");
+    await one.replica.retry();
+    await two.replica.retry();
+    for (const { threads } of all.values()) threads.serversChanged();
+  };
+  const close = async () => {
+    for (const { threads } of all.values()) await threads.close();
+    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+  };
+  return { close, meet, one, two };
+};
+
+test("late deletions leave one shared main thread and one Multiwork roster", async () => {
+  const { close, meet, one, two } = await upgrading();
+  try {
+    await one.replica.delete("Bob");
+    await two.replica.delete("Ada");
+    for (const at of [one, two]) {
+      await started(at);
+      await at.threads.welcome();
+    }
+    await meet();
+    for (const at of [one, two])
+      await at.threads.exclusive("shared", async () => {});
+    const main = one.threads.bot().main;
+    assert.ok(main && main !== "Ada" && main !== "Bob");
+    for (const at of [one, two]) {
+      assert.deepEqual(at.replica.ids(), [main]);
+      assert.equal(at.threads.bot().main, main);
+      assert.equal(at.threads.writer(main), one.threads.writer(main));
+    }
+    const bots = (
+      await Promise.all([one, two].map((at) => at.threads.roster("account")))
+    ).flat();
+    assert.equal(bots.length, 1);
+    assert.equal(bots[0]!.id, main);
+    assert.deepEqual(bots[0]!.formerly.sort(), ["Ada", "Bob"]);
+    await two.ask({
+      type: "thread.send",
+      threadId: main,
+      text: "Hello",
+      uploads: [],
+    });
+    await rested(one, main, 1);
+    await rested(two, main, 1);
+  } finally {
+    await close();
+  }
+});
+
+test("a later pin by the old app keeps explicit edits to the bot and its threads", async () => {
+  const { close, meet, one, two } = await upgrading();
+  try {
+    await started(one);
+    await one.threads.handle({ type: "bot.update", name: "Ava" });
+    await one.threads.handle({
+      type: "thread.update",
+      threadId: "Bob",
+      instructions: "Use metric.",
+      title: "Trips",
+    });
+    await started(two);
+    await two.threads.handle({ type: "bot.update", hue: 123 });
+    await meet();
+    for (const at of [one, two]) {
+      const { bot, threads } = await at.threads.handle({
+        type: "threads.list",
+      });
+      const bob = threads.find(({ id }) => id === "Bob")!;
+      assert.deepEqual([bot.name, bot.hue], ["Ava", 123]);
+      assert.deepEqual([bob.title, bob.instructions], ["Trips", "Use metric."]);
+      assert.ok(bob.pinnedAt);
+    }
+  } finally {
+    await close();
+  }
+});
 
 test("the bots of before are one bot's threads, the same on every server", async () => {
   const dirs = [await folder(), await folder()];

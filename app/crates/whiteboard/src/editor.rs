@@ -450,6 +450,14 @@ impl Editor {
         self.catch_up();
         let mut changes = Vec::new();
         for element in self.board.all() {
+            // Its last point follows the pointer until the line is finished.
+            if self
+                .laying
+                .as_ref()
+                .is_some_and(|line| line.id == element.id)
+            {
+                continue;
+            }
             let known = self.known.get(&element.id).copied();
             // What is still nothing is kept back until it is something.
             let nothing = !element.is_deleted
@@ -2047,9 +2055,7 @@ impl Editor {
         let zoom = self.view.zoom;
         self.board.change(id, |line| {
             let mut points = line.points().unwrap_or_default().to_vec();
-            if let Some(placed) = placed
-                && !line.is_elbow()
-            {
+            if let Some(placed) = placed {
                 points.truncate(placed);
             }
             if !line.is_arrow() && is_loop(&points, zoom) {

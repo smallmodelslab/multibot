@@ -12,7 +12,7 @@ use gpui::{
 use image::{Frame, RgbaImage, imageops::FilterType};
 
 use super::super::kinds::ending;
-use crate::ui::moving;
+use crate::{theme::ActivePalette as _, ui::moving};
 
 /// The most a side has on every graphics card.
 const LARGEST: u32 = 8192;
@@ -110,6 +110,10 @@ impl Picture {
         if !self.zoomed {
             return;
         }
+        if matches!(event, ClickEvent::Keyboard(_)) {
+            self.at = Point::default();
+            return;
+        }
         // The place clicked stays under the pointer.
         let from = event.position() - self.room.center();
         let (fitting, whole) = (self.fitting(window), self.zoom(window));
@@ -167,6 +171,9 @@ impl Render for Picture {
             .child(
                 div()
                     .id("picture")
+                    .focusable()
+                    .tab_stop(true)
+                    .focus_visible(|s| s.border_2().border_color(cx.palette().focus))
                     .absolute()
                     .left(left)
                     .top(top)

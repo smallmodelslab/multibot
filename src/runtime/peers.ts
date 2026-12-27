@@ -410,8 +410,10 @@ export class Peers {
   }
 
   // Whether one of a protocol before 8 is.
-  earlier() {
-    return this.reached().some(({ info }) => info.server);
+  earlier(withModel = false) {
+    return this.reached().some(
+      ({ info }) => info.server && (!withModel || info.model != null),
+    );
   }
 
   private async discover() {

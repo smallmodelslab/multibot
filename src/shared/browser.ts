@@ -44,6 +44,7 @@ export type BrowserFilling = BrowserField & {
 
 export type BrowserCommand = { thread: string } & (
   | { action: "tabs" }
+  | { action: "rename"; name: string }
   | { action: "open"; name: string; url: string }
   | { action: "navigate"; tab: number; url: string }
   | { action: "back"; tab: number }
@@ -79,6 +80,7 @@ export type BrowserCommand = { thread: string } & (
 
 export type BrowserResults = {
   tabs: BrowserTab[];
+  rename: null;
   open: BrowserTab;
   navigate: BrowserTab;
   back: BrowserTab;
