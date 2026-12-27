@@ -231,7 +231,7 @@ impl Details {
                 InputEvent::PressEnter { .. } => window.blur(cx),
                 InputEvent::Blur => {
                     this.keep(cx);
-                    this.title.restore(window, cx);
+                    this.title.settle(window, cx);
                 }
                 _ => {}
             }),

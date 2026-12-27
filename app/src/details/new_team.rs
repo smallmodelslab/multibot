@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity,
-    Focusable as _, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
-    Subscription, Window, div, prelude::FluentBuilder as _, px,
+    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Entity, FocusHandle,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
+    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     WindowExt as _, h_flex,
@@ -52,6 +52,8 @@ struct NewTeam {
     worn: Accessories,
     doing: Doing,
     made: Option<String>,
+    /// Keeps Enter in the dialog where there is nothing to write.
+    body: FocusHandle,
     _writing: Vec<Subscription>,
 }
 
@@ -75,9 +77,13 @@ pub fn open(window: &mut Window, cx: &mut App) {
     let field = view.read(cx).name.read(cx).focus_handle(cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         let foot = view.update(cx, |view, cx| view.foot(cx));
+        let entered = view.clone();
         dialog
             .w(px(400.))
-            .on_ok(|_, _, _| false)
+            .on_ok(move |_, window, cx| {
+                entered.update(cx, |view, cx| view.next(window, cx));
+                false
+            })
             .child(view.clone())
             .footer(foot)
     });
@@ -99,34 +105,17 @@ impl NewTeam {
         });
         let invite = written("", "Multibot Cloud invite code", window, cx);
         let key = hidden("Anthropic API key", window, cx);
-        fn follows(
-            this: &mut NewTeam,
-            event: &InputEvent,
-            window: &mut Window,
-            cx: &mut Context<NewTeam>,
-        ) {
-            match event {
-                InputEvent::PressEnter { shift: false, .. } => this.next(window, cx),
-                InputEvent::Change => {
-                    this.doing.problem = None;
-                    cx.notify();
-                }
-                _ => {}
+        fn changed(this: &mut NewTeam, event: &InputEvent, cx: &mut Context<NewTeam>) {
+            if matches!(event, InputEvent::Change) {
+                this.doing.problem = None;
+                cx.notify();
             }
         }
         let mut writing: Vec<_> = [&name, &invite, &key]
             .into_iter()
-            .map(|field| {
-                cx.subscribe_in(field, window, |this, _, event, window, cx| {
-                    follows(this, event, window, cx);
-                })
-            })
+            .map(|field| cx.subscribe(field, |this, _, event, cx| changed(this, event, cx)))
             .collect();
-        writing.push(
-            cx.subscribe_in(&purpose, window, |this, _, event, window, cx| {
-                follows(this, event, window, cx);
-            }),
-        );
+        writing.push(cx.subscribe(&purpose, |this, _, event, cx| changed(this, event, cx)));
         Self {
             step: Step::Name,
             name,
@@ -140,6 +129,7 @@ impl NewTeam {
             },
             doing: Doing::default(),
             made: None,
+            body: cx.focus_handle(),
             _writing: writing,
         }
     }
@@ -163,14 +153,12 @@ impl NewTeam {
         self.step = step;
         self.doing.problem = None;
         let field = match step {
-            Step::Name => Some(self.name.read(cx).focus_handle(cx)),
-            Step::Purpose => Some(self.purpose.read(cx).focus_handle(cx)),
-            Step::Hosting => Some(self.invite.read(cx).focus_handle(cx)),
-            Step::Look | Step::Made => None,
+            Step::Name => self.name.read(cx).focus_handle(cx),
+            Step::Purpose => self.purpose.read(cx).focus_handle(cx),
+            Step::Hosting => self.invite.read(cx).focus_handle(cx),
+            Step::Look | Step::Made => self.body.clone(),
         };
-        if let Some(field) = field {
-            field.focus(window, cx);
-        }
+        field.focus(window, cx);
         cx.notify();
     }
 
@@ -388,6 +376,7 @@ impl Render for NewTeam {
         };
         let face = Avatar::of("new-team-bot", self.hue, self.worn.clone(), px(104.));
         v_flex()
+            .track_focus(&self.body)
             .pt_4()
             .pb_2()
             .gap_4()

@@ -44,13 +44,14 @@ impl<M: InputModeKind> Field<M> {
         })
     }
 
-    /// One that can't be empty keeps what it said.
-    pub fn restore(&self, window: &mut Window, cx: &mut App) {
-        if self.says(cx).is_empty() {
-            let saved = self.saved.clone();
-            self.state
-                .update(cx, |state, cx| state.set_value(saved, window, cx));
+    /// Left, it shows its start again; one that can't be empty keeps what it said.
+    pub fn settle(&self, window: &mut Window, cx: &mut App) {
+        let mut says = self.says(cx);
+        if says.is_empty() {
+            says.clone_from(&self.saved);
         }
+        self.state
+            .update(cx, |state, cx| state.set_value(says, window, cx));
     }
 
     pub fn is_empty(&self, cx: &App) -> bool {
