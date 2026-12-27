@@ -14,10 +14,10 @@
       media="(prefers-color-scheme: dark)"
       content="#121212"
     />
-    <title>Run AI agents on models you host — Multibots</title>
+    <title>Run an AI agent on models you host — Multibot</title>
     <meta
       name="description"
-      content="Multibots runs AI agents on chat models with tool calling behind an OpenAI-style API, such as Ollama, vLLM, SGLang or LM Studio, on their own or with ChatGPT."
+      content="Multibot runs an AI agent on chat models with tool calling behind an OpenAI-style API, such as Ollama, vLLM, SGLang or LM Studio, on their own or with ChatGPT."
     />
     <link rel="canonical" href="https://multibots.ca/local-models/" />
     <link
@@ -36,7 +36,7 @@
   </head>
   <body>
     <header class="masthead">
-      <a class="brand" href="/">Multibots</a>
+      <a class="brand" href="/">Multibot</a>
     </header>
     <div class="docs">
       <nav class="contents" aria-label="Contents"></nav>
@@ -46,8 +46,8 @@
           Studio?
         </h1>
         <p>
-          Yes. Multibots runs its bots on any chat model with tool calling
-          served behind an OpenAI-style API that lists its models at /models and
+          Yes. Multibot runs your bot on any chat model with tool calling served
+          behind an OpenAI-style API that lists its models at /models and
           answers /chat/completions, such as Ollama, vLLM, SGLang, LM Studio or
           llama.cpp's server. In Settings, under Your models, Add model takes
           the server's address, the model and an optional key. Use your models
@@ -60,23 +60,24 @@
           The address is the server's OpenAI-style API, which usually ends in
           /v1: by default http://localhost:11434/v1 for Ollama,
           http://localhost:1234/v1 for LM Studio and http://localhost:8000/v1
-          for vLLM. Multibots reads the server's /models to suggest the models
-          it serves, so the server must answer /models even when you type the
-          model yourself.
+          for vLLM. Multibot reads the server's /models to suggest the models it
+          serves, so the server must answer /models even when you type the model
+          yourself.
         </p>
         <p>
-          Bots work through tools, so pick a model that supports tool calling,
-          and turn tool calling on in its server where it's off by default, as
+          Your bot works through tools, so pick a model that supports tool
+          calling, and turn tool calling on in its server where it's off by
+          default, as
           <a href="https://docs.vllm.ai/en/latest/features/tool_calling/"
             >vLLM's</a
           >
-          is. To look at screenshots, a bot needs a model that takes images; one
+          is. To look at screenshots, it needs a model that takes images; one
           that turns them down gets a note in each image's place.
         </p>
         <p>
           Each server keeps its own list of models and calls them itself, so add
           a model on every server that should use it, and localhost is whichever
-          server runs the bot.
+          server runs the thread.
         </p>
 
         <h2 id="order">Use them with ChatGPT</h2>
@@ -90,8 +91,8 @@
           a model you host, that's the window you gave it when you added it,
           else the one its server reports, read when a run starts, or 128K
           tokens when the server never said. ChatGPT's built-in web search comes
-          only when ChatGPT is the first model a run can set up, though a bot on
-          any model can browse in its Chrome tabs, on a Mac or Linux. See
+          only when ChatGPT is the first model a run can set up, though on any
+          model your bot can browse in its Chrome tabs, on a Mac or Linux. See
           <a href="/chatgpt-subscription/">using your ChatGPT subscription</a>.
         </p>
 
@@ -99,7 +100,7 @@
         <p>
           Add a transcription model and a speech model too, such as open speech
           models served by mlx-audio. A voice chat stays on ChatGPT's voice or
-          on your models, whichever it starts on. On yours, Multibots sends what
+          on your models, whichever it starts on. On yours, Multibot sends what
           you say between pauses to the first transcription model that answers,
           and plays the reading of the first speech model that answers. To set
           it all up, follow the <a href="/docs/">install guide</a>.

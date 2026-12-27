@@ -70,12 +70,12 @@ export const templatePage = async (
     : new Response(null, { status: 404 });
   if (answer?.ok) {
     const read = (await answer.json()) as Read;
-    return fill(200, `${read.template.name} on Multibots`, shared(read));
+    return fill(200, `${read.template.name} on Multibot`, shared(read));
   }
   return answer?.status === 404
     ? fill(
         404,
-        "Multibots",
+        "Multibot",
         without(
           "This bot isn't shared anymore.",
           "Ask whoever sent you the link for a new one.",
@@ -83,7 +83,7 @@ export const templatePage = async (
       )
     : fill(
         502,
-        "Multibots",
+        "Multibot",
         without(
           "This bot can't be read right now.",
           "Try again in a few minutes.",

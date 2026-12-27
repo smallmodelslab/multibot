@@ -14,10 +14,10 @@
       media="(prefers-color-scheme: dark)"
       content="#121212"
     />
-    <title>Install Multibots</title>
+    <title>Install Multibot</title>
     <meta
       name="description"
-      content="Download, install and set up Multibots on an Apple silicon Mac, Windows or x86-64 Linux, and connect your computers."
+      content="Download, install and set up Multibot on an Apple silicon Mac, Windows or x86-64 Linux, and connect your computers."
     />
     <link rel="canonical" href="https://multibots.ca/docs/" />
     <link
@@ -38,20 +38,20 @@
   </head>
   <body>
     <header class="masthead">
-      <a class="brand" href="/">Multibots</a>
+      <a class="brand" href="/">Multibot</a>
     </header>
     <div class="docs">
       <nav class="contents" aria-label="Contents"></nav>
       <article>
-        <h1>Install Multibots</h1>
+        <h1>Install Multibot</h1>
         <p>
           Already using OpenBots on a Mac? Quit it on every server computer,
-          install Multibots once, then open it. Your bots, sign-ins, pairing,
+          install Multibot once, then open it. Your bots, sign-ins, pairing,
           settings and Chrome extension stay in the existing data folder. Keep
           offline servers closed until updated. Future updates are automatic.
         </p>
         <p>
-          Multibots runs on Apple silicon Macs, 64-bit (x64) Windows and 64-bit
+          Multibot runs on Apple silicon Macs, 64-bit (x64) Windows and 64-bit
           (x86-64) Linux. There is no Intel Mac version yet. On Windows, bots
           can't use Chrome yet.
         </p>
@@ -94,22 +94,22 @@
         <h2 id="install">Install</h2>
         <h3 id="install-mac">macOS</h3>
         <p>
-          Open the disk image, drag Multibots to Applications, and open it from
+          Open the disk image, drag Multibot to Applications, and open it from
           there.
         </p>
         <h3 id="install-windows">Windows</h3>
         <p>
-          Run the installer. It installs Multibots for you alone, with no
+          Run the installer. It installs Multibot for you alone, with no
           administrator rights, and opens it.
         </p>
         <h3 id="install-linux">Linux</h3>
         <p>Make the AppImage executable and run it:</p>
-        <pre><code>chmod +x multibots-*-linux-x86_64.AppImage
-./multibots-*-linux-x86_64.AppImage</code></pre>
+        <pre><code>chmod +x multibot-*-linux-x86_64.AppImage
+./multibot-*-linux-x86_64.AppImage</code></pre>
 
         <h2 id="set-up">Set up</h2>
         <p>
-          Bots run on your
+          Your bot runs on your
           <a href="/chatgpt-subscription/">ChatGPT plan</a>, your Grok
           subscription, or <a href="/local-models/">models you host</a>. Any one
           is enough.
@@ -120,12 +120,12 @@
           <a href="https://learn.chatgpt.com/docs/auth">device code login</a> in
           ChatGPT's security settings, or in a workspace ask its admin to allow
           it. Then, in Settings, under ChatGPT, choose Sign in, open the link
-          Multibots shows and enter its code there. The sign-in stays on this
+          Multibot shows and enter its code there. The sign-in stays on this
           computer.
         </p>
         <h3 id="grok">Sign in to Grok</h3>
         <p>
-          In Settings, under Grok, choose Sign in, open the xAI link Multibots
+          In Settings, under Grok, choose Sign in, open the xAI link Multibot
           shows and enter its code there to run chat on your Grok subscription
           (such as SuperGrok or an eligible X Premium plan). The sign-in stays
           on this computer.
@@ -136,7 +136,7 @@
           behind an OpenAI-style API, such as vLLM, SGLang, Ollama or LM Studio,
           for chat, transcription or speech: its address, its model and an
           optional key, and for chat its context window when the server doesn't
-          say it. The server must answer /models, which Multibots reads to check
+          say it. The server must answer /models, which Multibot reads to check
           it and suggest its models, and a chat model must support
           <a href="/local-models/#connect">tool calling</a>. Voice chats on your
           own models need a transcription and a speech model.
@@ -150,62 +150,63 @@
           on your own models, whichever it starts on, and your own models move
           to the next of their kind when one fails.
         </p>
-        <h3 id="first-bot">Make a bot</h3>
+        <h3 id="threads">Start talking</h3>
         <p>
-          New bot, at the top of the sidebar, asks for a name, an outfit and
-          what the bot is for. It can also
-          <a href="/grok-bot-alternative/#bring-over">bring over a bot</a> from
-          Grok Bot.
+          Write to your bot in its main thread. For work that should have a
+          conversation of its own, choose New thread at the top of the sidebar,
+          or ask the bot to start one. Each thread keeps its own messages,
+          files, routines and whiteboard, and the bot remembers across all of
+          them. Its name and look are in Settings, and what a thread is for and
+          where it runs in the thread's Details.
         </p>
 
         <h2 id="notifications">Notifications</h2>
         <p>
-          Multibots notifies you when a bot answers, or waits for you to decide
-          something, while its chat isn't in front of you. Click the
-          notification to open the bot. With several computers, you are notified
-          on the one you are using. Multibots must be open there; on a Mac, its
-          window can be closed.
+          Multibot notifies you when your bot answers, or waits for you to
+          decide something, in a thread that isn't in front of you. Click the
+          notification to open the thread. With several computers, you are
+          notified on the one you are using. Multibot must be open there; on a
+          Mac, its window can be closed.
         </p>
         <p>
-          To silence one bot, turn off Notifications in its Details, or ask the
-          bot to. Your system's settings can silence them all.
+          To silence one thread, turn off Notifications in its Details, or ask
+          the bot to. Your system's settings can silence them all.
         </p>
 
-        <h2 id="links">Links to a bot</h2>
+        <h2 id="links">Links to a thread</h2>
         <p>
-          Right-click a bot in the sidebar and choose Copy link. The link opens
-          that bot's chat, on any of your computers with Multibots. Add a
+          Right-click a thread in the sidebar and choose Copy link. The link
+          opens that thread, on any of your computers with Multibot. Add a
           message to it, and the message is put in the box for you to send:
         </p>
-        <pre><code>https://multibots.ca/open/#id=BOT&amp;text=Plan%20my%20day</code></pre>
+        <pre><code>https://multibots.ca/open/#id=THREAD&amp;text=Plan%20my%20day</code></pre>
         <p>
           The message is at most 1,000 characters, each space written as %20.
           What comes after the # stays on your computer. Where an app takes
           links of other apps, such as Shortcuts, this one skips the browser:
         </p>
-        <pre><code>multibots://app/v1/prompt?id=BOT&amp;text=Plan%20my%20day</code></pre>
-        <p>Without an id, the link opens the bot you had open last.</p>
+        <pre><code>multibot://app/v1/prompt?id=THREAD&amp;text=Plan%20my%20day</code></pre>
+        <p>Without an id, the link opens the thread you had open last.</p>
 
         <h2 id="permissions">Permissions on macOS</h2>
         <p>macOS asks you to allow these the first time each is needed:</p>
         <ul>
           <li>
-            <strong>Local Network</strong>, to reach Multibots on your other
+            <strong>Local Network</strong>, to reach Multibot on your other
             computers. Until it is allowed, they cannot connect.
           </li>
           <li>
-            <strong>Notifications</strong>, so Multibots can tell you when a bot
-            answers or waits for you.
+            <strong>Notifications</strong>, so Multibot can tell you when your
+            bot answers or waits for you.
           </li>
           <li>
-            <strong>Microphone</strong>, when you start a voice chat with a bot
-            or dictate to one.
+            <strong>Microphone</strong>, when you start a voice chat or dictate.
           </li>
           <li>
             <strong>Screen Recording</strong> and
-            <strong>Accessibility</strong>, so bots can see and use the screen.
-            They go to Multidesktop Bridge, which Multibots uses for the screen:
-            the Computer tab asks for both.
+            <strong>Accessibility</strong>, so your bot can see and use the
+            screen. They go to Multidesktop Bridge, which Multibot uses for the
+            screen: the Computer tab asks for both.
           </li>
         </ul>
         <p>
@@ -215,10 +216,12 @@
 
         <h2 id="computers">Connect your computers</h2>
         <p>
-          Every computer running Multibots is a server unless you turn that off:
-          it keeps a copy of every bot and runs them. Your laptop can chat with
-          the bots your desktop runs, and they
-          <a href="/self-hosted-ai-agent/">keep working while it sleeps</a>.
+          Every computer running Multibot is a server unless you turn that off:
+          it keeps a copy of every thread and runs your bot there. Your laptop
+          can chat with the bot your desktop runs, and it
+          <a href="/self-hosted-ai-agent/"
+            >keeps working while the laptop sleeps</a
+          >.
         </p>
         <ol>
           <li>
@@ -236,34 +239,33 @@
           </li>
         </ol>
         <p>
-          To keep bots off a computer, turn off Server mode in Settings, under
-          Server. It hands its bots to your other servers and then only shows
-          them. The last server can't be turned off while it holds bots, nor a
-          server whose bots keep files over 200 MiB, which stay on the server
-          that has them, until you move those out.
+          To keep your bot off a computer, turn off Server mode in Settings,
+          under Server. It hands its threads to your other servers and then only
+          shows them. The last server can't be turned off, nor one whose threads
+          keep files over 200 MiB, which stay on the server that has them, until
+          you move those out.
         </p>
 
         <h2 id="updates">Updates</h2>
         <p>
-          Multibots updates itself. It downloads updates in the background and,
+          Multibot updates itself. It downloads updates in the background and,
           once one is ready, shows Restart to update at the bottom of the
-          sidebar; choose it when it suits you. An update that only changes the
-          window shows Update instead, and reloads it. Check for Updates… is in
-          the app menu on macOS and in Help on Windows and Linux.
+          sidebar; choose it when it suits you. You can check for one yourself
+          in Settings.
         </p>
 
         <h2 id="security">Before you start</h2>
         <p>
-          A bot acts as you. Its shell runs commands with your permissions, and
-          anything it reads can try to steer it. An automatic review checks what
-          it does and asks you first when it should; your own rules, and whether
-          bots may run commands on each computer, are in Settings. The review
-          can be wrong, so give a bot only the apps and computers you would let
-          it use. The
+          Your bot acts as you. Its shell runs commands with your permissions,
+          and anything it reads can try to steer it. An automatic review checks
+          what it does and asks you first when it should; your own rules, and
+          whether it may run commands on each computer, are in Settings. The
+          review can be wrong, so give it only the apps and computers you would
+          let it use. The
           <a href="https://github.com/smallmodelslab/multibots#security"
             >README</a
           >
-          explains how your bots are kept to your own computers.
+          explains how your bot is kept to your own computers.
         </p>
       </article>
     </div>
