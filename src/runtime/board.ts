@@ -2,6 +2,7 @@ import type { Typeset } from "@wrkrsh/multibots-runtime";
 import {
   applyEdit,
   boardBounds,
+  boardPoints,
   type BoardElement,
   type BoardFile,
   type WhiteboardEdit,
@@ -48,7 +49,7 @@ export const boardInstructions = `The user is working on this thread's whiteboar
 const guide = ({ typeset, screenshot }: BoardHost) =>
   [
     `Run JavaScript on the shared whiteboard. Top-level await and console.log work. Variables persist between calls in this run. Await each board method. The last expression is printed. Coordinates are in board units, x right, y down.
-await board.list() gives the live elements in paint order. await board.bounds() gives their bounding box or null. await board.get(id) reads an element in full.`,
+await board.list() summarizes live elements in paint order. await board.bounds() gives their bounding box or null. await board.get(id) reads an element in full, including absolute points after rotation. Replacing points sets a new path, with no rotation unless you give a new angle.`,
     screenshot &&
       "Check your layout with await board.screenshot(). It returns a PNG to you. Pass an array of ids to zoom in.",
     'const note = await board.text("Open questions", {x:0,y:0,fontSize:26,strokeColor:"#215aca"})',
@@ -196,6 +197,8 @@ const summary = (element: BoardElement) => {
 const full = (element: BoardElement) => ({
   ...element,
   ...summary(element),
+  // Reads and edits both use absolute points, including the current rotation.
+  ...(Array.isArray(element.points) && { points: boardPoints(element) }),
   source: typstOf(element),
 });
 

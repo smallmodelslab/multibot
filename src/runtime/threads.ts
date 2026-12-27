@@ -1004,6 +1004,7 @@ export class Threads {
       [],
     );
     return {
+      board: undefined,
       context: [],
       events: [],
       held: null,
@@ -4278,11 +4279,13 @@ export class Threads {
         const reads = this.reads(thread);
         const [first] = reads;
         const onBoard = first?.startsWith(boardMessage) === true;
-        if (
-          onBoard &&
-          ((!begun && !waited) || thread.board?.prompt !== first)
-        ) {
-          thread.board = { prompt: first, edited: false, text: "" };
+        if (!onBoard) delete thread.board;
+        else if ((!begun && !waited) || thread.board?.prompt !== first) {
+          thread.board = {
+            prompt: first,
+            edited: !!waited?.boardEdited,
+            text: "",
+          };
           this.options.onChange(threadId, { boardText: "" });
         }
         const wakeId =
@@ -4625,6 +4628,7 @@ export class Threads {
           thread.paused = [
             ...thread.paused,
             {
+              ...(thread.board?.edited && { boardEdited: true as const }),
               calls: asks.map(({ callId, cardId, input, tool }) => ({
                 callId,
                 cardId,

@@ -110,7 +110,7 @@ const containerOf = (element: BoardElement) =>
 // A line's or stroke's points on the board: relative to its first point,
 // then turned by its angle about their middle, as Excalidraw turns a
 // straight line (a curved one turns about its curve's middle, near this).
-const boardPoints = (element: BoardElement): [number, number][] => {
+export const boardPoints = (element: BoardElement): [number, number][] => {
   const points = (element.points as [number, number][]).map(
     ([x, y]) => [element.x + x, element.y + y] as [number, number],
   );
@@ -268,6 +268,7 @@ type Style = {
   strokeStyle?: "solid" | "dashed" | "dotted";
   opacity?: number;
   roughness?: number;
+  // Radians in the scene. The REPL and describeBoard use degrees.
   angle?: number;
   locked?: boolean;
   link?: string | null;
@@ -638,7 +639,9 @@ export const applyEdit = (
       throw new Error(
         element.type === "text"
           ? "Resize text by changing its fontSize."
-          : "Resize this element by changing its points.",
+          : Array.isArray(element.points)
+            ? "Resize this element by changing its points."
+            : "This element can't be resized.",
       );
     if (change.fontSize !== undefined && element.type !== "text")
       throw new Error("Only text has a fontSize.");
@@ -674,7 +677,7 @@ export const applyEdit = (
       Object.assign(patch, {
         x,
         y,
-        angle: 0,
+        angle: change.angle ?? 0,
         points: change.points.map(([a, b]) => [a - x, b - y]),
         width: Math.max(...xs) - Math.min(...xs),
         height: Math.max(...ys) - Math.min(...ys),

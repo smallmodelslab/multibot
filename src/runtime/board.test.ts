@@ -124,7 +124,10 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
             const label = (await board.list()).find(e=>e.containerId===box.id)
             await board.update(label.id, {fontSize:16})
             const current = await board.get(box.id)
-            await board.update(box.id, {angle:current.angle, text:"Net growth", strokeColor:"#373737"})`,
+            await board.update(box.id, {angle:current.angle, text:"Net growth", strokeColor:"#373737"})
+            const arrow = await board.add({type:"arrow", points:[[100,130],[140,130]], angle:90})
+            const {points} = await board.get(arrow.id)
+            await board.update(arrow.id, {points:points.map(([x,y])=>[x+40,y])})`,
           );
         },
         "Added a summary.",
@@ -171,12 +174,19 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     assert.equal(label?.text, "Net growth");
     assert.equal(label?.fontSize, 16);
     assert.equal(label?.strokeColor, "#373737");
+    const arrow = elements.find((e) => e.type === "arrow")!;
+    assert.deepEqual([arrow.x, arrow.y, arrow.angle], [160, 110, 0]);
+    assert.deepEqual(arrow.points, [
+      [0, 0],
+      [0, 40],
+    ]);
     assert.ok(asked[0]?.includes("attachments/growth.csv"));
     assert.ok(!asked[0]?.includes("board.typst("));
     assert.ok(!asked[0]?.includes("board.screenshot("));
     assert.ok(!asked[0]?.includes("send_files"));
     assert.ok(asked.at(-1)?.includes("send_files"));
     const detail = await at.threads.handle({ type: "thread.get", threadId });
+    assert.equal(detail!.thread.boardText, undefined);
     assert.deepEqual(
       detail!.messages.slice(-3).map((m) => m.text),
       ["Plot this", "What comes next?", "A separate chat answer."],
