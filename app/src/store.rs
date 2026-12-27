@@ -454,7 +454,7 @@ impl Store {
     }
 
     /// Leave the connection usable during the download and try again after
-    /// a network failure. Each attempt reads the current release and channel.
+    /// a network failure. Each attempt checks the release now running.
     fn stage_runtime(&mut self, cx: &mut Context<Self>) {
         if self.staging.is_some() || !updates::RELEASED {
             return;
@@ -513,11 +513,13 @@ impl Store {
                         Ok(outcome) => {
                             this.runtime_hint = match outcome {
                                 CatchUp::Current => None,
-                                CatchUp::Unmanaged => Some("Update the runtime you use, then reopen Multibot."),
-                                CatchUp::AnotherChannel => Some("Choose the runtime’s channel in Settings and update Multibot."),
-                                CatchUp::Rejected => Some("This runtime couldn’t start. Install a newer Multibot release."),
-                                CatchUp::Staged => Some("Multibot will finish updating once all threads are idle."),
-                            }.map(Into::into);
+                                CatchUp::Unmanaged => Some("Update the runtime you use, then reopen Multibot.".into()),
+                                CatchUp::AnotherChannel(channel) => Some(format!(
+                                    "The runtime uses {channel}. Choose {channel} in Settings → Updates and install the matching app."
+                                ).into()),
+                                CatchUp::Rejected => Some("This runtime couldn’t start. Install a newer Multibot release.".into()),
+                                CatchUp::Staged => Some("Multibot will finish updating once all threads are idle.".into()),
+                            };
                             None
                         }
                         Err(error) => {

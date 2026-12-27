@@ -209,7 +209,7 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
 pub enum CatchUp {
     Current,
     Unmanaged,
-    AnotherChannel,
+    AnotherChannel(&'static str),
     Rejected,
     Staged,
 }
@@ -235,18 +235,27 @@ pub async fn catch_up(
     if version <= current {
         return Ok(CatchUp::Current);
     }
-    let nightly = options.channel == "nightly";
-    if version.pre.starts_with("nightly.") != nightly
-        || current.pre.starts_with("nightly.") != nightly
-    {
-        return Ok(CatchUp::AnotherChannel);
-    }
     let versions = install_folder().join("versions");
     let Some(linked) = linked(&versions) else {
         return Ok(CatchUp::Unmanaged);
     };
-    if linked.pre.starts_with("nightly.") != nightly {
-        return Ok(CatchUp::AnotherChannel);
+    // Match the app that's running. Picking a different channel for the
+    // next app update mustn't move the service to that channel.
+    let channel = |v: &Version| {
+        if v.pre.starts_with("nightly.") {
+            "Nightly"
+        } else {
+            "Stable"
+        }
+    };
+    if linked > current && channel(&current) != channel(&linked) {
+        // Already switching channels. Recheck when that release takes over.
+        return Ok(CatchUp::Staged);
+    }
+    for runtime in [&current, &linked] {
+        if channel(runtime) != channel(&version) {
+            return Ok(CatchUp::AnotherChannel(channel(runtime)));
+        }
     }
     if linked <= version && versions.join(format!("{app}.rejected")).exists() {
         return Ok(CatchUp::Rejected);
