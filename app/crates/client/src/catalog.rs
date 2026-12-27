@@ -141,7 +141,11 @@ impl Asset {
                             .get("Content-Range")
                             .is_some_and(|v| v == range.as_str())
                     {
-                        bail!("The download didn't resume at the requested byte.");
+                        // The server may have ignored Range. Discard the
+                        // partial file and let the next attempt start fresh.
+                        bail!(Interrupted(
+                            "The download couldn't resume. Try again.".into()
+                        ));
                     }
                     body = response.into_body().into_reader();
                     continue;

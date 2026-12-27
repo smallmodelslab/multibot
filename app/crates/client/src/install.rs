@@ -176,6 +176,26 @@ pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Co
     Ok((connection, events))
 }
 
+/// The command can be missing after a failed release was rolled back.
+/// A fresh launch should offer app updates without reinstalling it in a loop.
+#[derive(Debug)]
+pub struct Rejected;
+
+impl std::fmt::Display for Rejected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This runtime couldn't start. Install a newer Multibot release.")
+    }
+}
+
+impl std::error::Error for Rejected {}
+
+fn rejected(app: &str) -> bool {
+    install_folder()
+        .join("versions")
+        .join(format!("{app}.rejected"))
+        .exists()
+}
+
 async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
     if let [program, args @ ..] = options.runtime.as_slice() {
         progress(Progress::Starting);
@@ -197,6 +217,7 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
     }
     if installed().is_none() {
         let release = match options.release {
+            Some(app) if rejected(app) => bail!(Rejected),
             Some(app) => published(PRODUCT, &Version::parse(app)?).await?,
             None => newest(PRODUCT, options.channel).await?,
         };
@@ -270,7 +291,7 @@ pub async fn catch_up(
         // Already switching channels. Recheck when that release takes over.
         return Ok(CatchUp::Staged);
     }
-    if linked <= version && versions.join(format!("{app}.rejected")).exists() {
+    if linked <= version && rejected(app) {
         return Ok(CatchUp::Rejected);
     }
     if linked >= version {
