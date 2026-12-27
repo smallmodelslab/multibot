@@ -92,7 +92,8 @@ detail:
   then updates itself as the monorepo's `docs/self-update.md` describes, moving
   to a new release once no thread is running. A newer app also stages its
   matching runtime on the same channel, since features such as board prompts
-  can arrive without a protocol change. Only a manual `multibots install`
+  can arrive without a protocol change. When channels differ, Settings →
+  Updates offers to switch the shared runtime. Only a manual `multibots install`
   retries a release that failed to start. Its commands: `multibots up`
   registers it as a login service (a LaunchAgent, a systemd user unit, or a
   Windows logon task) and starts it; `down` stops and removes that; `status`;

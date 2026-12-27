@@ -571,9 +571,17 @@ impl Conversation {
                 .text_color(cx.palette().text_secondary)
         };
         if let Some(hold) = self.hold(cx) {
+            let switch = self.on_board
+                && store::runtime_switch(cx).is_some()
+                && store::runtime_hint(cx).as_ref() == Some(&hold);
             return Some(
                 line(cx)
                     .child(div().min_w_0().child(hold))
+                    .when(switch, |line| {
+                        line.child(quiet_button("runtime-settings", "Settings").on_click(
+                            |_, _, cx| crate::nav::open_pane(crate::nav::Pane::Settings, cx),
+                        ))
+                    })
                     .into_any_element(),
             );
         }

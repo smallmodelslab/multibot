@@ -81,11 +81,25 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
             window.refresh();
         },
     );
-    boxed().child(release(cx)).child(
-        row(stands("Channel", releases, None, cx))
-            .icon(icon(IconName::GitBranch))
-            .child(followed),
-    )
+    let runtime = store::runtime_hint(cx).map(|hint| {
+        let action = store::runtime_switch(cx);
+        let note = if action.is_some() {
+            "Changes the runtime shared by Multibot and Multiwork on this computer.".into()
+        } else {
+            hint
+        };
+        row(stands("Multibot runtime", note, None, cx)).children(action.map(|label| {
+            quiet_button("switch-runtime", label).on_click(|_, _, cx| store::switch_runtime(cx))
+        }))
+    });
+    boxed()
+        .child(release(cx))
+        .child(
+            row(stands("Channel", releases, None, cx))
+                .icon(icon(IconName::GitBranch))
+                .child(followed),
+        )
+        .children(runtime)
 }
 
 impl Render for AppSettings {

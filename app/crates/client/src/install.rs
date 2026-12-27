@@ -209,7 +209,10 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
 pub enum CatchUp {
     Current,
     Unmanaged,
-    AnotherChannel(&'static str),
+    AnotherChannel {
+        from: &'static str,
+        to: &'static str,
+    },
     Rejected,
     Staged,
 }
@@ -225,6 +228,7 @@ pub async fn catch_up(
     options: &Options,
     app: &str,
     running: &str,
+    change_channel: bool,
     progress: impl Fn(Progress),
 ) -> Result<CatchUp> {
     if !options.verify || !options.runtime.is_empty() || running == "0.0.0" {
@@ -252,16 +256,19 @@ pub async fn catch_up(
         // Already switching channels. Recheck when that release takes over.
         return Ok(CatchUp::Staged);
     }
-    for runtime in [&current, &linked] {
-        if channel(runtime) != channel(&version) {
-            return Ok(CatchUp::AnotherChannel(channel(runtime)));
-        }
-    }
     if linked <= version && versions.join(format!("{app}.rejected")).exists() {
         return Ok(CatchUp::Rejected);
     }
     if linked >= version {
         return Ok(CatchUp::Staged);
+    }
+    let to = channel(&version);
+    if !change_channel
+        && let Some(from) = [channel(&current), channel(&linked)]
+            .into_iter()
+            .find(|from| *from != to)
+    {
+        return Ok(CatchUp::AnotherChannel { from, to });
     }
     let release = published(PRODUCT, &version).await?;
     install(&release, true, true, &progress).await?;
