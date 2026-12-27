@@ -674,6 +674,7 @@ export class Peers {
     this.options.onChange(
       {
         threadId: event.threadId,
+        ...(event.boardText !== undefined && { boardText: event.boardText }),
         ...(event.whiteboard && { whiteboard: true }),
         ...(event.feature && { feature: event.feature }),
       },
@@ -697,7 +698,12 @@ export class Peers {
   // are; or what this server is doing with a thread it writes.
   changed(
     threadId: string | null,
-    extra?: { whiteboard?: true; status?: ThreadStatus; feature?: string },
+    extra?: {
+      whiteboard?: true;
+      status?: ThreadStatus;
+      feature?: string;
+      boardText?: string;
+    },
   ) {
     this.send({ threadId, ...extra });
   }

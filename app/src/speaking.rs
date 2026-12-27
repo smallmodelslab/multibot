@@ -182,6 +182,9 @@ impl Composer {
     pub fn hint(&self, cx: &App) -> String {
         match self.chat() {
             Some(chat) if chat.read(cx).live() => format!("Talking with {}", self.name),
+            None if self.board && self.speaking.starting.is_none() => {
+                format!("Ask {} to work on the board", self.name)
+            }
             None if self.speaking.starting.is_none() => format!("Message {}", self.name),
             _ => "Connecting…".into(),
         }

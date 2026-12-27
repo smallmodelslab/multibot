@@ -26,6 +26,13 @@ use crate::writing::{Go, Rows, Writing};
 
 pub const LEAST_ZOOM: f64 = 0.1;
 pub const MOST_ZOOM: f64 = 30.;
+
+/// The source the user opened. A later save must not overwrite a concurrent edit.
+#[derive(Clone, Default)]
+pub struct Document {
+    pub id: Option<String>,
+    pub source: String,
+}
 /// A pointer moved less than this has not dragged a line, on screen.
 const DRAG: f64 = 10.;
 /// A click this near a line's last point ends it.
@@ -81,7 +88,7 @@ pub enum Pointer {
 
 /// What of the board is shown: a place is on screen at (place + scroll) *
 /// zoom.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub scroll: Point,
     pub zoom: f64,
@@ -313,7 +320,12 @@ impl Editor {
     pub fn show_all(&mut self) {
         let bounds = self.board.bounds_of(self.board.live());
         if !bounds.is_none() {
-            self.view.show(bounds.grow(24.));
+            // Keep the page clear of the floating tools, even when zoomed out.
+            let [width, height] = self.view.size;
+            self.view.size = [(width - 48.).max(1.), (height - 128.).max(1.)];
+            self.view.show(bounds);
+            self.view.size = [width, height];
+            self.view.center_on(bounds.center());
         }
     }
 
@@ -1931,7 +1943,73 @@ impl Editor {
 
     /// Puts an image on the board at a place on screen.
     pub fn add_image(&mut self, file: String, size: (f64, f64), on_screen: Point) {
+        self.place_image(file, size, on_screen, None);
+    }
+
+    pub fn document(&self, on_screen: Option<Point>) -> Option<Document> {
+        let id = if let Some(at) = on_screen {
+            self.at(self.view.to_board(at))?
+        } else {
+            let [one] = self.selection()[..] else {
+                return None;
+            };
+            one.id.clone()
+        };
+        let element = self.board.get(&id).filter(|one| !one.locked)?;
+        Some(Document {
+            id: Some(id),
+            source: element.typst()?.to_owned(),
+        })
+    }
+
+    pub fn typeset(
+        &mut self,
+        opened: &Document,
+        source: String,
+        file: String,
+        size: (f64, f64),
+        at: Point,
+    ) -> anyhow::Result<()> {
+        let Some(id) = &opened.id else {
+            self.place_image(file, size, at, Some(source));
+            return Ok(());
+        };
         self.finish();
+        let Some(original) = self.board.get(id) else {
+            anyhow::bail!("The document was removed. Copy the source to a new document.");
+        };
+        anyhow::ensure!(!original.locked, "The document is now locked.");
+        anyhow::ensure!(
+            original.typst() == Some(&opened.source),
+            "The document changed. Copy your edits before reopening it."
+        );
+        self.board.change(id, |element| {
+            if let Kind::Image(image) = &mut element.kind {
+                image.file_id = Some(file);
+                image.crop = None;
+                element.height = element.width * size.1 / size.0;
+                element.other.get_mut("customData").unwrap()["typst"] = source.into();
+            }
+        });
+        self.commit();
+        Ok(())
+    }
+
+    fn place_image(
+        &mut self,
+        file: String,
+        size: (f64, f64),
+        on_screen: Point,
+        source: Option<String>,
+    ) {
+        self.finish();
+        let size = if source.is_some() {
+            let room = (self.view.size[0] - 80.).max(80.) / self.view.zoom;
+            let width = room.min(480.);
+            (width, width * size.1 / size.0)
+        } else {
+            size
+        };
         let bounds = self.image_bounds(size, self.view.to_board(on_screen));
         let image = Kind::Image(Image {
             file_id: Some(file),
@@ -1941,6 +2019,11 @@ impl Editor {
         let id = self.make(image, [bounds.left, bounds.top]);
         self.board.change(&id, |image| {
             (image.width, image.height) = (bounds.width(), bounds.height());
+            if let Some(source) = source {
+                image
+                    .other
+                    .insert("customData".into(), serde_json::json!({"typst":source}));
+            }
         });
         self.tool = Tool::Select;
         self.group = None;

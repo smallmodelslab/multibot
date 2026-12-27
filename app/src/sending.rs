@@ -167,6 +167,7 @@ impl Picked {
 
 #[derive(Clone, Debug, Default)]
 pub struct Outgoing {
+    pub board: bool,
     pub text: String,
     pub files: Vec<Picked>,
     pub comments: Vec<Comment>,
@@ -376,7 +377,13 @@ async fn deliver(
     cx: &mut AsyncApp,
 ) -> Result<Message> {
     cx.update(|cx| make(thread, starts, cx)).await?;
+    if outgoing.board {
+        cx.update(|cx| crate::whiteboard::saved(thread, cx)).await?;
+    }
     let mut input = json!({ "text": outgoing.text });
+    if outgoing.board {
+        input["board"] = true.into();
+    }
     if let Some(replied) = &outgoing.replied {
         input["replyTo"] = replied.id.clone().into();
     }

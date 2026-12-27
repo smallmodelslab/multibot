@@ -155,6 +155,7 @@ const id = z.string().max(200);
 const chatCommand = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("thread.get") }),
   z.strictObject({
+    board: z.literal(true).optional(),
     forwarded: z
       .strictObject({ author: z.string(), text: z.string() })
       .optional(),
@@ -453,10 +454,15 @@ export class Team extends DurableObject<Env> {
   private tellAll() {
     for (const person of this.kept?.people ?? []) this.tellView(person);
   }
-  private chatChanged(chat: string, extra?: { whiteboard?: true }) {
+  private chatChanged(
+    chat: string,
+    extra?: { whiteboard?: true; boardText?: string },
+  ) {
     const person = this.personOf(chat);
     if (!person) return;
-    if (extra?.whiteboard) this.tell(person, { whiteboard: true });
+    if (extra?.boardText !== undefined)
+      this.tell(person, { boardText: extra.boardText });
+    else if (extra?.whiteboard) this.tell(person, { whiteboard: true });
     else this.tellView(person);
   }
 

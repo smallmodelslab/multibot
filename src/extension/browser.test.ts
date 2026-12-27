@@ -14,6 +14,7 @@ import { inflateSync } from "node:zlib";
 
 import type { Card } from "@wrkrsh/multibots-runtime";
 import { Browser } from "../runtime/browser";
+import { BoardRepl } from "../runtime/board";
 import { vault } from "../runtime/features/vault";
 import {
   thread as newThread,
@@ -200,10 +201,11 @@ const toolsOf = (thread: string) =>
       throw new Error("No screen here.");
     },
     screen: false,
-    whiteboard: {
-      edit: async () => ({ added: [], text: "" }),
-      view: async () => ({ image: null, text: "" }),
-    },
+    whiteboard: new BoardRepl({
+      scene: () => [],
+      save: async () => {},
+      screenshot: async () => ({ image: null, text: "" }),
+    }),
   });
 
 type Input = Parameters<

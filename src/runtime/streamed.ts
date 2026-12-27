@@ -20,6 +20,7 @@ export const streamed = async (
   doStream: (signal: AbortSignal) => ReturnType<Streamed>,
   signal?: AbortSignal,
   errorOf: (raw: unknown) => Error | null = () => null,
+  onText?: (delta: string) => void,
 ): Promise<Generated> => {
   const quiet = new AbortController();
   const stalled = new Error(
@@ -39,6 +40,7 @@ export const streamed = async (
       ),
       heard,
       errorOf,
+      onText,
     );
   } catch (error) {
     throw quiet.signal.aborted && !signal?.aborted ? stalled : error;
@@ -54,6 +56,7 @@ const answer = async (
   { stream, request, response }: Awaited<ReturnType<Streamed>>,
   heard: () => void,
   errorOf: (raw: unknown) => Error | null,
+  onText?: (delta: string) => void,
 ): Promise<Generated> => {
   const content: Generated["content"] = [];
   const open = new Map<string, { providerMetadata?: unknown; text: string }>();
@@ -85,6 +88,7 @@ const answer = async (
         const target = open.get(`${kind}:${part.id}`);
         if (!target) break;
         target.text += part.delta;
+        if (part.type === "text-delta") onText?.(part.delta);
         // Claude signs its thinking in its last delta.
         if (part.providerMetadata)
           target.providerMetadata = part.providerMetadata;

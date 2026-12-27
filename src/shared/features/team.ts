@@ -106,6 +106,7 @@ export type TeamAsks = {
 export type TeamEvent =
   | { view: TeamView }
   | { whiteboard: true }
+  | { boardText: string }
   | { gone: true };
 
 // What makes a team bot, at POST /team: an invite to Multibot Cloud and an

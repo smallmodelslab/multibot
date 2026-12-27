@@ -96,6 +96,7 @@ pub struct Composer {
     pub working: bool,
     /// The servers don't have the thread yet.
     pub starts: bool,
+    pub board: bool,
     pub speaking: Speaking,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
@@ -165,6 +166,7 @@ impl Composer {
             name,
             working: false,
             starts: false,
+            board: false,
             speaking: Speaking::default(),
             hold: None,
             _subscriptions: [changes, commented],
@@ -447,6 +449,7 @@ impl Composer {
             return self.unedited(window, cx);
         }
         let outgoing = Outgoing {
+            board: self.board,
             text,
             files: std::mem::take(&mut self.files),
             comments: comments::change(&self.thread, cx, std::mem::take),
@@ -572,7 +575,11 @@ impl Composer {
             && !self.writing_down(cx)
             && !self.can_send(cx);
         let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
-        let start = if quiet { self.start_chat(cx) } else { None };
+        let start = if quiet && !self.board {
+            self.start_chat(cx)
+        } else {
+            None
+        };
         let buttons = match (hang_up, start) {
             (Some(hang_up), _) if quiet => vec![hang_up.danger()],
             (None, Some(start)) => vec![start.primary()],
@@ -668,7 +675,7 @@ impl Render for Composer {
                             .child(
                                 Textarea::new(&self.field)
                                     .appearance(false)
-                                    .aria_label(format!("Message {}", self.name))
+                                    .aria_label(self.hint(cx))
                                     .flex_1()
                                     .min_w_0()
                                     .xsmall()

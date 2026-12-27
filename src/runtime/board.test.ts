@@ -1,0 +1,251 @@
+import assert from "node:assert/strict";
+import { rm } from "node:fs/promises";
+import { test } from "node:test";
+
+import { library } from "./features/library";
+import { folder, idle, server, started, type Said, type Server } from "./rig";
+
+const cell = (code: string) => ({ tool: "whiteboard", input: { code } });
+const png =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+const send = (at: Server, threadId: string, text: string, board = true) =>
+  at.threads.handle({
+    type: "thread.send",
+    threadId,
+    text,
+    uploads: [],
+    ...(board && { board: true as const }),
+  });
+
+test("a board turn edits a document across cells, sees its screenshot and streams outside chat", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const rendered: string[] = [];
+  const sheets: string[] = [];
+  const answer = "Added the derivation.";
+  const says: Said[] = [
+    cell(
+      'const paper = await board.typst("= Model", {x: 10, y: 12, width: 360}); await board.text("Question", {x: 400, y: 20})',
+    ),
+    cell(
+      'await board.update(paper.id, {source: paper.source + "\\n$ x^2 $"}); await board.screenshot([paper.id])',
+    ),
+    answer,
+  ];
+  let at = await started(
+    server({
+      dir,
+      asked,
+      features: [],
+      says,
+      typeset: async (source) => {
+        sheets.push(source);
+        return { png, width: 600, height: source.includes("$") ? 400 : 200 };
+      },
+      renderBoard: async (elements, files) => {
+        rendered.push(...elements.map((one) => one.id));
+        assert.equal(files[0]?.url, "data:image/png;base64," + png);
+        return png;
+      },
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const history = async () =>
+      (await at.threads.handle({ threadId, type: "thread.get" }))!.messages;
+    const scene = () => at.threads.handle({ threadId, type: "whiteboard.get" });
+    const before = (await history()).length;
+    await send(at, threadId, "Show the model");
+    await idle(at);
+    const placed = await scene();
+    assert.deepEqual(sheets, ["= Model", "= Model\n$ x^2 $"]);
+    const paper = placed.elements.find((e) => e.type === "image")!;
+    assert.equal(paper.height, 240);
+    assert.deepEqual(paper.customData, { typst: sheets[1] });
+    assert.deepEqual(rendered, [paper.id]);
+    assert.ok(asked.at(-1)?.includes(png));
+    assert.ok(
+      at.changes.some(
+        (c) => (c as { boardText?: string }).boardText === "Added",
+      ),
+    );
+    assert.ok(
+      at.changes.some(
+        (c) => (c as { boardText?: string }).boardText === answer,
+      ),
+    );
+    assert.deepEqual(
+      (await history()).slice(before).map((m) => [m.role, m.board]),
+      [["user", true]],
+    );
+    await at.threads.close();
+    const later: string[] = [];
+    at = await started(
+      server({
+        dir,
+        asked: later,
+        features: [],
+        says: ["Normal reply.", "Only words."],
+      }),
+    );
+    assert.deepEqual((await scene()).elements, placed.elements);
+    await send(at, threadId, "Back in chat", false);
+    await idle(at);
+    assert.equal((await history()).at(-1)?.text, "Normal reply.");
+    assert.ok(!later[0]?.includes(png));
+    await send(at, threadId, "Make a note");
+    await idle(at);
+    assert.equal((await scene()).elements.at(-1)?.text, "Only words.");
+    assert.equal((await history()).at(-1)?.role, "user");
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a file prompt uses the board, and a chat queued during it has a separate reply", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const began = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const at = await started(
+    server({
+      dir,
+      asked,
+      features: [library],
+      says: [
+        async () => {
+          began.resolve();
+          await proceed.promise;
+          return cell(
+            'const box = await board.add({type:"rectangle", x:0, y:0, width:230, height:90, text:"Initial"}); const label=(await board.list()).find(e=>e.containerId===box.id); await board.update(label.id, {text:"Net growth", fontSize:16, strokeColor:"#373737"})',
+          );
+        },
+        "Added a summary.",
+        "A separate chat answer.",
+      ],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const ask = (name: string, input: unknown) =>
+      at.threads.handle({
+        type: "feature",
+        feature: "library",
+        threadId,
+        name,
+        input,
+      });
+    const bytes = Buffer.from("year,change\n2026,3");
+    const file = await ask("upload", {
+      id: "a",
+      at: 0,
+      name: "growth.csv",
+      type: "text/csv",
+      size: bytes.length,
+      data: bytes.toString("base64"),
+    });
+    await ask("send", { board: true, text: "Plot this", files: [file] });
+    await began.promise;
+    await send(at, threadId, "What comes next?", false);
+    proceed.resolve();
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    const label = elements.find((element) => element.type === "text");
+    assert.equal(label?.text, "Net growth");
+    assert.equal(label?.fontSize, 16);
+    assert.equal(label?.strokeColor, "#373737");
+    assert.ok(asked[0]?.includes("attachments/growth.csv"));
+    assert.ok(!asked[0]?.includes("send_files"));
+    assert.ok(asked.at(-1)?.includes("send_files"));
+    const detail = await at.threads.handle({ type: "thread.get", threadId });
+    assert.deepEqual(
+      detail!.messages.slice(-3).map((m) => m.text),
+      ["Plot this", "What comes next?", "A separate chat answer."],
+    );
+  } finally {
+    proceed.resolve();
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a concurrent user edit survives a slow typeset and an old copy cannot resurrect a deletion", async () => {
+  const dir = await folder();
+  const asked: string[] = [];
+  const began = Promise.withResolvers<void>();
+  const proceed = Promise.withResolvers<void>();
+  const at = await started(
+    server({
+      dir,
+      asked,
+      features: [],
+      says: [
+        cell('const doc = await board.typst("= Original")'),
+        cell('await board.update(doc.id, {source:"= Older model edit"})'),
+        "Kept your edit.",
+      ],
+      typeset: async (source) => {
+        if (source.includes("Older")) {
+          began.resolve();
+          await proceed.promise;
+        }
+        return { png, width: 600, height: 200 };
+      },
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const scene = () => at.threads.handle({ threadId, type: "whiteboard.get" });
+    await send(at, threadId, "Write a title");
+    await began.promise;
+    const [before] = (await scene()).elements;
+    assert.ok(before);
+    const mine = {
+      ...before,
+      version: before.version + 1,
+      customData: { typst: "= User edit" },
+    };
+    await at.threads.handle({
+      type: "whiteboard.save",
+      threadId,
+      elements: [mine],
+    });
+    proceed.resolve();
+    await idle(at);
+    assert.ok(asked.at(-1)?.includes("changed. Read it again"));
+    assert.deepEqual((await scene()).elements, [mine]);
+    await at.threads.handle({
+      type: "whiteboard.save",
+      threadId,
+      elements: [
+        {
+          ...mine,
+          version: mine.version + 1,
+          isDeleted: true,
+          updated: Date.now() - 2 * 86_400_000,
+        },
+      ],
+    });
+    await at.threads.handle({
+      type: "whiteboard.save",
+      threadId,
+      elements: [mine],
+    });
+    assert.ok(
+      (await scene()).elements.every(
+        (element) => element.isDeleted && !element.customData,
+      ),
+    );
+  } finally {
+    proceed.resolve();
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

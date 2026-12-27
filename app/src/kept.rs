@@ -2,7 +2,7 @@
 //! was, how wide the sidebar is, and what they wrote and haven't sent.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -25,6 +25,8 @@ pub struct Kept {
     /// The one opened to start, which the servers don't have yet.
     pub starting: Option<String>,
     pub details: bool,
+    /// Threads that open on their whiteboard.
+    pub boards: HashSet<String>,
     /// What is written in a thread's composer, by the thread's id.
     pub written: HashMap<String, String>,
     /// How far each thread was seen, by its id.
@@ -45,6 +47,7 @@ impl Default for Kept {
             thread: None,
             starting: None,
             details: false,
+            boards: HashSet::new(),
             written: HashMap::new(),
             seen: HashMap::new(),
             flags: HashMap::new(),
@@ -122,7 +125,11 @@ pub fn keep(cx: &mut App, change: impl FnOnce(&mut Kept)) {
                 .await;
             let kept = cx.update(|cx| {
                 cx.update_global(|keeper: &mut Keeper, _| {
-                    keeper.saving = None;
+                    // Dropping our own task here cancels the write at the
+                    // next await, leaving only a clean quit to save the mode.
+                    if let Some(task) = keeper.saving.take() {
+                        task.detach();
+                    }
                     keeper.kept.clone()
                 })
             });

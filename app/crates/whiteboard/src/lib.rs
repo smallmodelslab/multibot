@@ -31,6 +31,7 @@ mod text;
 mod view;
 mod writing;
 
+pub use editor::Document;
 pub use png::render_png;
 pub use scene::{BoardFile, Element, files_used, merge_elements};
 pub use view::Whiteboard;

@@ -25,7 +25,7 @@ use gpui_component::{ActiveTheme as _, GlobalState, WindowExt as _};
 use crate::arrange;
 use crate::clip;
 use crate::commands::{self, Command, Do, Picker};
-use crate::editor::{Editor, Keys, Pointer, Tool};
+use crate::editor::{Document, Editor, Keys, Pointer, Tool, View};
 use crate::files::{self, Picture};
 use crate::paint::{Painter, Stage};
 use crate::png::{self, Look};
@@ -43,6 +43,8 @@ const SAVED_SCALE: f64 = 2.;
 const SAVED_SIDE: f64 = 8192.;
 
 type Report = dyn Fn(Vec<Element>, Vec<BoardFile>, &mut App);
+
+impl gpui::EventEmitter<Document> for Whiteboard {}
 
 /// A board people draw on while it follows what others change.
 pub struct Whiteboard {
@@ -63,6 +65,8 @@ pub struct Whiteboard {
     settling: Option<Task<()>>,
     /// Where the canvas is in the window, once it was laid out.
     bounds: Option<Bounds<Pixels>>,
+    /// The last automatic fit. Panning or zooming by hand takes precedence.
+    fitted: Option<View>,
     /// The pointer's place on the canvas, and what was held with it.
     pointer: Point,
     keys: Keys,
@@ -155,6 +159,7 @@ impl Whiteboard {
             report: Rc::new(report),
             settling: None,
             bounds: None,
+            fitted: None,
             pointer: [0., 0.],
             keys: Keys::default(),
             space: false,
@@ -176,9 +181,31 @@ impl Whiteboard {
         files: Vec<BoardFile>,
         cx: &mut Context<Self>,
     ) {
+        let follow = self.fitted == Some(self.editor.view)
+            && !self.editor.is_dragging()
+            && self.editor.writing.is_none()
+            && !self.editor.is_laying()
+            && elements.iter().any(|element| {
+                !element.is_deleted
+                    && self
+                        .editor
+                        .board
+                        .any(&element.id)
+                        .is_none_or(|already| element.newer_than(already))
+            });
         self.editor.receive(elements);
+        if follow {
+            self.fit();
+        }
         self.keep_files(files, cx);
         self.settle(cx);
+        cx.notify();
+    }
+
+    /// Finish an open line or text edit before the model reads the board.
+    pub fn finish(&mut self, cx: &mut Context<Self>) {
+        self.editor.finish();
+        self.flush(cx);
         cx.notify();
     }
 
@@ -291,6 +318,13 @@ impl Whiteboard {
         match event.button {
             MouseButton::Left if self.space => self.editor.press_pan(self.pointer),
             MouseButton::Left => {
+                if event.click_count == 2
+                    && self.editor.tool == Tool::Select
+                    && let Some(document) = self.editor.document(Some(self.pointer))
+                {
+                    cx.emit(document);
+                    return;
+                }
                 self.editor
                     .press(self.pointer, self.keys, event.click_count);
             }
@@ -445,7 +479,14 @@ impl Whiteboard {
                 }
             }
             Command::Escape => editor.escape(),
-            Command::Enter => editor.enter(),
+            Command::Typst => cx.emit(Document::default()),
+            Command::Enter => {
+                if let Some(document) = editor.document(None) {
+                    cx.emit(document);
+                } else {
+                    editor.enter();
+                }
+            }
             Command::EditLine => {
                 if editor.can_edit_line() {
                     editor.edit_line();
@@ -519,7 +560,8 @@ impl Whiteboard {
             Command::Font { larger } => editor.step_font(larger),
             Command::Zoom { closer } => editor.zoom_by(if closer { 0.1 } else { -0.1 }),
             Command::ZoomReset => editor.zoom_to(1.),
-            Command::Fit { selected } => editor.zoom_to_fit(selected),
+            Command::Fit { selected: false } => self.fit(),
+            Command::Fit { selected: true } => editor.zoom_to_fit(true),
             Command::Page(x, y) => {
                 let view = &mut editor.view;
                 for (axis, by) in [x, y].into_iter().enumerate() {
@@ -625,6 +667,38 @@ impl Whiteboard {
     }
 
     /// A copied image's file, which the others may not have yet.
+    /// The picture and its editable source travel and undo as one element.
+    pub fn typeset(
+        &mut self,
+        opened: &Document,
+        source: String,
+        png: String,
+        size: (u32, u32),
+        cx: &mut Context<Self>,
+    ) -> anyhow::Result<()> {
+        use base64::{Engine as _, prelude::BASE64_STANDARD};
+        let bytes = BASE64_STANDARD.decode(&png)?;
+        let id = sha1_smol::Sha1::from(&bytes).digest().to_string();
+        anyhow::ensure!(
+            size.0 > 0 && size.1 > 0,
+            "The document has no visible page."
+        );
+        let dimensions = (f64::from(size.0), f64::from(size.1));
+        self.editor
+            .typeset(opened, source, id.clone(), dimensions, self.center())?;
+        self.add_file(
+            BoardFile {
+                id,
+                mime_type: "image/png".into(),
+                data_url: format!("data:image/png;base64,{png}"),
+            },
+            cx,
+        );
+        self.touched(cx);
+        self.flush(cx);
+        Ok(())
+    }
+
     fn add_file(&mut self, file: BoardFile, cx: &mut Context<Self>) {
         if !self.files.contains_key(&file.id) {
             let known = self.known_files.contains(&file.id);
@@ -778,11 +852,17 @@ impl Whiteboard {
 
     // Painting.
 
+    fn fit(&mut self) {
+        self.editor.show_all();
+        self.fitted = Some(self.editor.view);
+    }
+
     fn lay_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
         if self.bounds == Some(bounds) || bounds.is_empty() {
             return;
         }
         let first = self.bounds.is_none();
+        let follow = first || self.fitted == Some(self.editor.view);
         self.bounds = Some(bounds);
         self.editor.view.size = [
             f64::from(bounds.size.width.as_f32()),
@@ -790,7 +870,9 @@ impl Whiteboard {
         ];
         if first {
             self.pointer = self.center();
-            self.editor.show_all();
+        }
+        if follow && !self.editor.is_dragging() && self.editor.writing.is_none() {
+            self.fit();
         }
         cx.notify();
     }

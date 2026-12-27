@@ -61,7 +61,7 @@ export type LibraryCommands = {
   };
   // A message of the user's, with the files uploaded for it.
   send: {
-    input: Pick<Message, "comments"> & {
+    input: Pick<Message, "board" | "comments"> & {
       text: string;
       replyTo?: string;
       files: Attachment[];

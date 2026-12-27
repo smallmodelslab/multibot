@@ -2,6 +2,7 @@
 //! composer.
 
 mod attachments;
+mod board;
 mod message;
 
 use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
@@ -9,7 +10,8 @@ use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 use gpui::{
     AppContext as _, Bounds, Context, Entity, ExternalPaths, FollowMode, InteractiveElement as _,
     IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
-    SharedString, Styled as _, Subscription, Window, div, list, prelude::FluentBuilder as _, px,
+    ScrollHandle, SharedString, Styled as _, Subscription, Window, div, list,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -24,6 +26,7 @@ use serde_json::json;
 use crate::{
     cards::Cards,
     composer::{Composer, ComposerEvent},
+    kept::kept,
     nav::{go, nav, toggle_details},
     search::{Finder, FinderEvent},
     sending::{self, sending},
@@ -32,8 +35,10 @@ use crate::{
     talk::{self, Talk},
     theme::{ActivePalette as _, DISPLAY, MEDIUM},
     ui::{
-        Floating as _, Held as _, IconName, fade, icon, icon_button, moving, muted, quiet_button,
+        Floating as _, Held as _, IconName, fade, icon, icon_button, moving, muted, pill,
+        quiet_button,
     },
+    whiteboard::Stage,
     window::STRIP,
 };
 
@@ -65,6 +70,10 @@ enum Row {
 pub struct Conversation {
     talk: Talk,
     composer: Entity<Composer>,
+    on_board: bool,
+    stage: Option<Entity<Stage>>,
+    stream: Option<SharedString>,
+    stream_scroll: ScrollHandle,
     list: ListState,
     rows: Rc<Vec<Row>>,
     /// The bot's words, parsed once.
@@ -90,6 +99,15 @@ impl Conversation {
     pub fn new(talk: Talk, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let composer = cx.new(|cx| Composer::new(talk.id.clone(), talk.name.clone(), window, cx));
         let subscriptions = vec![
+            cx.subscribe(&store::store(cx), |this: &mut Self, _, change, cx| {
+                if change.thread_id.as_deref() == Some(this.talk.id.as_ref())
+                    && let Some(text) = &change.board_text
+                {
+                    this.stream = Some(text.clone().into());
+                    this.stream_scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            }),
             cx.observe_in(&store::store(cx), window, |this, _, window, cx| {
                 this.sync(window, cx);
             }),
@@ -113,6 +131,10 @@ impl Conversation {
         });
         composer.update(cx, |composer, cx| composer.take_back(window, cx));
         let mut this = Self {
+            on_board: kept(cx).boards.contains(talk.id.as_ref()),
+            stage: None,
+            stream: None,
+            stream_scroll: ScrollHandle::new(),
             talk,
             composer,
             list,
@@ -129,6 +151,9 @@ impl Conversation {
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
+        if this.on_board && this.talk.starts {
+            this.start_board(window, cx);
+        }
         this
     }
 
@@ -138,6 +163,7 @@ impl Conversation {
 
     /// Opens the finder, or has it take other words.
     pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_board(false, window, cx);
         self.finding = true;
         cx.notify();
         if let Some((finder, _)) = &self.finder {
@@ -218,10 +244,16 @@ impl Conversation {
     /// Takes on what the servers say of the thread now.
     fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(talk) = talk::talk(&self.talk.id, cx) {
+            if self.talk.thread.working.is_some() && talk.thread.working.is_none()
+                || talk.thread.board_text.as_deref() == self.stream.as_deref()
+            {
+                self.stream = None;
+            }
             self.talk = talk;
         }
         let talk = &self.talk;
         self.composer.update(cx, |composer, cx| {
+            composer.board = self.on_board;
             composer.name = talk.name.clone();
             composer.starts = talk.starts;
             composer.working = talk.thread.working.is_some();
@@ -322,6 +354,7 @@ impl Conversation {
         let Some(index) = self.place_of(&asked) else {
             return;
         };
+        self.show_board(false, window, cx);
         self.go_to(index);
         self.lit = Some((asked, Instant::now()));
         cx.defer(|cx| go(cx, |nav| nav.message = None));
@@ -331,6 +364,10 @@ impl Conversation {
     fn on_composer(&mut self, _: Entity<Composer>, event: &ComposerEvent, cx: &mut Context<Self>) {
         match event {
             ComposerEvent::Send(outgoing) => {
+                if outgoing.board {
+                    self.flush_board(cx);
+                    self.stream = Some(SharedString::default());
+                }
                 self.list.scroll_to_end();
                 sending::send(self.talk.id.clone(), self.talk.starts, outgoing.clone(), cx);
             }
@@ -400,22 +437,41 @@ impl Conversation {
             .pl(left)
             .pr(right)
             .justify_between()
-            .child(div().min_w_0().child(name))
+            .child(div().min_w_0().overflow_hidden().child(name))
             .child(
-                icon_button(
-                    "toggle-details",
-                    IconName::PanelRight,
-                    if open {
-                        "Hide the details"
-                    } else {
-                        "Show the details"
-                    },
-                )
-                .size(px(30.))
-                .rounded(px(15.))
-                .occlude()
-                .on_click(|_, _, cx| toggle_details(None, cx))
-                .held(talk.starts.then_some("Write something first")),
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(8.))
+                    .child(
+                        h_flex()
+                            .gap(px(2.))
+                            .p(px(2.))
+                            .rounded(px(16.))
+                            .bg(cx.palette().background_1)
+                            .children([("Chat", false), ("Board", true)].map(|(label, on)| {
+                                pill(label, self.on_board == on, cx).occlude().on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        this.show_board(on, window, cx)
+                                    }),
+                                )
+                            })),
+                    )
+                    .child(
+                        icon_button(
+                            "toggle-details",
+                            IconName::PanelRight,
+                            if open {
+                                "Hide the details"
+                            } else {
+                                "Show the details"
+                            },
+                        )
+                        .size(px(30.))
+                        .rounded(px(15.))
+                        .occlude()
+                        .on_click(|_, _, cx| toggle_details(None, cx))
+                        .held(talk.starts.then_some("Write something first")),
+                    ),
             )
     }
 
@@ -563,6 +619,7 @@ impl Render for Conversation {
         let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
         let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
         let page = cx.palette().background_0;
+        let board = self.on_board.then(|| self.board(window, cx));
         v_flex()
             .id("conversation")
             .size_full()
@@ -572,53 +629,56 @@ impl Render for Conversation {
                 this.composer
                     .update(cx, |composer, cx| composer.drop_paths(paths, cx));
             }))
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        list(
-                            self.list.clone(),
-                            cx.processor(|this, index: usize, window, cx| {
-                                this.row(index, window, cx)
-                            }),
+            .children(board)
+            .when(!self.on_board, |pane| {
+                pane.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(
+                            list(
+                                self.list.clone(),
+                                cx.processor(|this, index: usize, window, cx| {
+                                    this.row(index, window, cx)
+                                }),
+                            )
+                            .size_full(),
                         )
-                        .size_full(),
-                    )
-                    .when(empty && self.talk.main, |scroll| {
-                        scroll.child(
-                            div()
-                                .absolute()
-                                .top(px(HEAD_ROOM + 80.))
-                                .left_0()
-                                .right_0()
-                                .text_center()
-                                .child(muted(format!("Say hello to {}.", self.talk.name), cx)),
-                        )
-                    })
-                    .when_some(failure, |scroll, failure| {
-                        let key = Key::Thread(self.talk.id.clone());
-                        scroll.child(
-                            v_flex()
-                                .absolute()
-                                .top(px(HEAD_ROOM + 40.))
-                                .left_0()
-                                .right_0()
-                                .items_center()
-                                .child(crate::ui::failure(
-                                    "thread-retry",
-                                    failure,
-                                    move |_, cx| store::refresh(&key, cx),
-                                    cx,
-                                )),
-                        )
-                    })
-                    // What goes by under the strip fades out below it.
-                    .child(fade(false, page, HEAD_ROOM, 0.7))
-                    .child(fade(true, page, 20., 0.))
-                    .children(self.to_newest(window, cx)),
-            )
+                        .when(empty && self.talk.main, |scroll| {
+                            scroll.child(
+                                div()
+                                    .absolute()
+                                    .top(px(HEAD_ROOM + 80.))
+                                    .left_0()
+                                    .right_0()
+                                    .text_center()
+                                    .child(muted(format!("Say hello to {}.", self.talk.name), cx)),
+                            )
+                        })
+                        .when_some(failure, |scroll, failure| {
+                            let key = Key::Thread(self.talk.id.clone());
+                            scroll.child(
+                                v_flex()
+                                    .absolute()
+                                    .top(px(HEAD_ROOM + 40.))
+                                    .left_0()
+                                    .right_0()
+                                    .items_center()
+                                    .child(crate::ui::failure(
+                                        "thread-retry",
+                                        failure,
+                                        move |_, cx| store::refresh(&key, cx),
+                                        cx,
+                                    )),
+                            )
+                        })
+                        // What goes by under the strip fades out below it.
+                        .child(fade(false, page, HEAD_ROOM, 0.7))
+                        .child(fade(true, page, 20., 0.))
+                        .children(self.to_newest(window, cx)),
+                )
+            })
             .child(self.head(cx))
             .children(self.finder(window, cx))
             .children(self.notice(cx))

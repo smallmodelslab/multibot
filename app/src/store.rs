@@ -139,6 +139,9 @@ pub enum Status {
     Failed(SharedString),
 }
 
+/// The board's running commentary does not invalidate the thread or its files.
+impl gpui::EventEmitter<Change> for Store {}
+
 pub struct Store {
     pub status: Status,
     pub state: Option<Rc<RuntimeState>>,
@@ -392,6 +395,10 @@ impl Store {
     }
 
     fn changed(&mut self, change: &Change, cx: &mut Context<Self>) {
+        if change.board_text.is_some() {
+            cx.emit(change.clone());
+            return;
+        }
         for (key, entry) in &mut self.entries {
             if key.stale(change) {
                 entry.stale = true;

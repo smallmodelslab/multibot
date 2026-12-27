@@ -13,7 +13,6 @@ mod share;
 mod shared_copy;
 mod team;
 mod webhook;
-pub mod whiteboard;
 
 use std::{
     collections::HashMap,
@@ -38,7 +37,7 @@ use gpui_component::{
 use multibot_client::protocol::{RunsOn, Thread, ThreadDetail, Threads};
 use serde_json::{Value, json};
 
-use self::{field::Field, team::KeyField, whiteboard::Preview};
+use self::{field::Field, team::KeyField};
 use crate::{
     flags::{self, Flag},
     library::Library,
@@ -82,7 +81,6 @@ pub struct Details {
     /// For a team bot's owner.
     key: Option<Entity<KeyField>>,
     /// Made once their tab is shown.
-    whiteboard: Option<Entity<Preview>>,
     library: Option<Entity<Library>>,
     scroll: ScrollHandle,
     /// What was just gone to, and whether it is yet to be scrolled to.
@@ -222,7 +220,6 @@ impl Details {
             instructions: Field::new(instructions_field, &instructions(&talk)),
             talk,
             key,
-            whiteboard: None,
             library: None,
             scroll: ScrollHandle::new(),
             lit: None,
@@ -514,14 +511,6 @@ impl Details {
         )
     }
 
-    fn whiteboard(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let id = self.talk.id.clone();
-        self.whiteboard
-            .get_or_insert_with(|| cx.new(|cx| Preview::new(id, cx)))
-            .clone()
-            .into_any_element()
-    }
-
     fn library(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let id = self.talk.id.clone();
         self.library
@@ -550,16 +539,12 @@ impl Details {
                 }
             }
             Tab::Computer => {
-                parts.push(self.whiteboard(cx));
                 parts.extend(computer::computer(&talk, cx));
                 parts.extend(computer::commands(detail, cx));
             }
             Tab::Settings => {
                 if talk.team.is_some() || talk.main {
                     parts.push(self.who(cx).into_any_element());
-                }
-                if talk.team.is_some() {
-                    parts.push(self.whiteboard(cx));
                 }
                 let owned = talk.team.as_ref().filter(|team| team.owned());
                 if owned.is_some() || talk.team.is_none() && !talk.main {

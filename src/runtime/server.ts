@@ -736,41 +736,54 @@ export const serve = async (again: string[]) => {
   // installed last that can (`registerRenderer`), so the bot sees it with no
   // window open. With none, the bot is told why it has the board's elements
   // alone.
-  const renderBoard = async (
-    elements: readonly BoardElement[],
-    files: readonly BoardFile[],
+  const render = async (
+    input:
+      | { elements: readonly BoardElement[]; files: readonly BoardFile[] }
+      | { typst: string },
     signal?: AbortSignal,
   ) => {
+    const document = "typst" in input;
+    if (document && Buffer.byteLength(input.typst) > 128 * 1024)
+      throw new Error("Split this into shorter Typst documents.");
     const command = await readFile(join(home, "renderer.json"), "utf8").then(
       (text) => (JSON.parse(text) as { command: string[] }).command,
       () => null,
     );
     if (!command?.[0] || !existsSync(command[0]))
       throw new Error(
-        "There's no image of the board: no Multibot app is installed on this computer to draw it.",
+        document
+          ? "Open the Multibot desktop app on this computer to typeset documents."
+          : "There's no image of the board: no Multibot app is installed on this computer to draw it.",
       );
     return new Promise<string>((done, fail) => {
       const child = execFile(
         command[0]!,
         command.slice(1),
         {
-          maxBuffer: 256 * 1024 * 1024,
+          maxBuffer: (document ? 8 : 256) * 1024 * 1024,
           signal,
-          timeout: 60_000,
+          timeout: document ? 15_000 : 60_000,
           windowsHide: true,
         },
         (error, stdout, stderr) =>
           error
             ? fail(
                 new Error(
-                  `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
+                  document
+                    ? stderr.trim().slice(0, 1024) ||
+                        "The Typst document took too long or could not be rendered."
+                    : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
                 ),
               )
             : done(stdout.trim()),
       );
-      child.stdin?.end(JSON.stringify({ elements, files }));
+      child.stdin?.on("error", fail).end(JSON.stringify(input));
     });
   };
+  const typeset = async (typst: string, signal?: AbortSignal) =>
+    JSON.parse(await render({ typst }, signal)) as ReturnType<
+      Runtime["typeset"]
+    >;
 
   // Becomes a server: takes every thread the servers online have, then runs
   // what it writes. The first server makes the bot and its main thread.
@@ -847,11 +860,12 @@ export const serve = async (again: string[]) => {
       onChange: (threadId, extra) => {
         tellChange({
           threadId,
+          ...(extra?.boardText !== undefined && { boardText: extra.boardText }),
           ...(extra?.whiteboard && { whiteboard: true }),
           ...(extra?.feature && { feature: extra.feature }),
         });
         peers.changed(threadId, extra);
-        multiwork.changed();
+        if (extra?.boardText === undefined) multiwork.changed();
       },
       onError: (threadId, error) =>
         logError("threads", "Changing a thread failed.", { threadId, error }),
@@ -861,7 +875,9 @@ export const serve = async (again: string[]) => {
       voice,
       plugins,
       relay: (path, init) => fetch(`${relay}${path}`, init),
-      renderBoard,
+      renderBoard: (elements, files, signal) =>
+        render({ elements, files }, signal),
+      typeset,
       replica,
       servers,
       earlier: (withModel) => peers.earlier(withModel),
@@ -1070,6 +1086,7 @@ export const serve = async (again: string[]) => {
 
   // What a GUI asks, the user's actions recorded by name and outcome.
   const all: Omit<Runtime, keyof typeof earlyMethods | "windowCan"> = {
+    typeset: (source) => typeset(source) as never,
     state: () => state(),
     call: ((command: Command) => {
       const action = trackedAs(command);

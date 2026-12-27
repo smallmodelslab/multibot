@@ -149,7 +149,10 @@ export const library = defineFeature<LibraryCommands>({
       const part = await host.disk.readPart(at, from, from + partSize);
       return { data: part.toString("base64"), size: file.size };
     },
-    send: async ({ comments, files, replyTo, text }, { threadId, host }) => {
+    send: async (
+      { board, comments, files, replyTo, text },
+      { threadId, host },
+    ) => {
       if (files.length > sendLimits.count)
         throw new Error(`A message carries at most ${sendLimits.count} files.`);
       const attachments = await Promise.all(
@@ -165,7 +168,13 @@ export const library = defineFeature<LibraryCommands>({
         .reduce((sum, { size }) => sum + size, 0);
       if (images > sendLimits.images)
         throw tooLarge("What the images come to", sendLimits.images);
-      return host.receive(threadId!, { attachments, comments, replyTo, text });
+      return host.receive(threadId!, {
+        attachments,
+        board,
+        comments,
+        replyTo,
+        text,
+      });
     },
     upload: async ({ at, data, id, name, size, type }, { threadId, host }) => {
       const key = `${threadId}/${id}`;
@@ -213,8 +222,10 @@ export const library = defineFeature<LibraryCommands>({
   harmless: { send_files: true, show_result: true },
   name: "library",
   anytime: ["link", "pins", "read"],
-  prompt: () =>
-    "When a file you made is what the user asked for, send it with send_files, then say in your reply what it is. Asked to revise one, change that file and send it again rather than making a copy. A link you hand over goes on a line of its own, where they see it as a card.",
+  prompt: ({ board }) =>
+    board
+      ? ""
+      : "When a file you made is what the user asked for, send it with send_files, then say in your reply what it is. Asked to revise one, change that file and send it again rather than making a copy. A link you hand over goes on a line of its own, where they see it as a card.",
   tools: (run) => ({
     send_files: tool({
       description:
