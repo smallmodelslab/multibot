@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use flate2::read::GzDecoder;
-use futures::channel::mpsc;
+use futures::{StreamExt as _, channel::mpsc};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::json;
@@ -158,7 +158,7 @@ pub async fn ensure(
 ) -> Result<Connected> {
     let home = data_folder();
     progress(Progress::Connecting);
-    let (connection, events, mismatch) = match Connection::open(&home, &options.client).await {
+    let (connection, mut events, mismatch) = match Connection::open(&home, &options.client).await {
         Ok(opened) => opened,
         Err(_) => {
             start(options, &progress).await?;
@@ -172,7 +172,7 @@ pub async fn ensure(
         bail!(mismatch);
     }
     let running = &mismatch.runtime.version;
-    if options.release.is_some() {
+    let leaving = if options.release.is_some() {
         // An older protocol must respect the same channel choice, rollback
         // markers and active threads as a compatible runtime missing features.
         match catch_up(options, running, switch_from == Some(running), &progress).await? {
@@ -181,6 +181,10 @@ pub async fn ensure(
             CatchUp::Rejected => bail!(Rejected),
             CatchUp::Current | CatchUp::Unmanaged => bail!(mismatch),
         }
+        // The service closes our connection when its last thread finishes.
+        // Only time out starting its replacement, not the work still running.
+        while events.next().await.is_some() {}
+        None
     } else {
         // Source builds don't have a paired release. Ask the runtime for
         // an update on the channel it already follows.
@@ -188,10 +192,14 @@ pub async fn ensure(
         let channel = channel(&Version::parse(running)?).to_lowercase();
         let ask = json!([{ "channel": channel, "protocol": PROTOCOL }]);
         connection.ask::<serde_json::Value>("update", ask).await?;
-    }
+        Some(running.as_str())
+    };
     drop(connection);
-    let (connection, events, mismatch) = reach(&home, &options.client, Some(running)).await?;
+    let (connection, events, mismatch) = reach(&home, &options.client, leaving).await?;
     if let Some(mismatch) = mismatch {
+        if options.release.is_some_and(rejected) && mismatch.runtime_older() {
+            bail!(Rejected);
+        }
         bail!(mismatch);
     }
     Ok((connection, events))

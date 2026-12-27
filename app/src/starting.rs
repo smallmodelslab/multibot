@@ -20,8 +20,8 @@ const NOTICE_PAD: f32 = 12.;
 fn doing(progress: &Progress, again: bool) -> &'static str {
     match progress {
         Progress::Downloading { .. } | Progress::Installing => "Installing Multibot…",
-        Progress::Updating => "Updating Multibot…",
-        Progress::WaitingForIdle => "Multibot will finish updating when all threads are idle.",
+        Progress::WaitingForIdle if again => store::WAITING_FOR_IDLE,
+        Progress::Updating | Progress::WaitingForIdle => "Updating Multibot…",
         _ if again => "Reconnecting to Multibot…",
         _ => "Starting Multibot…",
     }
@@ -40,9 +40,8 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
         .px(px(24.))
         .bg(cx.palette().background_0);
     match status {
-        Status::Failed { error, update_app } => screen
-            .child(title("Multibot couldn't start"))
-            .child(
+        Status::Failed { error, update_app } => {
+            screen.child(title("Multibot couldn't start")).child(
                 v_flex()
                     .id("startup-error")
                     .w_full()
@@ -53,8 +52,11 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
                             .items_center()
                             .text_center(),
                     )
-                    .when(*update_app, |view| view.child(crate::settings::update_controls(cx))),
-            ),
+                    .when(*update_app, |view| {
+                        view.child(crate::settings::update_controls(cx))
+                    }),
+            )
+        }
         Status::Doing(progress) => {
             let part = match progress {
                 Progress::Downloading { received, total } => {
@@ -82,15 +84,14 @@ pub fn screen(status: &Status, cx: &App) -> AnyElement {
                     ),
                     None => screen.child(Spinner::new().color(colors.text_muted)),
                 })
-                .when(
-                    matches!(progress, Progress::Downloading { .. } | Progress::Installing),
-                    |screen| {
-                        screen.child(muted(
-                            "Your bot keeps running in the background, even with this window closed.",
-                            cx,
-                        ))
-                    },
-                )
+                .map(|screen| match progress {
+                    Progress::WaitingForIdle => screen.child(muted(store::WAITING_FOR_IDLE, cx)),
+                    Progress::Downloading { .. } | Progress::Installing => screen.child(muted(
+                        "Your bot keeps running in the background, even with this window closed.",
+                        cx,
+                    )),
+                    _ => screen,
+                })
         }
         // It connected, and its state is on its way.
         Status::Connected => screen,

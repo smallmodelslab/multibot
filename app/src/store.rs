@@ -219,6 +219,8 @@ pub enum RuntimeUpdate {
     Switch(install::ChannelChange),
 }
 
+pub const WAITING_FOR_IDLE: &str = "Multibot will finish updating when all threads are idle.";
+
 pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
     store(cx).read(cx).runtime_update.clone()
 }
@@ -562,7 +564,7 @@ impl Store {
                                 CatchUp::Current | CatchUp::Unmanaged => None,
                                 CatchUp::AnotherChannel(change) => Some(RuntimeUpdate::Switch(change)),
                                 CatchUp::Rejected => Some(RuntimeUpdate::Failed(install::Rejected.to_string().into())),
-                                CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
+                                CatchUp::Staged => Some(RuntimeUpdate::Progress(WAITING_FOR_IDLE.into())),
                             };
                             None
                         }
