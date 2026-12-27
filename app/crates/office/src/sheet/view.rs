@@ -66,20 +66,31 @@ struct Shown {
 }
 
 impl Laid {
-    /// Columns are as wide as the file says, or as their first rows need.
+    /// Columns are as wide as the file says, or as their first rows need. A
+    /// number is never cut there: what is left would read as another.
     fn new(grid: Grid, font: &Font, system: &WindowTextSystem) -> Self {
         let mut widths: Vec<f32> = grid
             .widths
             .iter()
             .map(|width| width.unwrap_or(NARROWEST))
             .collect();
-        for cell in grid.rows.iter().take(100).flatten() {
-            if grid.widths[cell.column].is_none() && widths[cell.column] < WIDEST {
+        for (row, cells) in grid.rows.iter().take(100).enumerate() {
+            for cell in cells {
+                let width = widths[cell.column];
+                let is_given = grid.widths[cell.column].is_some();
+                let is_kept = is_given
+                    && (!cell.is_number
+                        || width == 0.
+                        || grid.merges.contains_key(&(row, cell.column)));
+                if is_kept || width >= WIDEST {
+                    continue;
+                }
                 let words = beginning(&cell.text, 200);
                 let run = run(words.len(), font, Hsla::default());
-                let width = system.layout_line(words, px(TEXT), &[run], None).width;
-                let width = f32::from(width) + 2. * PADDING + 4.;
-                widths[cell.column] = widths[cell.column].max(width.min(WIDEST));
+                let text = f32::from(system.layout_line(words, px(TEXT), &[run], None).width);
+                if !is_given || text + 2. * padding(width) > width {
+                    widths[cell.column] = width.max((text + 2. * PADDING + 4.).min(WIDEST));
+                }
             }
         }
         let mut starts = vec![0.];
@@ -266,7 +277,7 @@ impl Sheet {
             }
         }
         let room = laid.starts[end] - start;
-        let padding = if room < NARROW { 3. } else { PADDING };
+        let padding = padding(room);
         if text + 2. * padding > room + 0.5 {
             let dots = shape("…".into());
             let left = px((room - 2. * padding) * self.scale) - dots.width();
@@ -547,6 +558,11 @@ impl Render for Sheet {
             .children((grids.len() > 1).then(|| self.tabs(&grids, cx)))
             .into_any_element()
     }
+}
+
+/// The space around the text of a cell so wide.
+fn padding(width: f32) -> f32 {
+    if width < NARROW { 3. } else { PADDING }
 }
 
 /// The app's own, with figures as wide as each other.
