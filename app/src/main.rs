@@ -139,6 +139,13 @@ fn only(link: Option<&str>) -> Option<mpsc::UnboundedReceiver<String>> {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "render-whiteboard") {
+        if let Err(error) = details::whiteboard::render() {
+            eprintln!("{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
     #[cfg(feature = "capture")]
     let pictures = args.first().is_some_and(|arg| arg == "capture");
     #[cfg(not(feature = "capture"))]
@@ -179,6 +186,7 @@ fn main() {
         nav::init(cx);
         shortcuts::init(cx);
         links::init(cx);
+        team::init(cx);
         cx.on_action(|_: &Quit, cx| cx.quit());
         #[cfg(feature = "capture")]
         if pictures {

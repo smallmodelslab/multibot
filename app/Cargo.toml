@@ -49,6 +49,7 @@ gpui_platform.workspace = true
 iana-time-zone = "0.1"
 mime_guess = "2"
 multibot-client = { path = "crates/client" }
+multibot-whiteboard = { path = "crates/whiteboard" }
 regex = "1"
 serde.workspace = true
 serde_json.workspace = true

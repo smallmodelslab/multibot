@@ -7,7 +7,7 @@
 //! ```text
 //! size 1320 860        dark | light       wait <ms>
 //! go <thread id>       pane settings | plugins | library
-//! details [computer | library | details]
+//! details [computer | library | details | knowledge]
 //! click <x> <y>        right <x> <y>      move <x> <y>
 //! drag <x> <y> <x> <y> scroll <x> <y> <down>
 //! key <keystroke…>     type <text>
@@ -134,6 +134,7 @@ impl Stage {
                 let tab = match rest {
                     "library" => Tab::Library,
                     "details" => Tab::Details,
+                    "knowledge" => Tab::Knowledge,
                     _ => Tab::Computer,
                 };
                 cx.update(|cx| nav::open_details(Some(tab), cx));

@@ -4407,6 +4407,7 @@ dependencies = [
  "gpui_platform",
  "mime_guess",
  "multibot-client",
+ "multibot-whiteboard",
  "regex",
  "serde",
  "serde_json",

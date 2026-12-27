@@ -177,6 +177,10 @@ pub fn set(appearance: WindowAppearance, cx: &mut App) {
         theme.title_bar = colors.background_0.opacity(0.);
         theme.title_bar_border = colors.background_0.opacity(0.);
         theme.switch = colors.border_strong;
+        theme.tab_bar_segmented = colors.background_2;
+        theme.table = colors.background_0;
+        theme.table_head = colors.background_1;
+        theme.table_head_foreground = colors.text_muted;
         theme.selection = colors.focus.opacity(0.28);
     });
     cx.set_global(colors);

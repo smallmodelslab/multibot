@@ -23,6 +23,8 @@ pub enum Tab {
     Computer,
     Library,
     Details,
+    /// What a team bot learned, for its owner.
+    Knowledge,
 }
 
 /// What is beside a thread's conversation in its details' place.

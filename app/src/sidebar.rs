@@ -22,14 +22,16 @@ use serde_json::{Value, json};
 
 use crate::{
     attention::{mark_unread, unread, waits},
+    details::{join, new_team},
     nav::{self, Pane, nav, open_details, open_pane, open_thread},
+    settings::parts::feature_hold,
     shortcuts,
     store::{self, Key},
     talk::{self, Talk, UNNAMED, arranged},
     team::{self, Team, TeamRole, teams},
     theme::{ActivePalette as _, DISPLAY, MEDIUM, SEMIBOLD, bot_color},
     time::{list_time, now},
-    ui::{IconName, confirm, failure, icon, icon_button},
+    ui::{Held as _, IconName, confirm, failure, icon, icon_button},
     updates::{self, State},
     words::thread_preview,
 };
@@ -64,7 +66,7 @@ pub fn order(cx: &mut App) -> Vec<SharedString> {
 }
 
 /// What deleting a thread or leaving a team bot asks first.
-fn removal(talk: &Talk) -> (&'static str, String, Option<SharedString>) {
+pub fn removal(talk: &Talk) -> (&'static str, String, Option<SharedString>) {
     let title = &talk.title;
     match &talk.team {
         None => (
@@ -249,8 +251,16 @@ impl Sidebar {
     /// last said.
     fn line(talk: &Talk, cx: &App) -> (String, gpui::Hsla) {
         let colors = cx.palette();
+        let reviews = talk.team.as_ref().map_or(0, Team::to_review);
         if let Some(asks) = waits(&talk.thread).into_iter().next() {
             (asks, colors.amber)
+        } else if reviews > 0 {
+            let things = if reviews == 1 {
+                "suggestion"
+            } else {
+                "suggestions"
+            };
+            (format!("{reviews} {things} to review"), colors.amber)
         } else if let Some(working) = &talk.thread.working {
             (working.clone(), colors.text_secondary)
         } else {
@@ -371,6 +381,28 @@ impl Sidebar {
                 move |menu, _, _| Self::menu(&this, &talk, menu)
             })
             .into_any_element()
+    }
+
+    /// Makes a team bot, or joins one of someone else's.
+    fn add_team(cx: &App) -> AnyElement {
+        let add = icon_button("add-team", IconName::Plus, "Add a team bot");
+        let hold = store::state(cx).and_then(|state| feature_hold("team", &state));
+        if hold.is_some() {
+            return add.held(hold).into_any_element();
+        }
+        add.dropdown_menu_with_anchor(gpui::Anchor::TopRight, |menu, _, _| {
+            menu.item(
+                PopupMenuItem::new("New team bot")
+                    .icon(icon(IconName::Users))
+                    .on_click(|_, window, cx| new_team::open(window, cx)),
+            )
+            .item(
+                PopupMenuItem::new("Join a team bot")
+                    .icon(icon(IconName::Link))
+                    .on_click(|_, window, cx| join::open(window, cx)),
+            )
+        })
+        .into_any_element()
     }
 
     fn user(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -577,19 +609,20 @@ impl Render for Sidebar {
                     .children(main)
                     .when(!rows.is_empty(), |list| list.child(div().h(px(8.))))
                     .children(rows)
-                    .when(!team_rows.is_empty(), |list| {
-                        list.child(
-                            div()
-                                .px(px(10.))
-                                .pt(px(16.))
-                                .pb(px(4.))
-                                .text_size(px(12.))
-                                .font_weight(SEMIBOLD)
-                                .text_color(colors.text_secondary)
-                                .child("Team bots"),
-                        )
-                        .children(team_rows)
-                    }),
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .pl(px(10.))
+                            .pr(px(4.))
+                            .pt(px(14.))
+                            .pb(px(2.))
+                            .text_size(px(12.))
+                            .font_weight(SEMIBOLD)
+                            .text_color(colors.text_secondary)
+                            .child("Team bots")
+                            .child(Self::add_team(cx)),
+                    )
+                    .children(team_rows),
             )
             .children(newer(cx).map(|update| div().flex_shrink_0().px_2().child(update)))
             .child(
