@@ -2,27 +2,28 @@
 
 use anyhow::Result;
 use gpui::{
-    AnyElement, AnyView, App, AppContext as _, Context, Div, ElementId, Entity, Focusable as _,
-    InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
-    Window, div, px,
+    Anchor, AnyElement, AnyView, App, AppContext as _, Context, Div, ElementId, Entity,
+    Focusable as _, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, div, px,
 };
 use gpui_base::MotionReveal;
 use gpui_component::{
     Disableable as _, Sizable as _,
-    button::Button,
+    button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     h_flex,
     input::{Input, InputState},
     menu::{DropdownMenu as _, PopupMenuItem},
     spinner::Spinner,
     switch::Switch,
+    tooltip::Tooltip,
     v_flex,
 };
 use multibot_client::protocol::RuntimeState;
 
 use crate::{
     theme::{ActivePalette as _, SEMIBOLD},
-    ui::{Held as _, IconName, focus_soon, icon_button, moving, muted, strong},
+    ui::{Held as _, IconName, focus_soon, icon, moving, muted, strong},
 };
 
 /// Something a setting has the runtime do: under way, or why it failed.
@@ -147,8 +148,30 @@ pub fn switch(
     }
 }
 
-/// A menu of what something can be, on a button that says what it is.
+/// A menu of what something can be, on a button at the end of a row that says
+/// what it is.
 pub fn pick<T: Clone + PartialEq + 'static>(
+    button: Button,
+    label: &str,
+    options: Vec<(T, SharedString)>,
+    chosen: &T,
+    hold: Option<SharedString>,
+    picked: impl Fn(T, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    pick_from(
+        Anchor::TopRight,
+        button,
+        label,
+        options,
+        chosen,
+        hold,
+        picked,
+    )
+}
+
+/// One that opens from a corner of its button.
+pub fn pick_from<T: Clone + PartialEq + 'static>(
+    corner: Anchor,
     button: Button,
     label: &str,
     options: Vec<(T, SharedString)>,
@@ -173,7 +196,7 @@ pub fn pick<T: Clone + PartialEq + 'static>(
     let chosen = chosen.clone();
     let picked = std::rc::Rc::new(picked);
     button
-        .dropdown_menu_with_anchor(gpui::Anchor::TopRight, move |menu, _, _| {
+        .dropdown_menu_with_anchor(corner, move |menu, _, _| {
             let long = options.len() > 9;
             let menu = menu.min_w(px(140.));
             let menu = if long {
@@ -313,10 +336,14 @@ impl Forms {
     }
 }
 
-/// Shows as much of something, from its top, as it is open.
+/// Shows as much of something, from its top, as it is open, with room for the
+/// ring around a field at its edge.
 pub fn unfold(id: impl Into<SharedString>, open: f32, what: impl IntoElement) -> AnyElement {
     let id = ElementId::from(SharedString::from(format!("{}-unfold", id.into())));
-    MotionReveal::new(id, open, div().opacity(open).child(what).into_any_element())
+    let what = div().p(px(3.)).opacity(open).child(what);
+    div()
+        .m(px(-3. * open))
+        .child(MotionReveal::new(id, open, what.into_any_element()))
         .into_any_element()
 }
 
@@ -374,8 +401,19 @@ pub fn spinner(cx: &App) -> Spinner {
 }
 
 /// What a card is for, for who wonders.
-pub fn info(id: &'static str, text: &'static str, cx: &App) -> Button {
-    icon_button(id, IconName::Info, text).text_color(cx.palette().text_muted)
+pub fn info(id: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
+    let button = Button::new(id)
+        .ghost()
+        .icon(icon(IconName::Info))
+        .size(px(26.))
+        .rounded(px(13.))
+        .accessibility_label(text)
+        .text_color(cx.palette().text_muted);
+    // A button's own hint is one line, however long.
+    div()
+        .id(SharedString::from(format!("{id}-hint")))
+        .child(button)
+        .tooltip(move |window, cx| Tooltip::new(text).max_w(px(320.)).build(window, cx))
 }
 
 /// What a card says in place of its rows.

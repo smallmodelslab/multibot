@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use gpui::{
     AnyElement, App, AppContext as _, Context, DragMoveEvent, Empty, InteractiveElement as _,
-    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+    IntoElement, MouseButton, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_component::h_flex;
 use multibot_client::protocol::{Account, ModelPlace, OwnModel, RuntimeState};
@@ -365,6 +366,12 @@ impl Order {
                     list,
                     id: source.id.clone(),
                 };
+                let focus = window
+                    .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| {
+                        cx.focus_handle()
+                    })
+                    .read(cx)
+                    .clone();
                 let grip = icon_button(
                     SharedString::from(format!("{id}-grip")),
                     IconName::GripVertical,
@@ -372,6 +379,7 @@ impl Order {
                 )
                 .accessibility_label(format!("Move {}", source.name))
                 .text_color(colors.text_muted)
+                .track_focus(&focus)
                 .held(alone.then_some("Add another model to change the order"));
                 let (order, moved_id) = (order.clone(), source.id);
                 h_flex()
@@ -388,6 +396,11 @@ impl Order {
                     .when(!alone, |row| {
                         row.cursor_grab()
                             .on_drag(dragged, |_, _, _, cx| cx.new(|_| Empty))
+                            // The arrow keys move the one pressed last.
+                            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                                focus.focus(window, cx);
+                                window.prevent_default();
+                            })
                             .on_key_down(cx.listener(
                                 move |this, event: &gpui::KeyDownEvent, _, cx| {
                                     let to = match event.keystroke.key.as_str() {

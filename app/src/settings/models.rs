@@ -4,7 +4,7 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter,
+    Anchor, AnyElement, App, AppContext as _, Context, DismissEvent, Entity, EventEmitter,
     InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px,
@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 use url::Url;
 
 use super::parts::{
-    Doing, Forms, copy, follow, form, headed, hidden, input, labeled, on_escape, pick, spinner,
-    stands, start_in, under, written,
+    Doing, Forms, copy, follow, form, headed, hidden, input, labeled, on_escape, pick_from,
+    spinner, stands, start_in, under, written,
 };
 use crate::{
     links::browse,
@@ -545,7 +545,8 @@ impl Render for Connect {
         let busy = self.connecting.busy;
         let this = cx.entity();
         let uses = USES.map(|(kind, name)| (kind, name.into())).into();
-        let used = pick(
+        let used = pick_from(
+            Anchor::TopLeft,
             Button::new("use").outline(),
             "Use for",
             uses,

@@ -9,9 +9,9 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DismissEvent, Entity,
-    EventEmitter, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString, Styled as _,
-    Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
+    Anchor, Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, DismissEvent,
+    Entity, EventEmitter, IntoElement, ParentElement as _, Render, ScrollHandle, SharedString,
+    Styled as _, Subscription, Window, canvas, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     button::{Button, ButtonVariants as _},
@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::parts::{
-    Doing, Forms, feature_hold, follow, form, headed, input, labeled, on_escape, pick, stands,
-    start_in, switch, unfold,
+    Doing, Forms, feature_hold, follow, form, headed, input, labeled, on_escape, pick, pick_from,
+    stands, start_in, switch, unfold,
 };
 use crate::{
     nav::{go, nav},
@@ -225,7 +225,7 @@ impl RuleForm {
 
     fn hold(&self, cx: &mut App) -> Option<SharedString> {
         if self.text.read(cx).value().trim().is_empty() {
-            return Some("Say what Multibot wants to do".into());
+            return Some("Say what it wants to do".into());
         }
         let settings = store::read::<Settings>(&key(), cx)?;
         let others = settings
@@ -270,7 +270,8 @@ impl Render for RuleForm {
         let busy = self.saving.busy;
         let this = cx.entity();
         let asks = [true, false].map(|ask| (ask, does(ask).into())).into();
-        let does = pick(
+        let does = pick_from(
+            Anchor::TopLeft,
             Button::new("rule-does").outline(),
             "It should",
             asks,
@@ -283,9 +284,9 @@ impl Render for RuleForm {
                 });
             },
         );
-        let text = input(&self.text, "When Multibot wants to", busy);
+        let text = input(&self.text, "When it wants to", busy);
         let fields = [
-            labeled("When Multibot wants to", text, cx).into_any_element(),
+            labeled("When it wants to", text, cx).into_any_element(),
             labeled("It should", h_flex().child(does), cx).into_any_element(),
         ];
         let hold = self.hold(cx);
@@ -365,11 +366,11 @@ impl Approvals {
         let light = cx.palette().focus;
         let (scroll, seeks) = (self.scroll.clone(), self.seeks.clone());
         let seek = canvas(
-            move |row, window, _| {
+            move |row, window, cx| {
                 if !seeks.replace(false) {
                     return;
                 }
-                window.on_next_frame(move |window, _| {
+                window.defer(cx, move |window, _| {
                     let page = scroll.bounds();
                     let mut offset = scroll.offset();
                     offset.y -= row.top() - page.top() - page.size.height / 3.;

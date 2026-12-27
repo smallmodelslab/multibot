@@ -729,13 +729,23 @@ impl VaultSettings {
         self.show(NEW, form, cx);
     }
 
-    fn entry(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// One of them, which may be the first or the last thing in the card.
+    fn entry(
+        &mut self,
+        entry: Entry,
+        first: bool,
+        last: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let open = self.forms.is_open(&entry.id);
         let (_, form) = self.forms.of(&entry.id, window, cx);
         let hover = cx.palette().hover;
         let line = div()
             .id(SharedString::from(entry.id.clone()))
             .cursor_pointer()
+            .when(first, |line| line.rounded_t(px(9.)))
+            .when(last && form.is_none(), |line| line.rounded_b(px(9.)))
             .hover(move |line| line.bg(hover))
             .child(
                 row(stands(entry.name.clone(), entry.about.clone(), None, cx))
@@ -819,11 +829,14 @@ impl Render for VaultSettings {
             None if !wanted.is_empty() => "Nothing in your vault matches.".into(),
             None => "Nothing yet.".into(),
         });
+        let (_, form) = self.forms.of(NEW, window, cx);
+        let top = form.is_none() && !many;
+        let end = shown.len().saturating_sub(1);
         let rows: Vec<AnyElement> = shown
             .into_iter()
-            .map(|entry| self.entry(entry, window, cx))
+            .enumerate()
+            .map(|(at, entry)| self.entry(entry, top && at == 0, at == end, window, cx))
             .collect();
-        let (_, form) = self.forms.of(NEW, window, cx);
         // A form for the first one is there instead of words that say so.
         let empty = empty.filter(|_| form.is_none() || hold.is_some());
         let head = h_flex()
