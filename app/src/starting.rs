@@ -15,11 +15,13 @@ use crate::{
 };
 
 const UPDATE_WIDTH: f32 = 512.;
+const NOTICE_PAD: f32 = 12.;
 
 fn doing(progress: &Progress, again: bool) -> &'static str {
     match progress {
         Progress::Downloading { .. } | Progress::Installing => "Installing Multibot…",
         Progress::Updating => "Updating Multibot…",
+        Progress::WaitingForIdle => "Multibot will finish updating when all threads are idle.",
         _ if again => "Reconnecting to Multibot…",
         _ => "Starting Multibot…",
     }
@@ -106,7 +108,11 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
             .child(Spinner::new().color(cx.palette().text_muted))
             .child(doing(progress, true)),
         Status::Failed { error, update_app } => v_flex()
-            .max_w(px(420.))
+            .max_w(px(if *update_app {
+                UPDATE_WIDTH + 2. * NOTICE_PAD
+            } else {
+                420.
+            }))
             .gap(px(4.))
             .child(strong("Multibot couldn't reconnect"))
             .child(failure(
@@ -116,7 +122,7 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
                 cx,
             ))
             .when(*update_app, |view| {
-                view.w_full().max_w(px(UPDATE_WIDTH + 24.)).child(
+                view.w_full().child(
                     div()
                         .id("reconnect-updates")
                         .w_full()
@@ -132,7 +138,7 @@ pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
             .left_0()
             .right_0()
             .justify_center()
-            .child(content.px(px(12.)).py(px(8.)).floating(px(12.), cx))
+            .child(content.px(px(NOTICE_PAD)).py(px(8.)).floating(px(12.), cx))
             .into_any_element(),
     )
 }

@@ -86,9 +86,9 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
         let runtime = match status {
             store::RuntimeUpdate::Progress(note) => row(stands(title, note, None, cx)),
             store::RuntimeUpdate::Failed(problem) => row(stands(title, "", Some(&problem), cx)),
-            store::RuntimeUpdate::Switch { from, to } => {
-                let note =
-                    format!("Switching from {from} also affects Multiwork on this computer.");
+            store::RuntimeUpdate::Switch(change) => {
+                let (from, to) = (change.from, change.to);
+                let note = format!("Switching from {from} also affects Multiwork.");
                 row(stands(title, note, None, cx)).child(runtime_button(to))
             }
         };
