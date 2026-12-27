@@ -90,6 +90,27 @@ impl Conversation {
         cx.notify();
     }
 
+    fn stage(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui::Entity<Stage> {
+        self.stage
+            .get_or_insert_with(|| {
+                cx.new(|cx| Stage::new(self.talk.id.clone(), self.composer.clone(), window, cx))
+            })
+            .clone()
+    }
+
+    pub(super) fn open_board_at(
+        &mut self,
+        at: Option<[f64; 2]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_board(true, window, cx);
+        if let Some(at) = at {
+            let view = self.stage(window, cx).read(cx).view.clone();
+            view.update(cx, |view, cx| view.visit(at, cx));
+        }
+    }
+
     /// Only the canvas takes up space. The controls and the model's live
     /// answer float above it and never become part of a board screenshot.
     pub(super) fn board(
@@ -98,24 +119,17 @@ impl Conversation {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let talk = &self.talk;
-        let thread = &talk.thread;
         let colors = cx.palette();
         let page = div().opacity(opacity).relative().size_full();
-        let page = if talk.starts {
+        let page = if self.talk.starts {
             page.flex()
                 .items_center()
                 .justify_center()
                 .child(muted("Opening board…", cx))
         } else {
-            let stage = self
-                .stage
-                .get_or_insert_with(|| {
-                    cx.new(|cx| Stage::new(talk.id.clone(), self.composer.clone(), window, cx))
-                })
-                .clone();
-            page.child(stage)
+            page.child(self.stage(window, cx))
         };
+        let thread = &self.talk.thread;
         let back = div()
             .absolute()
             .top(px(12.))
@@ -171,16 +185,13 @@ impl Conversation {
                 1. - pinned
             })
             .gap(px(6.))
+            .children(
+                self.stage
+                    .as_ref()
+                    .map(|stage| stage.read(cx).measure_prompt(target.is_some())),
+            )
             .when(target.is_none(), |bar| {
-                bar.absolute()
-                    .bottom_0()
-                    .left(px(224.))
-                    .right(px(224.))
-                    .children(
-                        self.stage
-                            .as_ref()
-                            .map(|stage| stage.read(cx).measure_prompt()),
-                    )
+                bar.absolute().bottom_0().left(px(224.)).right(px(224.))
             })
             .when(thread.waiting > 0 || thread.drafts > 0, |page| {
                 page.child(h_flex().mx_auto().occlude().child(

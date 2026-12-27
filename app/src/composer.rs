@@ -153,6 +153,7 @@ pub struct Composer {
     pub speaking: Speaking,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
+    pub grid_hold: Option<&'static str>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -230,6 +231,7 @@ impl Composer {
             board,
             speaking: Speaking::default(),
             hold: None,
+            grid_hold: None,
             _subscriptions: [changes, commented],
         };
         this.go_on(window, cx);
@@ -262,6 +264,7 @@ impl Composer {
         self.editing
             .as_ref()
             .map(|_| "Finish editing the message to pin a new prompt")
+            .or(self.grid_hold)
     }
 
     fn set_target(&self, target: Option<[f64; 2]>, cx: &mut Context<Self>) {
@@ -294,7 +297,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.board || self.editing.is_some() {
+        if !self.board || self.pin_hold().is_some() {
             return;
         }
         self.set_target(Some(prompt.at), cx);
@@ -580,8 +583,22 @@ impl Composer {
         }
     }
 
+    fn send_hold(&self, cx: &App) -> Option<SharedString> {
+        self.hold.clone().or_else(|| {
+            self.grid_hold
+                .filter(|_| {
+                    self.target(cx).is_some()
+                        || self
+                            .editing
+                            .as_ref()
+                            .is_some_and(|message| message.board_at.is_some())
+                })
+                .map(Into::into)
+        })
+    }
+
     fn can_send(&self, cx: &App) -> bool {
-        self.hold.is_none()
+        self.send_hold(cx).is_none()
             && !self.writing_down(cx)
             && (!self.text(cx).trim().is_empty()
                 || self.editing.is_none()
@@ -794,7 +811,7 @@ impl Composer {
     fn actions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = Button> + use<> {
         let quiet = !self.working
             && self.editing.is_none()
-            && self.hold.is_none()
+            && self.send_hold(cx).is_none()
             && !self.writing_down(cx)
             && !self.can_send(cx);
         let hang_up = self.chat().is_some().then(|| self.hang_up(cx));
@@ -821,8 +838,8 @@ impl Composer {
                 .tooltip(format!("Stop {}", self.name))
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Stop)));
         }
-        let hold = || match &self.hold {
-            Some(hold) => hold.clone(),
+        let hold = || match self.send_hold(cx) {
+            Some(hold) => hold,
             None if self.writing_down(cx) => WRITING_DOWN.into(),
             None => "Write something first".into(),
         };

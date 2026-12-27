@@ -38,10 +38,40 @@ export const pathPoint = z.union([
 
 // Resolve grid fields before the element-specific validator. This keeps
 // position and span options out of the persisted Excalidraw elements.
-export const onGrid = (value: unknown) => {
+export const onGrid = (
+  method: "add" | "text" | "typst" | "update",
+  value: unknown,
+) => {
   const { cell, dx, dy, cols, rows, ...rest } = z
     .record(z.string(), z.unknown())
-    .parse(value);
+    .parse(value ?? {});
+  const type = method === "add" ? rest.type : method;
+  if (!type)
+    throw new Error(
+      'Give an element type, for example {type:"rectangle",cell:"D2"}.',
+    );
+  if (cols !== undefined || rows !== undefined) {
+    if (type === "text")
+      throw new Error(
+        "Text sizes itself. Use fontSize instead of cols or rows.",
+      );
+    if (
+      rows !== undefined &&
+      (type === "typst" || (method === "update" && "source" in rest))
+    )
+      throw new Error(
+        "Typst takes cols only. The source determines the height.",
+      );
+    if (
+      "points" in rest ||
+      type === "line" ||
+      type === "arrow" ||
+      type === "freedraw"
+    )
+      throw new Error(
+        "Give each path point a cell instead of setting cols or rows.",
+      );
+  }
   if (cell !== undefined || dx !== undefined || dy !== undefined) {
     if ("points" in rest)
       throw new Error(

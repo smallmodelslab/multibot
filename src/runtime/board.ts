@@ -248,9 +248,20 @@ export class BoardRepl {
       call: (app, method, args, signal) => {
         // Promise.all in a cell must not allocate two elements at the same
         // index or overwrite a change made just before another one.
-        const result = this.pending.then(() =>
-          this.call(app, method, args, signal),
-        );
+        const result = this.pending.then(async () => {
+          try {
+            return await this.call(app, method, args, signal);
+          } catch (error) {
+            if (!(error instanceof z.ZodError)) throw error;
+            throw new Error(
+              error.issues
+                .map(({ path, message }) =>
+                  [path.join("."), message].filter(Boolean).join(": "),
+                )
+                .join("\n"),
+            );
+          }
+        });
         this.pending = result.then(
           () => {},
           () => {},
@@ -504,14 +515,16 @@ export class BoardRepl {
         };
       }
       case "add":
-        return result(await this.place(add.parse(onGrid(first)), signal));
+        return result(
+          await this.place(add.parse(onGrid(method, first)), signal),
+        );
       case "text":
       case "typst": {
-        const props = z.record(z.string(), z.unknown()).parse(second ?? {});
+        const props = onGrid(method, second);
         const content = method === "text" ? { text: first } : { source: first };
         return result(
           await this.place(
-            add.parse({ ...onGrid(props), type: method, ...content }),
+            add.parse({ ...props, type: method, ...content }),
             signal,
           ),
         );
@@ -520,7 +533,7 @@ export class BoardRepl {
         return result(
           await this.edit(
             idOf.parse(first),
-            update.parse(onGrid(second)),
+            update.parse(onGrid(method, second)),
             signal,
           ),
         );

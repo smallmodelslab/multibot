@@ -259,6 +259,7 @@ impl Conversation {
             composer.starts = talk.starts;
             composer.working = talk.thread.working.is_some();
             composer.hold = self.hold(cx);
+            composer.grid_hold = crate::whiteboard::grid_hold(Some(&talk.thread.server), cx);
             composer.speaks(talk, cx);
             composer.rehint(window, cx);
         });

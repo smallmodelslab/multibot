@@ -36,6 +36,25 @@ const RETRY: Duration = Duration::from_secs(5);
 pub const REPL: &str = "whiteboard:repl";
 pub const GRID: &str = "whiteboard:grid";
 
+/// A pin must survive both the local runtime and the server writing this thread.
+pub fn grid_hold(writer: Option<&str>, cx: &App) -> Option<&'static str> {
+    let state = store::state(cx);
+    let hosts = state.as_ref().map_or(&[][..], |s| s.hosts.as_slice());
+    let Some(local) = hosts.iter().find(|host| host.this) else {
+        return Some("Wait for Multibot to connect before pinning a prompt.");
+    };
+    if !local.can(GRID) {
+        return Some("Update Multibot on this computer to pin a prompt.");
+    }
+    if hosts
+        .iter()
+        .any(|host| Some(host.id.as_str()) == writer && !host.can(GRID))
+    {
+        return Some("Update Multibot on the server for this thread to pin a prompt.");
+    }
+    None
+}
+
 /// A board as its server keeps it, with the ids of its images' files.
 #[derive(Deserialize)]
 struct Kept {
@@ -209,11 +228,16 @@ impl Stage {
         self.view.update(cx, |view, cx| view.finish(cx));
     }
 
-    pub fn measure_prompt(&self) -> impl IntoElement + use<> {
+    pub fn measure_prompt(&self, pinned: bool) -> impl IntoElement + use<> {
         let view = self.view.clone();
         canvas(
             move |bounds, _, cx| {
-                view.update(cx, |view, cx| view.set_bottom_inset(bounds.size.height, cx));
+                let height = if pinned {
+                    gpui::px(0.)
+                } else {
+                    bounds.size.height
+                };
+                view.update(cx, |view, cx| view.set_bottom_inset(height, cx));
             },
             |_, (), _, _| {},
         )

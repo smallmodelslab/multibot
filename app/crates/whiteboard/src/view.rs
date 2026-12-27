@@ -87,6 +87,8 @@ pub struct Whiteboard {
     bounds: Option<Bounds<Pixels>>,
     /// The last automatic fit. Panning or zooming by hand takes precedence.
     fitted: Option<View>,
+    /// A link from chat can arrive before the canvas has its first bounds.
+    visit: Option<Point>,
     /// Space to leave for controls when fitting the drawing.
     bottom: f64,
     /// When used as the whole window, a drag area underneath the tools.
@@ -188,6 +190,7 @@ impl Whiteboard {
             settling: None,
             bounds: None,
             fitted: None,
+            visit: None,
             bottom: 64.,
             title_bar: None,
             pointer: [0., 0.],
@@ -243,6 +246,11 @@ impl Whiteboard {
         self.editor.select_none();
         let at = crate::grid::precise(at);
         cx.emit(Prompt { at, send });
+        cx.notify();
+    }
+
+    pub fn visit(&mut self, at: Point, cx: &mut Context<Self>) {
+        self.visit = Some(at);
         cx.notify();
     }
 
@@ -989,11 +997,12 @@ impl Whiteboard {
     }
 
     fn lay_out(&mut self, bounds: Bounds<Pixels>, cx: &mut Context<Self>) {
-        if self.bounds == Some(bounds) || bounds.is_empty() {
+        if bounds.is_empty() || (self.bounds == Some(bounds) && self.visit.is_none()) {
             return;
         }
         let first = self.bounds.is_none();
         let follow = first || self.following();
+        let center = self.editor.view.to_board(self.center());
         self.bounds = Some(bounds);
         self.editor.view.size = [
             f64::from(bounds.size.width.as_f32()),
@@ -1002,8 +1011,16 @@ impl Whiteboard {
         if first {
             self.pointer = self.center();
         }
-        if follow {
+        if let Some(at) = self.visit.take() {
+            self.fitted = None;
+            let view = &mut self.editor.view;
+            view.zoom = view.zoom.max(1.);
+            view.center_on(at);
+        } else if follow {
             self.fit();
+        } else if self.fitted.is_none() {
+            // Entering full screen can resize the board after following a link.
+            self.editor.view.center_on(center);
         }
         cx.notify();
     }

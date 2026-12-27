@@ -579,19 +579,22 @@ impl Conversation {
             .when(
                 message.board && message.role == Role::User && !pending,
                 |acted| {
+                    let at = message.board_at;
                     acted.child(
                         quiet_button(
                             "open-board",
-                            message.board_at.map_or_else(
+                            at.map_or_else(
                                 || "Open board".to_owned(),
                                 |at| format!("Open board · {}", multibot_whiteboard::address(at)),
                             ),
                         )
                         .ghost()
                         .text_color(colors.link)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.show_board(true, window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                this.open_board_at(at, window, cx);
+                            },
+                        )),
                     )
                 },
             )
