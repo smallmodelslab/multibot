@@ -26,15 +26,19 @@ impl Conversation {
             return hold;
         }
         let state = store::state(cx)?;
-        let old = state.hosts.iter().find(|host| {
-            (host.this || host.id == self.talk.thread.server) && !host.can(crate::whiteboard::REPL)
-        })?;
-        if old.this {
+        if state
+            .hosts
+            .iter()
+            .any(|host| host.this && !host.can(crate::whiteboard::REPL))
+        {
             return Some(store::runtime_hint(cx).unwrap_or_else(|| {
                 "Update the Multibot runtime on this computer to ask about the board.".into()
             }));
         }
-        Some(format!("Update Multibot on {} to ask about the board.", old.name).into())
+        let server = state.hosts.iter().find(|host| {
+            host.id == self.talk.thread.server && !host.can(crate::whiteboard::REPL)
+        })?;
+        Some(format!("Update Multibot on {} to ask about the board.", server.name).into())
     }
 
     /// An empty thread needs a server-side board before the first stroke.

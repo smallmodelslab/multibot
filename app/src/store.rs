@@ -516,7 +516,7 @@ impl Store {
                 let change_channel = switch_from.as_ref() == Some(&running);
                 let (doing, mut done) = mpsc::unbounded();
                 let task = io().spawn(async move {
-                    install::catch_up(&options, updates::VERSION, &from, change_channel, |progress| {
+                    install::catch_up(&options, &from, change_channel, |progress| {
                         doing.unbounded_send(progress).ok();
                     }).await
                 });
@@ -555,7 +555,7 @@ impl Store {
                             this.runtime_update = match outcome {
                                 CatchUp::Current | CatchUp::Unmanaged => None,
                                 CatchUp::AnotherChannel { from, to } => Some(RuntimeUpdate::Switch { from, to }),
-                                CatchUp::Rejected => Some(RuntimeUpdate::Failed("This runtime couldn't start. Install a newer Multibot release.".into())),
+                                CatchUp::Rejected => Some(RuntimeUpdate::Failed(install::Rejected.to_string().into())),
                                 CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
                             };
                             None
@@ -567,7 +567,7 @@ impl Store {
                                 json!({ "error": format!("{error:#}") }),
                             );
                             if !install::interrupted(&error) {
-                                this.runtime_update = Some(RuntimeUpdate::Failed("Couldn't install the runtime. Check for a newer Multibot release.".into()));
+                                this.runtime_update = Some(RuntimeUpdate::Failed(install::failure_hint(&error).into()));
                                 return None;
                             }
                             let delay = backoff.next();
@@ -600,18 +600,21 @@ impl Store {
                 let Err(error) = Self::stay(&this, &mut tries, cx).await else {
                     return;
                 };
+                tries += 1;
+                let rejected = error.is::<install::Rejected>();
+                let failed = tries > 3 || rejected;
                 let updated = this.update(cx, |this, cx| {
                     this.connect(None);
-                    tries += 1;
-                    if tries > 3 {
+                    if failed {
                         client_log::error(
                             "runtime",
                             "Multibot's runtime could not be reached.",
                             json!({ "error": format!("{error:#}") }),
                         );
-                        let update_app = error
-                            .downcast_ref::<Mismatch>()
-                            .is_some_and(|m| !m.runtime_older());
+                        let update_app = rejected
+                            || error
+                                .downcast_ref::<Mismatch>()
+                                .is_some_and(|m| !m.runtime_older());
                         this.set_status(
                             Status::Failed {
                                 error: error.to_string().into(),
@@ -623,7 +626,7 @@ impl Store {
                         this.set_status(Status::Doing(Progress::Connecting), cx);
                     }
                 });
-                if updated.is_err() || tries > 3 {
+                if updated.is_err() || failed {
                     return;
                 }
                 cx.background_executor()
@@ -722,8 +725,13 @@ const FEATURES: [&str; 19] = [
 fn options(cx: &App) -> install::Options {
     install::Options {
         client: format!("Multibot {}", updates::VERSION),
-        channel: updates::channel(cx).name(),
-        verify: updates::RELEASED,
+        channel: if updates::RELEASED {
+            updates::Channel::own()
+        } else {
+            updates::channel(cx)
+        }
+        .name(),
+        release: updates::RELEASED.then_some(updates::VERSION),
         runtime: std::env::var("MULTIBOTS_RUNTIME")
             .unwrap_or_default()
             .split_whitespace()
