@@ -180,9 +180,6 @@ impl MainView {
         }
         let ours = if board {
             self.resizing = false;
-            // Release the page's native web view, keeping its place in Nav.
-            self.beside = None;
-            self.details = None;
             let enter = self.screen_change.is_some() || !window.is_fullscreen();
             self.board_fullscreen = Some(enter);
             enter
@@ -431,7 +428,9 @@ impl Render for MainView {
                 this.show_details(Some(Tab::Settings), window, cx);
             }))
             .on_action(cx.listener(|this, _: &CommentOnPage, _, cx| {
-                if let Some((.., page)) = &this.beside {
+                if this.board_fullscreen.is_none()
+                    && let Some((.., page)) = &this.beside
+                {
                     page.update(cx, |page, cx| page.toggle_commenting(cx));
                 }
             }))
@@ -460,31 +459,29 @@ impl Render for MainView {
             .with_priority(usize::MAX)
         });
         let notice = starting::notice(&status, cx);
-        if board {
-            return root
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape"
-                        && !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && !window.has_active_dialog(cx)
-                    {
-                        this.leave_board(window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
-                .children(page)
-                .children(buttons)
-                .children(notice)
-                .into_any_element();
-        }
+        let root = root.when(board, |root| {
+            root.on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                    && !window.has_active_dialog(cx)
+                {
+                    this.leave_board(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+        });
+        // Slide both columns away without changing the user's chat layout.
+        // The usual close path also releases a page's native view at rest.
         let Nav { details, .. } = *nav(cx).read(cx);
         let opened = nav(cx).read(cx).beside.clone();
-        let shown = talk.as_ref().filter(|_| pane.is_none());
-        let hidden = kept(cx).sidebar_hidden;
+        let shown = talk.as_ref().filter(|_| !board && pane.is_none());
+        let hidden = board || kept(cx).sidebar_hidden;
         let width = kept(cx).sidebar_width;
         let pace = if self.resizing { 1 } else { 280 };
         let sidebar = moving("sidebar", if hidden { 0. } else { width }, pace, window, cx);
-        let room = f32::from(window.viewport_size().width) - if hidden { 0. } else { width };
+        let room = f32::from(window.viewport_size().width)
+            - if kept(cx).sidebar_hidden { 0. } else { width };
         let page_width = pages::width(room);
         let page_beside = shown.zip(opened);
         let shows = details && shown.is_some_and(|talk| !talk.starts);
@@ -552,15 +549,15 @@ impl Render for MainView {
             .when(self.resizing, |root| root.cursor(CursorStyle::ResizeColumn))
             // Under what is in the strip. A control there occludes it, or Windows
             // would move the window by a press on it.
-            .child(
+            .children((!board).then(|| {
                 div()
                     .id("drag")
                     .absolute()
                     .top_0()
                     .left_0()
                     .right_0()
-                    .child(TitleBar::new().window_controls(false).h(STRIP)),
-            )
+                    .child(TitleBar::new().window_controls(false).h(STRIP))
+            }))
             .child(
                 div()
                     .size_full()
@@ -603,7 +600,7 @@ impl Render for MainView {
                     ),
             )
             .children(buttons)
-            .child(
+            .children((!board).then(|| {
                 div()
                     .absolute()
                     .top(px(9.))
@@ -625,8 +622,8 @@ impl Render for MainView {
                             keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
                             cx.notify();
                         })),
-                    ),
-            )
+                    )
+            }))
             .when(!hidden, |root| root.child(self.resizer(sidebar, cx)))
             .children(notice)
             .into_any_element()
