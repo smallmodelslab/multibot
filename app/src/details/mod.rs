@@ -475,11 +475,12 @@ impl Details {
 
     /// What it is for, as the user writes it.
     fn purpose(&self, cx: &App) -> Div {
-        let hold = self.talk.team.as_ref().and_then(|team| team.away_hold());
+        if let Some(why) = self.talk.team.as_ref().and_then(|team| team.away_hold()) {
+            return section("Instructions").child(muted(why, cx));
+        }
         section("Instructions")
-            .child(match hold {
-                Some(hold) => muted(hold, cx),
-                None => writable(cx).child(
+            .child(
+                writable(cx).child(
                     Textarea::new(&self.instructions.state)
                         .aria_label("Instructions")
                         .appearance(false)
@@ -488,7 +489,7 @@ impl Details {
                         .text_size(px(13.))
                         .line_height(px(20.)),
                 ),
-            })
+            )
             .when_some(self.instructions_hold(cx), |section, why| {
                 section.child(muted(why, cx).text_color(cx.palette().red))
             })
