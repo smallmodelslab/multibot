@@ -186,7 +186,7 @@ pub fn init(cx: &mut App) {
         connection: None,
         link: Link::default(),
         entries: HashMap::new(),
-        following: Store::follow(cx),
+        following: Store::follow(None, cx),
         staging: None,
         runtime_update: None,
     });
@@ -216,11 +216,10 @@ pub fn state(cx: &App) -> Option<Rc<RuntimeState>> {
 pub enum RuntimeUpdate {
     Progress(SharedString),
     Failed(SharedString),
-    Switch {
-        from: &'static str,
-        to: &'static str,
-    },
+    Switch(install::ChannelChange),
 }
+
+pub const WAITING_FOR_IDLE: &str = "Multibot will finish updating when all threads are idle.";
 
 pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
     store(cx).read(cx).runtime_update.clone()
@@ -230,7 +229,7 @@ pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
 pub fn runtime_hint(cx: &App) -> Option<SharedString> {
     runtime_update(cx).map(|status| match status {
         RuntimeUpdate::Progress(note) | RuntimeUpdate::Failed(note) => note,
-        RuntimeUpdate::Switch { from, to } => {
+        RuntimeUpdate::Switch(install::ChannelChange { from, to, .. }) => {
             format!("To switch from {from}, choose “Use {to} runtime” in Settings → Updates.")
                 .into()
         }
@@ -241,19 +240,27 @@ pub fn runtime_hint(cx: &App) -> Option<SharedString> {
 /// when the user chooses the offered update for this particular release.
 pub fn switch_runtime(cx: &mut App) {
     store(cx).update(cx, |this, cx| {
-        if let Some(connection) = &this.connection
-            && matches!(this.runtime_update, Some(RuntimeUpdate::Switch { .. }))
-        {
-            this.runtime_update = None;
-            this.stage_runtime(Some(connection.runtime.version.clone()), cx);
-            cx.notify();
+        let Some(RuntimeUpdate::Switch(change)) = &this.runtime_update else {
+            return;
+        };
+        let change = change.clone();
+        this.runtime_update = None;
+        if this.connection.is_some() {
+            this.stage_runtime(Some(change.running), cx);
+        } else {
+            this.status = Status::Doing(Progress::Connecting);
+            this.following = Store::follow(Some(change), cx);
         }
+        cx.notify();
     });
 }
 
 /// Tries again to get the runtime going after it failed.
 pub fn retry(cx: &mut App) {
-    store(cx).update(cx, |store, cx| store.following = Store::follow(cx));
+    store(cx).update(cx, |store, cx| {
+        store.runtime_update = None;
+        store.following = Store::follow(None, cx);
+    });
 }
 
 /// An entry's value, loading it first or again where that is due. What it held
@@ -478,7 +485,8 @@ impl Store {
     }
 
     fn connect(&mut self, connection: Option<Connection>) {
-        if self.staging.is_none()
+        if connection.is_none()
+            || self.staging.is_none()
             || connection
                 .as_ref()
                 .is_some_and(|c| c.runtime.version == updates::VERSION)
@@ -554,9 +562,9 @@ impl Store {
                         Ok(outcome) => {
                             this.runtime_update = match outcome {
                                 CatchUp::Current | CatchUp::Unmanaged => None,
-                                CatchUp::AnotherChannel { from, to } => Some(RuntimeUpdate::Switch { from, to }),
+                                CatchUp::AnotherChannel(change) => Some(RuntimeUpdate::Switch(change)),
                                 CatchUp::Rejected => Some(RuntimeUpdate::Failed(install::Rejected.to_string().into())),
-                                CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
+                                CatchUp::Staged => Some(RuntimeUpdate::Progress(WAITING_FOR_IDLE.into())),
                             };
                             None
                         }
@@ -593,28 +601,38 @@ impl Store {
     /// Gets the runtime going and stays connected to it: one that ends, as on
     /// moving to a newer release, is connected to again, and only one that
     /// fails a few times over is told to the user.
-    fn follow(cx: &mut Context<Self>) -> Task<()> {
+    fn follow(mut approved: Option<install::ChannelChange>, cx: &mut Context<Self>) -> Task<()> {
         cx.spawn(async move |this, cx| {
             let mut tries = 0;
             loop {
-                let Err(error) = Self::stay(&this, &mut tries, cx).await else {
+                let Err(error) = Self::stay(&this, &mut tries, &mut approved, cx).await else {
                     return;
                 };
                 tries += 1;
-                let rejected = error.is::<install::Rejected>();
-                let failed = tries > 3 || rejected;
+                let attempt = approved.take();
+                let switching = attempt.is_some();
+                let change = error
+                    .downcast_ref::<install::ChannelChange>()
+                    .cloned()
+                    .or_else(|| attempt.filter(|_| install::interrupted(&error)));
+                let update_app = change.is_some()
+                    || error.is::<install::Rejected>()
+                    || error
+                        .downcast_ref::<Mismatch>()
+                        .is_some_and(|m| !m.runtime_older());
+                let failed = tries > 3 || update_app || switching;
                 let updated = this.update(cx, |this, cx| {
                     this.connect(None);
                     if failed {
-                        client_log::error(
-                            "runtime",
-                            "Multibot's runtime could not be reached.",
-                            json!({ "error": format!("{error:#}") }),
-                        );
-                        let update_app = rejected
-                            || error
-                                .downcast_ref::<Mismatch>()
-                                .is_some_and(|m| !m.runtime_older());
+                        if let Some(change) = change {
+                            this.runtime_update = Some(RuntimeUpdate::Switch(change));
+                        } else {
+                            client_log::error(
+                                "runtime",
+                                "Multibot's runtime could not be reached.",
+                                json!({ "error": format!("{error:#}") }),
+                            );
+                        }
                         this.set_status(
                             Status::Failed {
                                 error: error.to_string().into(),
@@ -637,11 +655,17 @@ impl Store {
     }
 
     /// Connects, and follows what the runtime tells until it ends.
-    async fn stay(this: &gpui::WeakEntity<Self>, tries: &mut u64, cx: &mut AsyncApp) -> Result<()> {
+    async fn stay(
+        this: &gpui::WeakEntity<Self>,
+        tries: &mut u64,
+        approved: &mut Option<install::ChannelChange>,
+        cx: &mut AsyncApp,
+    ) -> Result<()> {
         let (doing, mut done) = mpsc::unbounded();
         let options = cx.update(|cx| options(cx));
+        let switch_from = approved.as_ref().map(|change| change.running.clone());
         let connecting = io().spawn(async move {
-            install::ensure(&options, |progress| {
+            install::ensure(&options, switch_from.as_deref(), |progress| {
                 doing.unbounded_send(progress).ok();
             })
             .await
@@ -650,6 +674,7 @@ impl Store {
             this.update(cx, |this, cx| this.set_status(Status::Doing(progress), cx))?;
         }
         let (connection, mut events) = connecting.await??;
+        *approved = None;
         // The AppImage, whose mount moves at each launch.
         let exe = std::env::var_os("APPIMAGE")
             .map_or_else(std::env::current_exe, |app| Ok(app.into()))?;
@@ -725,12 +750,7 @@ const FEATURES: [&str; 19] = [
 fn options(cx: &App) -> install::Options {
     install::Options {
         client: format!("Multibot {}", updates::VERSION),
-        channel: if updates::RELEASED {
-            updates::Channel::own()
-        } else {
-            updates::channel(cx)
-        }
-        .name(),
+        channel: updates::channel(cx).name(),
         release: updates::RELEASED.then_some(updates::VERSION),
         runtime: std::env::var("MULTIBOTS_RUNTIME")
             .unwrap_or_default()

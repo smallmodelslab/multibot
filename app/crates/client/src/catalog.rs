@@ -143,9 +143,7 @@ impl Asset {
                     {
                         // The server may have ignored Range. Discard the
                         // partial file and let the next attempt start fresh.
-                        bail!(Interrupted(
-                            "The download couldn't resume. Try again.".into()
-                        ));
+                        bail!(Interrupted("The download couldn't resume.".into()));
                     }
                     body = response.into_body().into_reader();
                     continue;
@@ -164,7 +162,7 @@ impl Asset {
             received(bytes);
         }
         if hex(&hash.finalize()) != self.sha256 {
-            bail!("The download is not the one released. Try again.");
+            bail!("The download doesn't match the release checksum.");
         }
         Ok(())
     }
@@ -204,9 +202,7 @@ fn fetch(url: &str, start: u64) -> Result<ureq::http::Response<ureq::Body>> {
                 std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput
             ) =>
         {
-            bail!(InvalidSource(
-                "Multibot couldn't verify the download connection."
-            ))
+            bail!(InvalidSource("Can't verify the download connection."))
         }
         Err(
             error @ (ureq::Error::Io(_)
@@ -218,9 +214,7 @@ fn fetch(url: &str, start: u64) -> Result<ureq::http::Response<ureq::Body>> {
             "Can't reach the download server. Check your connection.".into(),
         )),
         Err(ureq::Error::Tls(_) | ureq::Error::Rustls(_)) => {
-            bail!(InvalidSource(
-                "Multibot couldn't verify the download connection."
-            ))
+            bail!(InvalidSource("Can't verify the download connection."))
         }
         Err(_) => bail!(InvalidSource(
             "The download server sent an invalid response."

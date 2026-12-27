@@ -562,6 +562,10 @@ impl Conversation {
 
     /// Why the bot can't answer.
     fn notice(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        // The reconnect notice occupies this space while the runtime is away.
+        if !matches!(store::status(cx), store::Status::Connected) {
+            return None;
+        }
         let line = |cx: &Context<Self>| {
             h_flex()
                 .justify_center()
@@ -572,13 +576,14 @@ impl Conversation {
         };
         if let Some(hold) = self.hold(cx) {
             if self.on_board
-                && let Some(store::RuntimeUpdate::Switch { from, to }) = store::runtime_update(cx)
+                && let Some(store::RuntimeUpdate::Switch(change)) = store::runtime_update(cx)
                 && store::runtime_hint(cx).as_ref() == Some(&hold)
             {
+                let (from, to) = (change.from, change.to);
                 return Some(
                     line(cx)
                         .child(div().min_w_0().child(format!(
-                            "Board prompts need {to}. Switching from {from} also affects Multiwork."
+                            "Board prompts need the {to} runtime. Switching from {from} also affects Multiwork."
                         )))
                         .child(crate::settings::runtime_button(to))
                         .into_any_element(),

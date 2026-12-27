@@ -12,7 +12,7 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use flate2::read::GzDecoder;
-use futures::channel::mpsc;
+use futures::{StreamExt as _, channel::mpsc};
 use semver::Version;
 use serde::Deserialize;
 use serde_json::json;
@@ -52,13 +52,13 @@ pub enum Progress {
     Installing,
     Starting,
     Updating,
+    WaitingForIdle,
 }
 
 pub struct Options {
     /// The app, by name, as the runtime logs it.
     pub client: String,
-    /// The channel to install from, and to update a runtime from that is older
-    /// than the app needs.
+    /// The channel to install from when a build from source has no runtime.
     pub channel: &'static str,
     /// The signed app's own release. Builds from source take the channel's latest.
     pub release: Option<&'static str>,
@@ -122,18 +122,20 @@ fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<Stri
 
 type Connected = (Connection, mpsc::UnboundedReceiver<Event>);
 
-/// Wait for startup. An older runtime needs an update request even when it
-/// was stopped when the app opened. Only wait for a handover after asking.
+/// Wait for startup or the release being replaced to finish its work.
+/// Recheck compatibility as soon as a different release takes over.
 async fn reach(
     home: &Path,
     client: &str,
-    updating: bool,
+    leaving: Option<&str>,
 ) -> Result<(Connection, mpsc::UnboundedReceiver<Event>, Option<Mismatch>)> {
     let (since, started) = (SystemTime::now(), Instant::now());
-    let limit = Duration::from_secs(if updating { 600 } else { 60 });
+    let limit = Duration::from_secs(if leaving.is_some() { 600 } else { 60 });
     loop {
         let error = match Connection::open(home, client).await {
-            Ok((_, _, Some(mismatch))) if updating && mismatch.runtime_older() => anyhow!(mismatch),
+            Ok((_, _, Some(mismatch))) if leaving == Some(&mismatch.runtime.version) => {
+                anyhow!(mismatch)
+            }
             Ok(opened) => return Ok(opened),
             Err(error) => error,
         };
@@ -149,14 +151,18 @@ async fn reach(
 
 /// The app's runtime, registered to start at login unless it is a runtime of
 /// one's own.
-pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Connected> {
+pub async fn ensure(
+    options: &Options,
+    switch_from: Option<&str>,
+    progress: impl Fn(Progress),
+) -> Result<Connected> {
     let home = data_folder();
     progress(Progress::Connecting);
-    let (connection, events, mismatch) = match Connection::open(&home, &options.client).await {
+    let (connection, mut events, mismatch) = match Connection::open(&home, &options.client).await {
         Ok(opened) => opened,
         Err(_) => {
             start(options, &progress).await?;
-            reach(&home, &options.client, false).await?
+            reach(&home, &options.client, None).await?
         }
     };
     let Some(mismatch) = mismatch else {
@@ -165,12 +171,35 @@ pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Co
     if !mismatch.runtime_older() || !options.runtime.is_empty() {
         bail!(mismatch);
     }
-    progress(Progress::Updating);
-    let ask = json!([{ "channel": options.channel, "protocol": PROTOCOL }]);
-    connection.ask::<serde_json::Value>("update", ask).await?;
+    let running = &mismatch.runtime.version;
+    let leaving = if options.release.is_some() {
+        // An older protocol must respect the same channel choice, rollback
+        // markers and active threads as a compatible runtime missing features.
+        match catch_up(options, running, switch_from == Some(running), &progress).await? {
+            CatchUp::Staged => progress(Progress::WaitingForIdle),
+            CatchUp::AnotherChannel(change) => bail!(change),
+            CatchUp::Rejected => bail!(Rejected),
+            CatchUp::Current | CatchUp::Unmanaged => bail!(mismatch),
+        }
+        // The service closes our connection when its last thread finishes.
+        // Only time out starting its replacement, not the work still running.
+        while events.next().await.is_some() {}
+        None
+    } else {
+        // Source builds don't have a paired release. Ask the runtime for
+        // an update on the channel it already follows.
+        progress(Progress::Updating);
+        let channel = channel(&Version::parse(running)?).to_lowercase();
+        let ask = json!([{ "channel": channel, "protocol": PROTOCOL }]);
+        connection.ask::<serde_json::Value>("update", ask).await?;
+        Some(running.as_str())
+    };
     drop(connection);
-    let (connection, events, mismatch) = reach(&home, &options.client, true).await?;
+    let (connection, events, mismatch) = reach(&home, &options.client, leaving).await?;
     if let Some(mismatch) = mismatch {
+        if options.release.is_some_and(rejected) && mismatch.runtime_older() {
+            bail!(Rejected);
+        }
         bail!(mismatch);
     }
     Ok((connection, events))
@@ -229,13 +258,37 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug)]
+pub struct ChannelChange {
+    pub running: String,
+    pub from: &'static str,
+    pub to: &'static str,
+}
+
+impl std::fmt::Display for ChannelChange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Multibot needs a newer runtime than {} to connect.",
+            self.running
+        )
+    }
+}
+
+impl std::error::Error for ChannelChange {}
+
+fn channel(version: &Version) -> &'static str {
+    if version.pre.starts_with("nightly.") {
+        "Nightly"
+    } else {
+        "Stable"
+    }
+}
+
 pub enum CatchUp {
     Current,
     Unmanaged,
-    AnotherChannel {
-        from: &'static str,
-        to: &'static str,
-    },
+    AnotherChannel(ChannelChange),
     Rejected,
     Staged,
 }
@@ -275,25 +328,22 @@ pub async fn catch_up(
         return Ok(CatchUp::Current);
     }
     let versions = install_folder().join("versions");
-    let Some(linked) = linked(&versions) else {
-        return Ok(CatchUp::Unmanaged);
-    };
+    let linked = linked(&versions);
     // Match the app that's running. Picking a different channel for the
     // next app update mustn't move the service to that channel.
-    let channel = |v: &Version| {
-        if v.pre.starts_with("nightly.") {
-            "Nightly"
-        } else {
-            "Stable"
-        }
-    };
-    if linked > current && channel(&current) != channel(&linked) {
+    if linked
+        .as_ref()
+        .is_some_and(|next| next > &current && channel(&current) != channel(next))
+    {
         // Already switching channels. Recheck when that release takes over.
         return Ok(CatchUp::Staged);
     }
-    if linked <= version && rejected(app) {
+    if linked.as_ref().is_none_or(|next| next <= &version) && rejected(app) {
         return Ok(CatchUp::Rejected);
     }
+    let Some(linked) = linked else {
+        return Ok(CatchUp::Unmanaged);
+    };
     if linked >= version {
         return Ok(CatchUp::Staged);
     }
@@ -303,7 +353,11 @@ pub async fn catch_up(
             .into_iter()
             .find(|from| *from != to)
     {
-        return Ok(CatchUp::AnotherChannel { from, to });
+        return Ok(CatchUp::AnotherChannel(ChannelChange {
+            running: running.to_owned(),
+            from,
+            to,
+        }));
     }
     progress(Progress::Updating);
     let release = published(PRODUCT, &version).await?;

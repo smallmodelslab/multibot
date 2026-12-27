@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
     io().block_on(async {
         println!("{}", data_folder().display());
         let (connection, mut events) =
-            install::ensure(&options, |progress| println!("{progress:?}")).await?;
+            install::ensure(&options, None, |progress| println!("{progress:?}")).await?;
         let answer: Value = connection.ask(&method, input).await?;
         println!("{answer:#}");
         while let Ok(Some(event)) =

@@ -38,7 +38,7 @@ pub enum Channel {
 
 impl Channel {
     /// The one this build is of.
-    pub(crate) fn own() -> Self {
+    fn own() -> Self {
         if VERSION.contains("nightly") {
             Self::Nightly
         } else {
