@@ -615,10 +615,11 @@ impl Panel {
             .gap(px(4.))
             .pl(px(11.))
             .pr(self.inset)
-            .child(icon_button("close-page", IconName::X, "Close").on_click(|_, _, cx| close(cx)))
+            .child(icon_button("close-page", IconName::X, "Close").occlude().on_click(|_, _, cx| close(cx)))
             .child(
                 div()
                     .id("title")
+                    .occlude()
                     .flex_1()
                     .min_w_0()
                     .rounded(px(6.))
@@ -661,6 +662,7 @@ impl Panel {
                 };
                 head.child(
                     icon_button("comment", IconName::MessageSquarePlus, label)
+                        .occlude()
                         .selected(self.commenting)
                         .tooltip_with_action("Comment on a part of the page", &CommentOnPage, None)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_commenting(cx))),
@@ -673,7 +675,7 @@ impl Panel {
                             this.sharing = *open;
                             cx.notify();
                         }))
-                        .trigger(icon_button("share-button", IconName::Share, "Share"))
+                        .trigger(icon_button("share-button", IconName::Share, "Share").occlude())
                         .p(px(4.))
                         .w(px(230.))
                         .content(move |_, _, cx| this.update(cx, |this, cx| this.choices(cx))),

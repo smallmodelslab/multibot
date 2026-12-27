@@ -5,8 +5,8 @@
 use gpui::{
     AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, div,
-    prelude::FluentBuilder as _, px, transparent_black,
+    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, deferred,
+    div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{TitleBar, WindowExt as _};
 
@@ -202,6 +202,7 @@ impl MainView {
             .bottom_0()
             .left(px(width - 3.))
             .w(px(6.))
+            .occlude()
             .cursor(CursorStyle::ResizeColumn)
             .on_mouse_down(
                 MouseButton::Left,
@@ -417,8 +418,8 @@ impl Render for MainView {
                 }),
             )
             .when(self.resizing, |root| root.cursor(CursorStyle::ResizeColumn))
-            // Under what is in the strip, so that a button there takes its own
-            // press.
+            // Under what is in the strip. A control there occludes it, or Windows
+            // would move the window by a press on it.
             .child(
                 div()
                     .id("drag")
@@ -469,13 +470,18 @@ impl Render for MainView {
                             })),
                     ),
             )
+            // Over dialogs too.
             .child(
-                div()
-                    .id("own-buttons")
-                    .absolute()
-                    .top_0()
-                    .right_0()
-                    .child(TitleBar::new().h(STRIP).pl_0().bg(transparent_black())),
+                deferred(
+                    div()
+                        .id("own-buttons")
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .occlude()
+                        .child(TitleBar::new().h(STRIP).pl_0().bg(transparent_black())),
+                )
+                .with_priority(usize::MAX),
             )
             .child(
                 div()
@@ -494,6 +500,7 @@ impl Render for MainView {
                         )
                         .size(px(30.))
                         .rounded(px(15.))
+                        .occlude()
                         .on_click(cx.listener(|_, _, _, cx| {
                             keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
                             cx.notify();

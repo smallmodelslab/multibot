@@ -393,6 +393,7 @@ impl Conversation {
         let talking = self.composer.read(cx).talking(cx);
         let name = Button::new("thread-menu")
             .ghost()
+            .occlude()
             .h(px(34.))
             .px(px(8.))
             .rounded(px(10.))
@@ -453,6 +454,7 @@ impl Conversation {
                 )
                 .size(px(30.))
                 .rounded(px(15.))
+                .occlude()
                 .on_click(|_, _, cx| toggle_details(None, cx))
                 .held(talk.starts.then_some("Write something first")),
             )

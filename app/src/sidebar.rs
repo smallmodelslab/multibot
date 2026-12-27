@@ -556,6 +556,7 @@ impl Render for Sidebar {
                 )
             };
             round(icon_button(id, mark, label))
+                .occlude()
                 .on_click(move |_, window, cx| {
                     let action: Box<dyn Action> = if back {
                         Box::new(shortcuts::Back)
@@ -582,6 +583,7 @@ impl Render for Sidebar {
                             IconName::Search,
                             format!("Search  {}", shortcuts::label("secondary-k", cx)),
                         ))
+                        .occlude()
                         .on_click(|_, window, cx| search::toggle(window, cx)),
                     )
                     .child(step(true))
