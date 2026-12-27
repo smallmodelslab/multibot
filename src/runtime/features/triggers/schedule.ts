@@ -1,10 +1,6 @@
 import { z } from "zod";
 
-import {
-  routineLimits,
-  type Schedule,
-  type Trigger,
-} from "@wrkrsh/multibots-runtime";
+import { routineLimits, type Trigger } from "@wrkrsh/multibots-runtime";
 
 // The times a thread gives a routine, and as the routine keeps them.
 
@@ -89,11 +85,4 @@ export const scheduleOf = (
     timeZone,
     until,
   };
-};
-
-// Whether two routines' times are the same, whatever order their fields were
-// kept in.
-export const sameTimes = (a: Schedule[], b: Schedule[]) => {
-  const fields = [...a, ...b].flatMap((each) => Object.keys(each)).sort();
-  return JSON.stringify(a, fields) === JSON.stringify(b, fields);
 };

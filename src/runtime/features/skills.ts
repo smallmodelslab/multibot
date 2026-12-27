@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { Skill, SkillsCommands } from "../../shared/features/skills";
 import { defineFeature, type FeatureHost } from "../features";
+import { absent } from "../replica";
 
 // Skills: how to do a task, saved by the bot from chat, or brought over from
 // Grok Bot. Each is a Markdown file in the folder the threads share, its name,
@@ -52,11 +53,6 @@ const pathOf = (host: FeatureHost, id: string) =>
 // read from, so a run reads only those that changed.
 type Read = { mtimeMs: number; size: number; skill: Skill };
 const lastRead = new Map<string, Map<string, Read>>();
-
-const absent = (error: NodeJS.ErrnoException) => {
-  if (error.code !== "ENOENT") throw error;
-  return null;
-};
 
 const library = async (host: FeatureHost): Promise<Skill[]> => {
   const { disk, shared } = host;

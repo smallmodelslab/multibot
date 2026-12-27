@@ -12,7 +12,7 @@
 // remember): a run that acted on an application the code looked at ends
 // with what changed in its tree since.
 //
-// multidesktop/m11 includes this file as text, so the guest is the raw
+// multidesktop/proto includes this file as text, so the guest is the raw
 // string between the backticks: it never contains a backtick or a dollar
 // sign before a brace.
 export const guest = String.raw`(call) => {

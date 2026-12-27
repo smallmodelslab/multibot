@@ -44,6 +44,7 @@ import {
 import { target } from "@wrkrsh/multibots-runtime/install";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
+import { messageOf } from "./fallback";
 import {
   analyticsOn,
   capture,
@@ -51,6 +52,7 @@ import {
   setAnalytics,
   setFlags,
   startAnalytics,
+  osName,
   tracked,
 } from "./analytics";
 import {
@@ -155,11 +157,6 @@ const userName = () => {
     }
   return userInfo().username;
 };
-
-const osName =
-  { darwin: "macOS", linux: "Linux", win32: "Windows" }[
-    process.platform as string
-  ] ?? process.platform;
 
 // This computer's id among the user's, kept across launches, and whether
 // this launch made it: the computer's first.
@@ -269,8 +266,14 @@ const keptAside = async (file: string) => {
   }
 };
 
-// What a GUI may ask before the runtime has started.
-const early = new Set<Method>(["quit", "registerRenderer", "update"]);
+// The wire describes resolved values. A handler can also return a promise.
+type Handlers = {
+  [M in Method]: (
+    ...args: Parameters<Runtime[M]>
+  ) => ReturnType<Runtime[M]> extends void
+    ? unknown
+    : ReturnType<Runtime[M]> | Promise<ReturnType<Runtime[M]>>;
+};
 
 // Starts the runtime for the data folder, with `again` the command that
 // runs it again; null when another already runs for it. Settles once it has
@@ -387,23 +390,24 @@ export const serve = async (again: string[]) => {
 
   // Asked to move to a new release at once, as by a GUI that needs it.
   let askedToMove = false;
-  const earlyMethods: Pick<Runtime, "quit" | "registerRenderer" | "update"> = {
+  // What a GUI may ask before the runtime has started.
+  const earlyMethods = {
     registerRenderer: (command, supports) =>
       writeFile(
         join(home, "renderer.json"),
         JSON.stringify({ command, supports }),
-      ).then(() => null) as never,
+      ).then(() => null),
     // Installs the newest release, which the runtime moves to at once.
     update: (request) =>
       update(true, request).then((result) => {
         if (result.available) askedToMove = true;
         return result;
-      }) as never,
+      }),
     quit: () => {
       setTimeout(() => void stop(0), 100);
       return null;
     },
-  };
+  } satisfies Partial<Handlers>;
   const tellChange = (change: Change) =>
     emit(
       "change",
@@ -430,7 +434,8 @@ export const serve = async (again: string[]) => {
         send(client.socket, { id, result: null });
         return;
       }
-      if (!early.has(method)) {
+      const early = Object.hasOwn(earlyMethods, method);
+      if (!early) {
         // Waiting to start: what it is waiting for, and nothing else.
         if (waiting && method === "state") {
           send(client.socket, { id, result: waitingState() });
@@ -440,7 +445,7 @@ export const serve = async (again: string[]) => {
         await ready;
       }
       const run = (
-        early.has(method)
+        early
           ? earlyMethods[method as keyof typeof earlyMethods]
           : methods[method]
       ) as ((...args: unknown[]) => unknown) | undefined;
@@ -450,7 +455,7 @@ export const serve = async (again: string[]) => {
       send(client.socket, { id, result });
     } catch (error) {
       send(client.socket, {
-        error: error instanceof Error ? error.message : String(error),
+        error: messageOf(error),
         id,
       });
     }
@@ -546,7 +551,7 @@ export const serve = async (again: string[]) => {
   const threadsDir = join(home, "bots");
 
   const hostChanged = () => {
-    void pushState();
+    pushState();
     peers.hostChanged();
   };
   const chatgpt = new Chatgpt(join(home, "chatgpt.json"), hostChanged);
@@ -556,7 +561,7 @@ export const serve = async (again: string[]) => {
   const voice = serverVoice(chatgpt, own);
   const plugins = new Plugins(
     join(home, "plugins.json"),
-    () => void pushState(),
+    () => pushState(),
     openUrl,
   );
   const multiwork = new Multiwork(join(home, "multiwork.json"), {
@@ -570,11 +575,8 @@ export const serve = async (again: string[]) => {
     openUrl,
   });
   // This computer's Chrome, which its threads use when this is a server.
-  const browser = new Browser(
-    home,
-    extensionFolder(again),
-    again,
-    () => void pushState(),
+  const browser = new Browser(home, extensionFolder(again), again, () =>
+    pushState(),
   );
   // A server's: its screen, the user's Messages on it, and its copies of the
   // threads, which it runs once it has caught up with the other servers and
@@ -583,17 +585,20 @@ export const serve = async (again: string[]) => {
   let imessage: Imessage | null = null;
   let threads: Threads | null = null;
   let serving = false;
-  const self = (): HostInfo => {
-    const linked = multiwork.state().linked;
+  const activeModels = () => {
     const chatgptIn = chatgpt.state().signedIn;
     const grokIn = grok.state().signedIn;
-    const [calls] = own.voice(chatgptIn);
-    const first = own
+    return own
       .bots()
-      .find(
+      .filter(
         (entry) =>
           (entry !== "chatgpt" || chatgptIn) && (entry !== "grok" || grokIn),
       );
+  };
+  const self = (): HostInfo => {
+    const linked = multiwork.state().linked;
+    const [calls] = own.voice(chatgpt.state().signedIn);
+    const [first] = activeModels();
     return {
       can: [
         ...canDo,
@@ -735,7 +740,7 @@ export const serve = async (again: string[]) => {
     },
     onHosts: () => {
       multiwork.serversChanged();
-      void pushState();
+      pushState();
       void serversChanged();
     },
     port: Number(process.env.MULTIBOTS_PORT) || defaultPort,
@@ -845,11 +850,7 @@ export const serve = async (again: string[]) => {
       hostChanged,
       openUrl,
     );
-    imessage = new Imessage(
-      home,
-      messagesFolder(again),
-      () => void pushState(),
-    );
+    imessage = new Imessage(home, messagesFolder(again), () => pushState());
     // Beside the rest, as macOS may take a while to answer: what asks it to
     // send a text waits for it.
     const texting = imessage.start().catch((error: unknown) =>
@@ -862,15 +863,7 @@ export const serve = async (again: string[]) => {
       disk: localDisk,
       largest: largestFile,
       models: (threadId, signal) => {
-        const chatgptIn = chatgpt.state().signedIn;
-        const grokIn = grok.state().signedIn;
-        const active = own
-          .bots()
-          .filter(
-            (entry) =>
-              (entry !== "chatgpt" || chatgptIn) &&
-              (entry !== "grok" || grokIn),
-          );
+        const active = activeModels();
         if (!active.length)
           return [
             {
@@ -1040,7 +1033,7 @@ export const serve = async (again: string[]) => {
       await startServer(true);
       throw unread !== null
         ? new Error(
-            `Your threads' files couldn't all be read, so this computer keeps them: ${unread instanceof Error ? unread.message : String(unread)}`,
+            `Your threads' files couldn't all be read, so this computer keeps them: ${messageOf(unread)}`,
           )
         : !kept
           ? (over ??
@@ -1092,7 +1085,7 @@ export const serve = async (again: string[]) => {
     analytics: analyticsOn(),
     user,
   });
-  const pushState = async () => emit("state", state());
+  const pushState = () => emit("state", state());
 
   await chatgpt.load();
   await grok.load();
@@ -1128,68 +1121,53 @@ export const serve = async (again: string[]) => {
   };
 
   // What a GUI asks, the user's actions recorded by name and outcome.
-  // The wire describes resolved values. A handler can also return a promise.
-  const all: {
-    [M in Exclude<Method, keyof typeof earlyMethods | "windowCan">]: (
-      ...args: Parameters<Runtime[M]>
-    ) => ReturnType<Runtime[M]> | Promise<ReturnType<Runtime[M]>>;
-  } = {
+  const all: Omit<Handlers, keyof typeof earlyMethods | "windowCan"> = {
     typeset: (source) => typeset(source),
     state: () => state(),
     call: ((command: Command) => {
       const action = trackedAs(command);
       return action ? tracked(action, () => route(command)) : route(command);
     }) as never,
-    setServer: (on) => tracked("server", () => setServer(on)) as never,
-    signIn: () => tracked("sign-in", () => chatgpt.signIn()) as never,
-    signOut: () => tracked("sign-out", () => chatgpt.signOut()) as never,
-    signInGrok: () => tracked("sign-in-grok", () => grok.signIn()) as never,
-    signOutGrok: () => tracked("sign-out-grok", () => grok.signOut()) as never,
-    pair: (code) => tracked("pair", () => peers.pair(code)) as never,
+    setServer: (on) => tracked("server", () => setServer(on)),
+    signIn: () => tracked("sign-in", () => chatgpt.signIn()),
+    signOut: () => tracked("sign-out", () => chatgpt.signOut()),
+    signInGrok: () => tracked("sign-in-grok", () => grok.signIn()),
+    signOutGrok: () => tracked("sign-out-grok", () => grok.signOut()),
+    pair: (code) => tracked("pair", () => peers.pair(code)),
     turnOnCloud: (invite, key) =>
       tracked("turn-on-cloud", () =>
         peers.turnOnCloud(invite, key, localZone()),
-      ) as never,
+      ),
     changeCloudKey: (key) =>
-      tracked("change-cloud-key", () => peers.changeCloudKey(key)) as never,
-    turnOffCloud: () =>
-      tracked("turn-off-cloud", () => peers.turnOffCloud()) as never,
-    servedModels: (address, key) => own.served(address, key) as never,
+      tracked("change-cloud-key", () => peers.changeCloudKey(key)),
+    turnOffCloud: () => tracked("turn-off-cloud", () => peers.turnOffCloud()),
+    servedModels: (address, key) => own.served(address, key),
     connectModel: (kind, input, attempt) =>
-      tracked("connect-model", () =>
-        own.connect(kind, input, attempt),
-      ) as never,
-    cancelConnectModel: (attempt) => own.cancelConnect(attempt) as never,
+      tracked("connect-model", () => own.connect(kind, input, attempt)),
+    cancelConnectModel: (attempt) => own.cancelConnect(attempt),
     disconnectModel: (id) =>
-      tracked("disconnect-model", () => own.disconnect(id)) as never,
+      tracked("disconnect-model", () => own.disconnect(id)),
     orderModels: (list, order) =>
-      tracked("order-models", () => own.order(list, order)) as never,
-    setComposioKey: (key) =>
-      tracked("composio-key", () => plugins.setKey(key)) as never,
-    plugins: (query) => plugins.plugins(query) as never,
+      tracked("order-models", () => own.order(list, order)),
+    setComposioKey: (key) => tracked("composio-key", () => plugins.setKey(key)),
+    plugins: (query) => plugins.plugins(query),
     connectPlugin: (slug) =>
-      tracked("connect-plugin", () => plugins.connect(slug)) as never,
+      tracked("connect-plugin", () => plugins.connect(slug)),
     disconnectPlugin: (slug) =>
-      tracked("disconnect-plugin", () => plugins.disconnect(slug)) as never,
-    allowScreen: () =>
-      tracked("allow-screen", () => computer?.allow()) as never,
-    allowImessage: () =>
-      tracked("allow-imessage", () => imessage?.allow()) as never,
-    setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()) as never,
+      tracked("disconnect-plugin", () => plugins.disconnect(slug)),
+    allowScreen: () => tracked("allow-screen", () => computer?.allow()),
+    allowImessage: () => tracked("allow-imessage", () => imessage?.allow()),
+    setUpChrome: () => tracked("set-up-chrome", () => browser.setUp()),
     signInMultidesktop: () => {
       // The link comes later, when another may have asked since.
       const open = openFor(asking);
-      return tracked("sign-in-multidesktop", () =>
-        computer?.signIn(open),
-      ) as never;
+      return tracked("sign-in-multidesktop", () => computer?.signIn(open));
     },
-    linkMultiwork: (to) =>
-      tracked("link-multiwork", () => multiwork.link(to)) as never,
+    linkMultiwork: (to) => tracked("link-multiwork", () => multiwork.link(to)),
     unlinkMultiwork: () =>
-      tracked("unlink-multiwork", () => multiwork.unlink()) as never,
-    grokBots: () => localGrokBots(appData()) as never,
-    setAnalytics: (on) =>
-      setAnalytics(on).then(() => void pushState()) as never,
+      tracked("unlink-multiwork", () => multiwork.unlink()),
+    grokBots: () => localGrokBots(appData()),
+    setAnalytics: (on) => setAnalytics(on).then(pushState),
     setFlags: (flags) => {
       setFlags(flags);
     },
@@ -1199,7 +1177,7 @@ export const serve = async (again: string[]) => {
     reportError: (scope, msg, error) => {
       captureError(scope, msg, error);
     },
-    localPath: (threadId, file) => localPath(threadId, file) as never,
+    localPath: (threadId, file) => localPath(threadId, file),
   };
   methods = all;
 
@@ -1240,6 +1218,6 @@ export const serve = async (again: string[]) => {
       (threads?.idle() ?? true));
   started();
   // GUIs told it was waiting learn it has started.
-  void pushState();
+  pushState();
   return { stop };
 };

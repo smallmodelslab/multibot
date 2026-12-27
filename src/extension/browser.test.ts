@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -133,9 +133,13 @@ before(async () => {
   const profile = join(scratch, "profile");
   fixtures = await serveFixtures();
   // Chrome looks for the user's native messaging hosts in its profile.
-  browser = new Browser(join(scratch, "home"), built, runtime, () => {}, [
+  browser = new Browser(
+    join(scratch, "home"),
+    built,
+    runtime,
+    () => {},
     join(profile, "NativeMessagingHosts"),
-  ]);
+  );
   const extension = await browser.setUp();
   await browser.start();
   chrome = spawn(
@@ -526,11 +530,6 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     });
     assert.match(await look(), /"Email" = "ada@example\.com"/);
     assert.match(await look(), /textbox "Password" = "•••"/);
-    if (process.env.VAULT_SHOTS)
-      await writeFile(
-        join(process.env.VAULT_SHOTS, "filled-page.png"),
-        Buffer.from(await picture(), "base64"),
-      );
 
     // Sent, it is in the page's text, title and address, but not to the bot.
     await use(threadId, {
@@ -541,11 +540,6 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     const after = await arrived(look);
     assert.match(after, /Signed in as ada@example\.com with •••\./);
     assert.match(after, /password=•••/);
-    if (process.env.VAULT_SHOTS)
-      await writeFile(
-        join(process.env.VAULT_SHOTS, "echoed-page.png"),
-        Buffer.from(await picture(), "base64"),
-      );
 
     // A picture of it is one of any password as long, once it was filled.
     const said = async (password: string) => {

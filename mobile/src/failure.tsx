@@ -1,8 +1,7 @@
-import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
-import { showError } from "./actions";
+import { useCopy } from "./actions";
 import { colors, Note } from "./ui";
 
 // What failed, to select or copy whole, and trying again.
@@ -15,8 +14,7 @@ export const Failure = ({
   message: string;
   onRetry: () => Promise<unknown>;
 }) => {
-  // What was copied, so a new failure isn't shown as copied.
-  const [copied, setCopied] = useState<string | null>(null);
+  const { copied, copy } = useCopy(message);
   const [retrying, setRetrying] = useState(false);
   const action = (pressed: boolean, disabled = false) =>
     ({
@@ -32,19 +30,9 @@ export const Failure = ({
       </Text>
       <Note>{message}</Note>
       <View style={{ flexDirection: "row", gap: 28 }}>
-        <Pressable
-          hitSlop={8}
-          onPress={() =>
-            Clipboard.setStringAsync(message).then(
-              () => setCopied(message),
-              showError,
-            )
-          }
-        >
+        <Pressable hitSlop={8} onPress={copy}>
           {({ pressed }) => (
-            <Text style={action(pressed)}>
-              {copied === message ? "Copied" : "Copy"}
-            </Text>
+            <Text style={action(pressed)}>{copied ? "Copied" : "Copy"}</Text>
           )}
         </Pressable>
         <Pressable

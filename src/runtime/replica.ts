@@ -671,13 +671,8 @@ export class Replica {
 
   // A file written here, recorded as a new version of it, on its way to
   // the others.
-  private async mine(
-    threadId: string,
-    path: string,
-    term?: number,
-    found?: Info | null,
-  ) {
-    const v = this.next(threadId, path, term);
+  private async mine(threadId: string, path: string, found?: Info | null) {
+    const v = this.next(threadId, path);
     await this.record(threadId, path, v, found);
     return { sent: this.send(threadId, path) };
   }
@@ -768,11 +763,7 @@ export class Replica {
       // them apart.
       const changed: string[] = [];
       for (const [path, entry] of Object.entries(manifest))
-        if (
-          !("gone" in entry) &&
-          scanned.some((dir) => path.startsWith(`${dir}/`)) &&
-          !found.has(path)
-        )
+        if (!("gone" in entry) && scans(path) && !found.has(path))
           changed.push(path);
       for (const [path, info] of found) {
         const entry = manifest[path];
@@ -788,13 +779,12 @@ export class Replica {
       const sending: Promise<unknown>[] = [];
       for (const path of changed)
         sending.push(
-          (await this.mine(threadId, path, undefined, found.get(path) ?? null))
-            .sent,
+          (await this.mine(threadId, path, found.get(path) ?? null)).sent,
         );
       return { changed: changed.length, sent: Promise.all(sending) };
     });
     await sent;
-    return changed ?? 0;
+    return changed;
   }
 
   // Record the deletion before removing even one file. A crash must leave

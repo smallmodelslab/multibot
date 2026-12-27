@@ -1,10 +1,11 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 import { proofOf, signRequest, skewMs } from "../../src/shared/peer";
+import type { Env } from "./env";
 
 // What the relay reads of requests and answers.
 
-export const bodyLimit = 64 * 1024;
+const bodyLimit = 64 * 1024;
 
 export const json = (status: number, body: unknown, proof?: string) =>
   Response.json(body, {
@@ -18,23 +19,34 @@ export const answer = (status: number, text?: string) =>
     status,
   });
 
-export const sha256 = async (text: string) =>
-  Array.from(
-    new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)),
-    ),
-    (byte) => byte.toString(16).padStart(2, "0"),
-  ).join("");
+export const sha256 = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
 
 // A list of invites in a secret, and the id of the cloud an invite turns on,
 // which stands for its user.
 export const invitesIn = (list = "") => list.split(/[\s,]+/).filter(Boolean);
-export const cloudOf = async (invite: string) =>
-  (await sha256(`cloud ${invite}`)).slice(0, 32);
+export const cloudOf = (invite: string) =>
+  sha256(`cloud ${invite}`).slice(0, 32);
 
 // The secret a computer proves itself with.
 export const bearer = (request: Request) =>
   /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+
+// Whether a request shows the secret a webhook's or a page's id is of.
+const holds = (request: Request, id: string) => {
+  const secret = bearer(request);
+  return Boolean(secret && sha256(secret).slice(0, 32) === id);
+};
+
+// Why a request for what `id` names is not its owner's to make, or null: it
+// carries the secret the id comes from, and not too often from one address.
+export const refused = async (request: Request, env: Env, id: string) => {
+  if (!holds(request, id)) return answer(401);
+  const from = request.headers.get("cf-connecting-ip") ?? "";
+  return (await env.COMPUTERS.limit({ key: from })).success
+    ? null
+    : answer(429);
+};
 
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);

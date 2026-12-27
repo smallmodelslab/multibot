@@ -6,7 +6,12 @@ import {
   type ModelMessage,
 } from "ai";
 
-import { RefreshRefused, type CallableModel } from "./codex";
+import {
+  grokPart,
+  RefreshRefused,
+  tokenPayload,
+  type CallableModel,
+} from "./codex";
 import { streamed } from "./streamed";
 
 // The user's Grok subscription as a thread's model: xAI's RFC 8628 device-code
@@ -16,7 +21,6 @@ import { streamed } from "./streamed";
 const clientId = "b1a00492-073a-47ea-816f-4c329264a828";
 const issuer = "https://auth.x.ai";
 const discoveryUrl = `${issuer}/.well-known/openid-configuration`;
-const defaultTokenEndpoint = `${issuer}/oauth2/token`;
 const scope = "openid profile email offline_access grok-cli:access api:access";
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code";
 export const grokProxy = "https://cli-chat-proxy.grok.com/v1";
@@ -47,7 +51,7 @@ export type GrokTokens = {
   email: string | null;
   expiresAt: number;
   refresh: string;
-  tokenEndpoint?: string;
+  tokenEndpoint: string;
   userId: string | null;
 };
 
@@ -116,23 +120,7 @@ const parseJson = (text: string) => {
 };
 
 // Best-effort JWT payload decode; xAI may issue opaque access tokens.
-const claims = (token: string | null) => {
-  const payload = token?.split(".")[1];
-  if (!payload) return {};
-  try {
-    const padded = payload.replaceAll("-", "+").replaceAll("_", "/");
-    return (
-      parseJson(
-        Buffer.from(
-          padded + "=".repeat((4 - (padded.length % 4)) % 4),
-          "base64",
-        ).toString("utf8"),
-      ) ?? {}
-    );
-  } catch {
-    return {};
-  }
-};
+const claims = (token: string | null) => parseJson(tokenPayload(token)) ?? {};
 
 const oauthHeaders = (form = false) => ({
   accept: "application/json",
@@ -179,12 +167,10 @@ const tokensOf = (
   body: Record<string, unknown>,
   previous: Pick<GrokTokens, "email" | "refresh" | "userId"> | null,
   tokenEndpoint: string,
-  requireRefresh: boolean,
 ): GrokTokens => {
   const access = nonEmpty(body.access_token);
   const refresh = nonEmpty(body.refresh_token) ?? previous?.refresh ?? null;
-  if (!access || (requireRefresh && !nonEmpty(body.refresh_token)) || !refresh)
-    throw new Error("Grok answered without tokens.");
+  if (!access || !refresh) throw new Error("Grok answered without tokens.");
   const accessClaims = claims(access);
   const idClaims = claims(nonEmpty(body.id_token));
   const expiresIn = positive(body.expires_in);
@@ -267,7 +253,7 @@ export const pollLogin = async (
     if (!body) throw new Error("Grok answered sign-in without JSON.");
     return {
       status: "ready",
-      tokens: tokensOf(body, null, login.tokenEndpoint, true),
+      tokens: tokensOf(body, null, login.tokenEndpoint),
     };
   }
   const code = nonEmpty(body?.error);
@@ -284,9 +270,7 @@ export const pollLogin = async (
 // Exchanges a refresh token for a new access token. Only terminal OAuth errors
 // throw RefreshRefused so transient proxy or Cloudflare failures keep the session.
 export const refreshTokens = async (tokens: GrokTokens) => {
-  const endpoint = tokens.tokenEndpoint
-    ? trustedXaiUrl(tokens.tokenEndpoint, "token endpoint")
-    : defaultTokenEndpoint;
+  const endpoint = trustedXaiUrl(tokens.tokenEndpoint, "token endpoint");
   const response = await fetch(endpoint, {
     body: new URLSearchParams({
       client_id: clientId,
@@ -311,7 +295,7 @@ export const refreshTokens = async (tokens: GrokTokens) => {
     throw new Error(failure);
   }
   if (!body) throw new Error("Grok answered refresh without JSON.");
-  return tokensOf(body, tokens, endpoint, false);
+  return tokensOf(body, tokens, endpoint);
 };
 
 export const headers = (
@@ -358,9 +342,7 @@ const parseEfforts = (entry: Record<string, unknown>) => {
         : (listed[0] ?? null);
   if (!chosen) return { effort: null, quickEffort: null };
   const quickEffort: Effort = listed.length
-    ? (listed.find((e) => e === "low") ??
-      listed.find((e) => e === "minimal") ??
-      listed.find((e) => e === "none") ??
+    ? ((["low", "minimal", "none"] as const).find((e) => listed.includes(e)) ??
       listed[0]!)
     : "low";
   return { effort: chosen, quickEffort };
@@ -492,42 +474,6 @@ const grokMiddleware = (
       }),
       tools: params.tools?.filter((tool) => tool.type !== "provider"),
     }),
-    wrapStream: async ({ doStream }) => {
-      const { stream, ...rest } = await doStream();
-      return {
-        ...rest,
-        stream: stream.pipeThrough(
-          new TransformStream({
-            transform: (part, controller) => {
-              if (
-                part.type === "reasoning-start" ||
-                part.type === "reasoning-delta" ||
-                part.type === "reasoning-end" ||
-                part.type === "tool-result" ||
-                (part.type === "tool-call" && part.providerExecuted)
-              ) {
-                if (
-                  part.type === "reasoning-start" ||
-                  part.type === "reasoning-delta" ||
-                  part.type === "reasoning-end"
-                )
-                  remember(part.providerMetadata);
-                controller.enqueue({
-                  ...part,
-                  providerMetadata: tagGrok(part.providerMetadata),
-                });
-                return;
-              }
-              if (part.type !== "raw") controller.enqueue(part);
-              else {
-                const error = grokError(part.rawValue);
-                if (error) controller.enqueue({ error, type: "error" });
-              }
-            },
-          }),
-        ),
-      };
-    },
     wrapGenerate: async ({ model, params }) => {
       const answer = await streamed(
         "Grok",
@@ -562,15 +508,7 @@ const portable = (messages: ModelMessage[]) =>
   messages.flatMap((message): ModelMessage[] => {
     if (message.role !== "assistant" || typeof message.content === "string")
       return [message];
-    const content = message.content.filter(
-      (part) =>
-        !(
-          (part.type === "reasoning" ||
-            part.type === "tool-result" ||
-            (part.type === "tool-call" && part.providerExecuted)) &&
-          part.providerOptions?.grok
-        ),
-    );
+    const content = message.content.filter((part) => !grokPart(part));
     return content.length ? [{ ...message, content }] : [];
   });
 
@@ -604,10 +542,7 @@ export const grokModel = (
         fetch: (async (input, init) => {
           init?.signal?.throwIfAborted();
           const current = await getTokens();
-          const merged = new Headers(
-            init?.headers ??
-              (input instanceof Request ? input.headers : undefined),
-          );
+          const merged = new Headers(init?.headers);
           merged.delete("x-userid");
           merged.delete("x-email");
           for (const [name, value] of Object.entries(headers(current)))

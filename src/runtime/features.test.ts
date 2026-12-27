@@ -15,7 +15,16 @@ import type { HostInfo } from "../shared/peer";
 import type { Threads } from "./threads";
 import { defineCard, defineFeature } from "./features";
 import type { Replica } from "./replica";
-import { thread, folder, rested, server, started, type Server } from "./rig";
+import {
+  pair,
+  until,
+  thread,
+  folder,
+  rested,
+  server,
+  started,
+  type Server,
+} from "./rig";
 import { router } from "./route";
 
 // A feature as one is written (README, "Adding a feature"), on servers of
@@ -252,22 +261,9 @@ test("a file in a thread's folder whose write was cut short is finished at the n
 });
 
 test("what a feature keeps for all the threads reaches every server", async () => {
-  const dirs = [await folder(), await folder()];
-  let linked = true;
-  const all = new Map<string, Server>();
-  const others = (hostId: string) => () =>
-    new Map(linked ? [...all].filter(([id]) => id !== hostId) : []);
-  for (const [at, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        dir: dirs[at]!,
-        features: [notes],
-        hostId,
-        others: others(hostId),
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, two, close, link } = await pair(() => ({
+    features: [notes],
+  }));
   const ask = (at: Server, name: "list" | "secret") =>
     at.threads.handle({ feature: "notes", name, type: "feature" });
   const listed = async (at: Server) =>
@@ -280,8 +276,6 @@ test("what a feature keeps for all the threads reaches every server", async () =
       type: "feature",
     });
   try {
-    await started(one);
-    await started(two);
     await remember(one, { note: "Milk", secret: "a key" });
     assert.deepEqual(await listed(two), ["Milk"]);
     assert.equal(await ask(two, "secret"), "a key");
@@ -300,16 +294,13 @@ test("what a feature keeps for all the threads reaches every server", async () =
 
     // Written apart, the two servers' files are what the feature makes of
     // both once they meet.
-    linked = false;
+    link.on = false;
     await remember(one, { note: "Eggs" });
     await remember(two, { note: "Tea" });
-    linked = true;
+    link.on = true;
     await one.replica.meet("two");
     await two.replica.meet("one");
-    for (let tries = 0; tries < 400; tries += 1) {
-      if ((await listed(two)).length === 3) break;
-      await new Promise((wait) => setTimeout(wait, 5));
-    }
+    await until(async () => (await listed(two)).length === 3);
     assert.deepEqual(await listed(one), ["Eggs", "Milk", "Tea"]);
     assert.deepEqual(await listed(two), ["Eggs", "Milk", "Tea"]);
     // And there it rests: neither sends the other what it has.
@@ -332,9 +323,7 @@ test("what a feature keeps for all the threads reaches every server", async () =
       /one has no notes missing\./,
     );
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 

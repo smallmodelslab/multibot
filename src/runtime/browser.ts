@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import {
   chmod,
@@ -20,6 +20,7 @@ import {
   type BrowserReply,
   type BrowserResults,
 } from "../shared/browser";
+import { proven } from "@wrkrsh/multibots-runtime/connect";
 import type { ChromeState } from "@wrkrsh/multibots-runtime";
 
 // The user's Chrome, for threads to use tabs of their own in, through the
@@ -32,7 +33,7 @@ import type { ChromeState } from "@wrkrsh/multibots-runtime";
 // the extension, which reloads when its protocol is not Multibot's.
 
 // Where Chrome looks for the user's own native messaging hosts.
-export const chromeHosts = join(
+const chromeHosts = join(
   homedir(),
   process.platform === "darwin"
     ? "Library/Application Support/Google/Chrome/NativeMessagingHosts"
@@ -80,7 +81,7 @@ export class Browser {
     private readonly runtime: string[],
     private readonly onChange: () => void,
     // Where Chrome looks for native messaging hosts.
-    private readonly hosts = [chromeHosts],
+    private readonly hosts = chromeHosts,
   ) {
     this.folder = join(home, "browser");
   }
@@ -119,21 +120,20 @@ export class Browser {
         mode: 0o600,
       },
     );
-    for (const hosts of this.hosts) {
-      await mkdir(hosts, { recursive: true });
-      // The host's name before Multibots was smallmodelslab's.
-      await rm(join(hosts, "com.wrkrsh.openbots.json"), { force: true });
-      await writeFile(
-        join(hosts, `${browserHost}.json`),
-        JSON.stringify({
-          allowed_origins: [origin],
-          description: "Multibot",
-          name: browserHost,
-          path: host,
-          type: "stdio",
-        }),
-      );
-    }
+    const { hosts } = this;
+    await mkdir(hosts, { recursive: true });
+    // The host's name before Multibots was smallmodelslab's.
+    await rm(join(hosts, "com.wrkrsh.openbots.json"), { force: true });
+    await writeFile(
+      join(hosts, `${browserHost}.json`),
+      JSON.stringify({
+        allowed_origins: [origin],
+        description: "Multibot",
+        name: browserHost,
+        path: host,
+        type: "stdio",
+      }),
+    );
     this.onChange();
     return extension;
   }
@@ -186,12 +186,7 @@ export class Browser {
           return socket.destroy();
         }
         if (!authenticated) {
-          const token = Buffer.from(String(message.token ?? ""));
-          if (
-            token.length !== this.token.length ||
-            !timingSafeEqual(token, Buffer.from(this.token))
-          )
-            return socket.destroy();
+          if (!proven(this.token, message.token)) return socket.destroy();
           authenticated = true;
         } else if (message.hello !== undefined) {
           // Chrome runs the extension it loaded until it reloads, once, from

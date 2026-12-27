@@ -1,9 +1,13 @@
 import { MockLanguageModelV4 } from "ai/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Command, ThreadDetail } from "@wrkrsh/multibots-runtime";
+import type {
+  Command,
+  FeatureCommands,
+  ThreadDetail,
+} from "@wrkrsh/multibots-runtime";
 import { boardName, type HostInfo } from "../shared/peer";
 import { Threads } from "./threads";
 import { localDisk } from "./disk";
@@ -15,7 +19,6 @@ import { router } from "./route";
 import { liveText, streamed } from "./streamed";
 import type { Shell } from "./tools";
 import type { ServerVoice } from "./voice";
-import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
 
 // Servers for tests and measurements (README, "Adding a feature"): the
 // runtime's own threads and copies in folders of their own, but for the model,
@@ -160,7 +163,6 @@ export type Server = {
 // asks of them, and it hears and speaks with `voice`, if given one, its voice
 // chats on `own`. Its shell and its plugins are what a test gives.
 export const server = ({
-  asUser = () => null,
   asked = [],
   browser = {
     send: no("no Chrome"),
@@ -185,7 +187,6 @@ export const server = ({
   voice,
 }: {
   dir: string;
-  asUser?: ConstructorParameters<typeof Threads>[0]["asUser"];
   // What it has of a computer, when a test is about it.
   browser?: ConstructorParameters<typeof Threads>[0]["browser"];
   computer?: Partial<ConstructorParameters<typeof Threads>[0]["computer"]>;
@@ -314,13 +315,10 @@ export const server = ({
     timeZone: () => "UTC",
     timers: false,
     voice,
-    asUser,
+    asUser: () => null,
     webhooks: {
-      change: changeWebhook,
       delete: () => {},
       listen: () => {},
-      make: makeWebhook,
-      view: viewWebhook,
     },
   });
   const ask = router({
@@ -349,6 +347,69 @@ export const started = async (made: Server) => {
   await made.threads.load();
   made.threads.start();
   return made;
+};
+
+type ServerOptions = Omit<
+  Parameters<typeof server>[0],
+  "dir" | "hostId" | "others"
+>;
+
+// Two servers whose link a test can take down and bring back.
+export const pair = async (
+  options: (id: string, index: number) => ServerOptions = () => ({}),
+) => {
+  const dirs = [await folder(), await folder()];
+  const link = { on: true };
+  const all = new Map<string, Server>();
+  for (const [index, hostId] of ["one", "two"].entries())
+    all.set(
+      hostId,
+      server({
+        ...options(hostId, index),
+        dir: dirs[index]!,
+        hostId,
+        others: () =>
+          new Map(link.on ? [...all].filter(([id]) => id !== hostId) : []),
+      }),
+    );
+  const one = all.get("one")!;
+  const two = all.get("two")!;
+  const close = async () => {
+    await one.threads.close();
+    await two.threads.close();
+    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+  };
+  try {
+    await started(one);
+    await started(two);
+    return { all, close, dirs, link, one, two };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+};
+
+export const askFeature =
+  <C extends FeatureCommands>(feature: string) =>
+  ({ threads }: Server, threadId?: string) =>
+  <K extends keyof C & string>(name: K, input: C[K]["input"]) =>
+    threads.handle({
+      feature,
+      input,
+      name,
+      threadId,
+      type: "feature",
+    }) as Promise<C[K]["result"]>;
+
+export const until = async (
+  what: () => Promise<boolean> | boolean,
+  timeout = 2000,
+) => {
+  for (const end = Date.now() + timeout; !(await what());) {
+    if (Date.now() > end) return false;
+    await new Promise((wait) => setTimeout(wait, 5));
+  }
+  return true;
 };
 
 // Wakes the bot in a thread with what isn't the user's word.

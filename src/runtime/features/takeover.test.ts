@@ -28,8 +28,6 @@ const screen = () => {
   return {
     beginning,
     computer: {
-      others: () => [],
-      reads: () => false,
       repls: (onWait?: (waiting: boolean) => void) => {
         const turn = turns.forRun(onWait);
         return {
@@ -52,7 +50,6 @@ const screen = () => {
       },
       screen: () => "ready" as const,
       take: (session: string) => turns.take(session),
-      turn: turns.forRun.bind(turns),
     },
     ran,
     turns,

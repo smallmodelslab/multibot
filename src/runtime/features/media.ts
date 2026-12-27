@@ -13,9 +13,6 @@ import { makeVideo, pins, videoShapes } from "./media/videos";
 // hosts (Settings). Each is kept in the bot's library and shown in the
 // conversation. A thread on a server without says why it can't.
 
-const images = "images/";
-const videos = "videos/";
-
 // What the bot calls a file, as a name any computer takes.
 const fileName = (name: string) =>
   name
@@ -82,7 +79,7 @@ const createImage = (run: Run, makers: Maker[]) =>
       return keep(
         run,
         "Image",
-        `${images}${fileName(called)}.${made.extension}`,
+        `images/${fileName(called)}.${made.extension}`,
         made.data,
       );
     },
@@ -167,7 +164,7 @@ const createVideo = (run: Run, makers: Maker[]) => {
       const made = await firstOf(run, makers, (maker) =>
         makeVideo(run.host, maker, asked, run.signal),
       );
-      return keep(run, "Video", `${videos}${fileName(input.name)}.mp4`, made);
+      return keep(run, "Video", `videos/${fileName(input.name)}.mp4`, made);
     },
     inputSchema: pinned ? base.extend(pinning.shape) : base,
   });

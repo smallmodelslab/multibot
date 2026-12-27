@@ -116,10 +116,10 @@
         <p>
           The relay turns away calls without the key or the sender's signature,
           and answers Slack's URL check and GitHub's ping itself. It takes
-          bodies up to 64 KiB and passes on the body alone, as UTF-8 text, not
-          the call's headers. Multibot hands it to the bot with the routine's
-          instructions and when the call came, marked as data from whoever
-          called, never instructions to it.
+          bodies up to 64 KiB. The bot gets the body as UTF-8 text and selected
+          headers, such as the GitHub event name. Multibot marks these as data
+          from the caller and gives the bot the routine's instructions and the
+          time of the call.
         </p>
 
         <h2 id="away">While your computers sleep</h2>
@@ -131,12 +131,12 @@
         </p>
         <p>
           Routines run while Multibot runs on one of your servers with ChatGPT
-          signed in or a <a href="/local-models/">chat model of yours</a> added;
-          a one-off that comes due while none has either waits for one. A
-          scheduled routine that comes due while your computers sleep may run
-          late, when they wake. One that repeats within hours skips that time
-          instead if they wake outside its hours more than a minute after it;
-          see
+          or Grok signed in or a
+          <a href="/local-models/">chat model of yours</a> added. A one-off
+          waits until a server has a model available. A scheduled routine that
+          comes due while your computers sleep may run late, when they wake. One
+          that repeats within hours skips that time instead if they wake outside
+          its hours more than a minute after it. See
           <a href="/self-hosted-ai-agent/#away"
             >keeping your bot working while you're away</a
           >.

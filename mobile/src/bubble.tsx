@@ -191,44 +191,42 @@ export const Bubble = ({
               {tail ? <Tail color={fill} mine={mine} /> : null}
             </View>
           ) : text ? (
-            <View>
-              <View
-                style={{
-                  backgroundColor: fill,
-                  borderCurve: "continuous",
-                  borderRadius: 20,
-                  paddingHorizontal: 14,
-                  paddingVertical: 8,
-                }}
-              >
-                {mine ? (
-                  <Text style={{ color: ink, fontSize: 17, lineHeight: 22 }}>
-                    {text}
-                  </Text>
-                ) : (
-                  <EnrichedMarkdownText
-                    allowTrailingMargin={false}
-                    flavor="github"
-                    markdown={text}
-                    markdownStyle={{
-                      code: { backgroundColor: dark ? "#3A393F" : "#D9D9DE" },
-                      codeBlock: {
-                        backgroundColor: dark ? "#1C1B20" : "#F4F4F6",
-                        borderRadius: 10,
-                        fontSize: 14,
-                      },
-                      h1: { color: ink, fontSize: 22 },
-                      h2: { color: ink, fontSize: 20 },
-                      h3: { color: ink, fontSize: 18 },
-                      link: { color: dark ? "#64A8FF" : "#0A66D8" },
-                      list: { color: ink, fontSize: 17 },
-                      paragraph: { color: ink, fontSize: 17, lineHeight: 22 },
-                    }}
-                    selectable={false}
-                  />
-                )}
-                {tail ? <Tail color={fill} mine={mine} /> : null}
-              </View>
+            <View
+              style={{
+                backgroundColor: fill,
+                borderCurve: "continuous",
+                borderRadius: 20,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+              }}
+            >
+              {mine ? (
+                <Text style={{ color: ink, fontSize: 17, lineHeight: 22 }}>
+                  {text}
+                </Text>
+              ) : (
+                <EnrichedMarkdownText
+                  allowTrailingMargin={false}
+                  flavor="github"
+                  markdown={text}
+                  markdownStyle={{
+                    code: { backgroundColor: dark ? "#3A393F" : "#D9D9DE" },
+                    codeBlock: {
+                      backgroundColor: dark ? "#1C1B20" : "#F4F4F6",
+                      borderRadius: 10,
+                      fontSize: 14,
+                    },
+                    h1: { color: ink, fontSize: 22 },
+                    h2: { color: ink, fontSize: 20 },
+                    h3: { color: ink, fontSize: 18 },
+                    link: { color: dark ? "#64A8FF" : "#0A66D8" },
+                    list: { color: ink, fontSize: 17 },
+                    paragraph: { color: ink, fontSize: 17, lineHeight: 22 },
+                  }}
+                  selectable={false}
+                />
+              )}
+              {tail ? <Tail color={fill} mine={mine} /> : null}
             </View>
           ) : null}
           {message.reactions?.length ? (

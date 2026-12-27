@@ -1,24 +1,8 @@
+import { plain } from "../../entities";
+
 // An email's HTML as words, for one that came without them: its lines, and
 // its links by where they go. It reads the HTML once from start to end, as
 // anyone may send any.
-
-const named: { [name: string]: string } = {
-  amp: "&",
-  apos: "'",
-  gt: ">",
-  lt: "<",
-  nbsp: " ",
-  quot: '"',
-};
-const decoded = (text: string) =>
-  text.replace(
-    /&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]{2,8}));/gi,
-    (whole, ten?: string, hex?: string, name?: string) => {
-      if (name) return named[name.toLowerCase()] ?? whole;
-      const code = ten ? Number(ten) : parseInt(hex!, 16);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "";
-    },
-  );
 
 const unseen = new Set(["head", "script", "style", "title"]);
 const lines = new Set(
@@ -39,7 +23,7 @@ export const wordsOf = (html: string, most: number) => {
     const open = html.indexOf("<", at);
     const text = html.slice(at, open === -1 ? undefined : open);
     if (!hidden) {
-      const shown = decoded(text.replace(/[ \t\r\n]+/g, " "));
+      const shown = plain(text.replace(/[ \t\r\n]+/g, " "));
       words += shown;
       if (link) label += shown;
     }
@@ -69,7 +53,7 @@ export const wordsOf = (html: string, most: number) => {
         const href = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/i.exec(
           tag,
         );
-        const to = decoded(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
+        const to = plain(href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
         link = /^https?:/i.test(to) ? to : null;
         label = "";
       }

@@ -261,7 +261,7 @@ motion.addEventListener("change", () => {
     introDone = true;
     wake();
   }
-  if (active >= 0) activate(active);
+  activate(active);
   onScroll();
 });
 document.documentElement.classList.add("js");

@@ -18,7 +18,7 @@ import type { BrowserTab } from "../shared/browser";
 import { concealing, formsOf } from "../shared/conceal";
 import type { Browser } from "./browser";
 import type { BoardRepl } from "./board";
-import type { Computer, Repls } from "./computer";
+import type { Computer, Repls, ReplResult } from "./computer";
 import type { Conversation, Imessage, Text } from "./imessage";
 
 // What a shell command's output keeps: its start and its end, each half
@@ -469,6 +469,19 @@ const messagesTools = ({ draft, read }: ThreadMessages, here: string) => ({
   }),
 });
 
+export const replOutput = (output: ReplResult) => ({
+  type: "content" as const,
+  value: output.content.map((part) =>
+    part.type === "image"
+      ? {
+          data: { data: part.data, type: "data" as const },
+          mediaType: part.mimeType,
+          type: "file" as const,
+        }
+      : { text: part.text, type: "text" as const },
+  ),
+});
+
 // What a thread does with its server and the user's other computers: their
 // shells, their screens when it can use them, the user's Chrome when it is
 // connected, their Messages when they allow it, and the whiteboard it shares
@@ -558,18 +571,7 @@ ${usageText}`,
             timeoutSeconds * 1000,
             abortSignal,
           ),
-        toModelOutput: ({ output }) => ({
-          type: "content",
-          value: output.content.map((part) =>
-            part.type === "image"
-              ? {
-                  data: { data: part.data, type: "data" },
-                  mediaType: part.mimeType,
-                  type: "file",
-                }
-              : { text: part.text, type: "text" },
-          ),
-        }),
+        toModelOutput: ({ output }) => replOutput(output),
       }),
     }),
     ...(browser && { browser: browserTool(browser, folder, here) }),

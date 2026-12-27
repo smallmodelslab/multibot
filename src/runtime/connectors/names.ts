@@ -26,7 +26,8 @@ export const idFor = (name: string, used: (id: string) => boolean) => {
 
 // A name without its capitals and separators, which is how one is found, so
 // `notion-create-pages`, `createPages` and `create_pages` are the same.
-const bare = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+export const bare = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]/g, "");
 
 // What each tool of an app is called there: its name without the app's, in
 // camel case, as `createPages` is `notion-create-pages`; its own name when

@@ -182,15 +182,14 @@ const debug = async (tab: number) => {
 
 const open = async (thread: string, name: string, url: string) => {
   const sibling = [...owners].find(([, owner]) => owner.thread === thread);
-  let tab: chrome.tabs.Tab;
+  let tab: chrome.tabs.Tab | undefined;
   if (sibling) {
     tab = await chrome.tabs.create({ url, windowId: sibling[1].window });
   } else {
     const window = await chrome.windows.create({ focused: false, url });
-    tab = window?.tabs?.[0] as chrome.tabs.Tab;
+    tab = window?.tabs?.[0];
   }
-  if (tab?.id === undefined || tab.windowId === undefined)
-    throw new Error("Chrome did not open the tab.");
+  if (tab?.id === undefined) throw new Error("Chrome did not open the tab.");
   const owner: Owner = { thread, window: tab.windowId };
   owners.set(tab.id, owner);
   await save();
@@ -451,8 +450,7 @@ const disconnected = (current: chrome.runtime.Port) => {
   void chrome.alarms.create("reconnect", { delayInMinutes: 0.5 });
 };
 
-chrome.runtime.onMessage.addListener((message, sender, answer) => {
-  if (sender.id !== chrome.runtime.id) return;
+chrome.runtime.onMessage.addListener((message, _sender, answer) => {
   void (async () => {
     await loaded;
     if (message === "stop") await stop();

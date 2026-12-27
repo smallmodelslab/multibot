@@ -276,10 +276,9 @@ const archiveOf = async (dir: string) => {
 const pack = async () => {
   const name = `${product}-${version}-${target}.tar.gz`;
   const archive = join(out, name);
-  await writeFile(archive, await archiveOf(release));
-  const sha256 = createHash("sha256")
-    .update(await readFile(archive))
-    .digest("hex");
+  const bytes = await archiveOf(release);
+  await writeFile(archive, bytes);
+  const sha256 = createHash("sha256").update(bytes).digest("hex");
   await writeFile(`${archive}.sha256`, `${sha256}  ${name}\n`);
   console.log(archive);
 };

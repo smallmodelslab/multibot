@@ -93,11 +93,17 @@ export const Composer = ({
         if (index > 1) return;
         const room = uploadLimits.count - uploads.length;
         (index === 0 ? pickPhotos(room) : pickFiles())
-          .then((picked) =>
+          .then((picked) => {
+            if (picked.length > room)
+              showError(
+                new Error(
+                  `A message carries at most ${uploadLimits.count} files.`,
+                ),
+              );
             setUploads((current) =>
               [...current, ...picked].slice(0, uploadLimits.count),
-            ),
-          )
+            );
+          })
           .catch(showError);
       },
     );

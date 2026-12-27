@@ -15,6 +15,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { defineFeature, defineTrigger, type FeatureHost } from "../features";
 import {
+  pair,
   thread,
   folder,
   idle,
@@ -501,8 +502,6 @@ test(
 );
 
 test("a feature's event starts a routine once, whichever server says it", async () => {
-  const dirs = [await folder(), await folder()];
-  const all = new Map<string, Server>();
   const hosts = new Map<string, FeatureHost>();
   const mail = defineFeature({
     name: "mail",
@@ -534,22 +533,12 @@ test("a feature's event starts a routine once, whichever server says it", async 
     }),
   ];
   const asked: string[] = [];
-  for (const [at, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        asked,
-        dir: dirs[at]!,
-        features: [mail, triggers],
-        hostId,
-        others: () => new Map([...all].filter(([id]) => id !== hostId)),
-        says,
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, two, close } = await pair(() => ({
+    asked,
+    features: [mail, triggers],
+    says,
+  }));
   try {
-    await started(one);
-    await started(two);
     const { id: threadId } = await one.threads.handle(thread("Ada"));
     await say(one, threadId);
     const { routines } = await rested(one, threadId, 1);
@@ -585,9 +574,7 @@ test("a feature's event starts a routine once, whichever server says it", async 
     const read = asked.filter((each) => each.includes("File it.")).at(-1)!;
     assert.ok(read.includes("Your Invoice") && !read.includes("Lunch"));
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 

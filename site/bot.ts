@@ -159,7 +159,7 @@ export function createBot(host: HTMLElement, motion: MediaQueryList) {
                 1,
               ),
             }
-          : samplePose(now, "look-around").gaze;
+          : samplePose(now).gaze;
       const k = 1 - Math.exp(-dt / 140);
       pose.gx += (target.x - pose.gx) * k;
       pose.gy += (target.y - pose.gy) * k;
@@ -296,7 +296,7 @@ export function createBot(host: HTMLElement, motion: MediaQueryList) {
   });
   dress(plain);
   if (reduced()) {
-    Object.assign(pose, { open: 1 });
+    pose.open = 1;
     held = false;
   }
   draw(performance.now());

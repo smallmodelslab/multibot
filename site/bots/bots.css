@@ -4,23 +4,6 @@ header {
   padding: 1.5rem;
 }
 
-.brand {
-  font-family: var(--font-display);
-  font-size: 1.3rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-decoration: none;
-  transition: color 150ms;
-}
-
-.brand:hover {
-  color: color-mix(in srgb, var(--ink) 78%, var(--paper));
-}
-
-.brand:active {
-  color: var(--muted);
-}
-
 main {
   max-width: 45rem;
   margin: 0 auto;

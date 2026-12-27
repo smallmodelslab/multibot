@@ -29,7 +29,7 @@ export const keyParts = (key: string) =>
 
 // What a feature's key asks.
 export const featureAsk = (key: string) => {
-  const [, threadId, feature, name] = key.split(":", 4) as string[];
+  const [, threadId, feature, name] = key.split(":", 4);
   const asked = `feature:${threadId}:${feature}:${name}:`.length;
   return {
     feature: feature!,

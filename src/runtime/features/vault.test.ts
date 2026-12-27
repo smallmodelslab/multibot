@@ -13,6 +13,8 @@ import {
 } from "../../shared/features/vault";
 import type { Repls } from "../computer";
 import {
+  pair,
+  until,
   thread,
   folder,
   rested,
@@ -132,36 +134,24 @@ test("a secret the user types into a card is in a command's environment, and not
 });
 
 test("the vault is one on every server, and a form decided on another fills where it was asked", async () => {
-  const dirs = [await folder(), await folder()];
   const says: Said[] = [];
   const filled: unknown[] = [];
-  let linked = true;
-  const all = new Map<string, Server>();
-  for (const [at, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        browser: {
-          send: (async (command: { action: string }) => {
-            if (command.action === "fill") filled.push([hostId, command]);
-            return {
-              origin: "https://shop.example",
-              tab: 1,
-              title: "Shop",
-              url: "https://shop.example/",
-            };
-          }) as never,
-          state: () => ({ connected: true, setUp: true }),
-        },
-        dir: dirs[at]!,
-        features: [vault],
-        hostId,
-        others: () =>
-          new Map(linked ? [...all].filter(([id]) => id !== hostId) : []),
-        says,
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, two, close, link, dirs } = await pair((hostId) => ({
+    browser: {
+      send: (async (command: { action: string }) => {
+        if (command.action === "fill") filled.push([hostId, command]);
+        return {
+          origin: "https://shop.example",
+          tab: 1,
+          title: "Shop",
+          url: "https://shop.example/",
+        };
+      }) as never,
+      state: () => ({ connected: true, setUp: true }),
+    },
+    features: [vault],
+    says,
+  }));
   const login = (website: string, password = "hunter22") => ({
     hint: "",
     password,
@@ -170,13 +160,7 @@ test("the vault is one on every server, and a form decided on another fills wher
   });
   const sites = async (at: Server) =>
     (await ask(at, "list", null)).logins.map(({ website }) => website).sort();
-  const until = async (done: () => Promise<boolean>) => {
-    for (let tries = 0; tries < 400 && !(await done()); tries += 1)
-      await new Promise((wait) => setTimeout(wait, 5));
-  };
   try {
-    await started(one);
-    await started(two);
     await ask(one, "saveLogin", login("a.example"));
     await ask(one, "saveLogin", login("b.example"));
     assert.deepEqual(await sites(two), [
@@ -185,7 +169,7 @@ test("the vault is one on every server, and a form decided on another fills wher
     ]);
 
     // Changed apart: one removes a login and changes another, the other adds.
-    linked = false;
+    link.on = false;
     for (const { id, website } of (await ask(one, "list", null)).logins)
       if (website === "https://a.example") await ask(one, "remove", { id });
     await ask(one, "saveLogin", login("b.example", "changed"));
@@ -194,7 +178,7 @@ test("the vault is one on every server, and a form decided on another fills wher
     await ask(two, "saveLogin", login("d.example", "older"));
     await new Promise((wait) => setTimeout(wait, 5));
     await ask(one, "saveLogin", login("d.example", "newer"));
-    linked = true;
+    link.on = true;
     await one.replica.meet("two");
     await two.replica.meet("one");
     const both = ["b", "c", "d"].map((name) => `https://${name}.example`);
@@ -255,9 +239,7 @@ test("the vault is one on every server, and a form decided on another fills wher
       ),
     );
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 

@@ -5,7 +5,16 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import type { PageInfo, PagesCommands } from "../../shared/features/pages";
-import { thread, folder, rested, server, started, type Server } from "../rig";
+import {
+  pair,
+  askFeature,
+  thread,
+  folder,
+  rested,
+  server,
+  started,
+  type Server,
+} from "../rig";
 
 // A thread's pages (./features/pages.ts) from the bot's tools to what its user
 // and a link's visitors open, with a relay that keeps them in memory and checks
@@ -42,16 +51,7 @@ const makeRelay = () => {
   return relay;
 };
 
-const ask =
-  ({ threads }: Server, threadId: string) =>
-  <K extends keyof PagesCommands>(name: K, input: PagesCommands[K]["input"]) =>
-    threads.handle({
-      threadId,
-      feature: "pages",
-      input,
-      name,
-      type: "feature",
-    }) as Promise<PagesCommands[K]["result"]>;
+const ask = askFeature<PagesCommands>("pages");
 
 const say = async (
   at: Server,
@@ -223,42 +223,28 @@ test("a shared page's link follows its changes, says when it is behind, and dies
 
 test("a page two servers share and change apart keeps one link, and one stopped stays so", async () => {
   const relay = makeRelay();
-  const dirs = [await folder(), await folder()];
   const says: Parameters<typeof server>[0]["says"] = [
     { input: { html: "<p>Hi</p>", title: "Report" }, tool: "make_page" },
     allow,
   ];
-  let linked = true;
-  const all = new Map<string, Server>();
-  for (const [at, hostId] of ["one", "two"].entries())
-    all.set(
-      hostId,
-      server({
-        dir: dirs[at]!,
-        hostId,
-        others: () =>
-          new Map(linked ? [...all].filter(([id]) => id !== hostId) : []),
-        relay: relay.ask,
-        says,
-      }),
-    );
-  const [one, two] = [all.get("one")!, all.get("two")!];
+  const { one, two, close, link } = await pair(() => ({
+    relay: relay.ask,
+    says,
+  }));
   const meet = async () => {
-    linked = true;
+    link.on = true;
     await one.replica.meet("two");
     await two.replica.meet("one");
     await new Promise((done) => setTimeout(done, 100));
   };
   try {
-    await started(one);
-    await started(two);
     const { id: threadId } = await one.threads.handle(thread("Ada"));
     await say(one, threadId, "Make a page", 2);
     const [here, there] = [ask(one, threadId), ask(two, threadId)];
     const [{ id }] = (await there("list", null)) as [PageInfo];
 
     // Shared on one while the other, which doesn't hear of it, renames it.
-    linked = false;
+    link.on = false;
     const url = await here("share", id);
     await there("rename", { page: id, title: "Renamed" });
     await meet();
@@ -269,7 +255,7 @@ test("a page two servers share and change apart keeps one link, and one stopped 
     }
 
     // Stopped on one while the other changes it.
-    linked = false;
+    link.on = false;
     await here("unshare", id);
     await there("rename", { page: id, title: "Again" });
     await new Promise((done) => setTimeout(done, 50));
@@ -278,9 +264,7 @@ test("a page two servers share and change apart keeps one link, and one stopped 
     for (const at of [here, there])
       assert.equal((await at("list", null))[0]!.shared, null);
   } finally {
-    await one.threads.close();
-    await two.threads.close();
-    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });
 

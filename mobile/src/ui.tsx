@@ -77,14 +77,12 @@ export const GlassButton = ({
   label,
   onPress,
   size = 44,
-  tint,
 }: {
   hold?: string | null;
   icon: SFSymbol;
   label: string;
   onPress: () => void;
   size?: number;
-  tint?: ColorValue;
 }) => (
   <Pressable
     accessibilityLabel={label}
@@ -103,7 +101,7 @@ export const GlassButton = ({
       }}
     >
       <Icon
-        color={hold ? colors.tertiary : tint}
+        color={hold ? colors.tertiary : undefined}
         name={icon}
         size={size * 0.42}
       />

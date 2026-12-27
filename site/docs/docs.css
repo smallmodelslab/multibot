@@ -65,24 +65,6 @@
   transform: scale(1.05);
 }
 
-/* The wordmark dims under the pointer, and more while pressed. */
-.brand {
-  font-family: var(--font-display);
-  font-size: 1.3rem;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  text-decoration: none;
-  transition: color 150ms;
-}
-
-.brand:hover {
-  color: color-mix(in srgb, var(--ink) 78%, var(--paper));
-}
-
-.brand:active {
-  color: var(--muted);
-}
-
 /* The list and the article share the page's one row: the list in its
    column at the brand's edge, the article centred while the list fits
    beside it, then moved right rather than come within 3rem of it. */

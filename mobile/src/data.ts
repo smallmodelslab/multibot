@@ -1,6 +1,6 @@
 import { fetch as streamingFetch } from "expo/fetch";
 import { File, Paths } from "expo-file-system";
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -46,16 +46,18 @@ import {
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+const readJson = <T>(file: File, fallback: T): T => {
+  try {
+    return file.exists ? (JSON.parse(file.textSync()) ?? fallback) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 // The addresses of the computers the user added, and of those found
 // through them.
 const saved = new File(Paths.document, "computers.json");
-let addresses: string[] = (() => {
-  try {
-    return saved.exists ? (JSON.parse(saved.textSync()) as string[]) : [];
-  } catch {
-    return [];
-  }
-})();
+let addresses = readJson<string[]>(saved, []);
 const remember = (address: string) => {
   if (addresses.includes(address)) return;
   addresses = [...addresses, address];
@@ -64,15 +66,7 @@ const remember = (address: string) => {
 
 // The pairing code the phone signs its requests with.
 const pairingFile = new File(Paths.document, "pairing.json");
-let code: string = (() => {
-  try {
-    return pairingFile.exists
-      ? (JSON.parse(pairingFile.textSync()) as { code: string }).code
-      : "";
-  } catch {
-    return "";
-  }
-})();
+let { code } = readJson(pairingFile, { code: "" });
 
 type Connection = { address: string; info: HostInfo; stop: AbortController };
 const connections = new Map<string, Connection>();
@@ -366,24 +360,22 @@ export const teamsKey = featureKey("team", "list", null, null);
 export { threadKey, threadsKey, whiteboardKey };
 
 const useEntry = <T>(key: string) => {
-  const subscribe = useCallback(
-    (listener: () => void) => store.watch(key, listener),
-    [key],
+  return useSyncExternalStore(
+    (listener) => store.watch(key, listener),
+    () => store.get(key) as T | undefined,
   );
-  return useSyncExternalStore(subscribe, () => store.get(key) as T | undefined);
 };
 
 // Why an entry could not be read the last time, as the threads or a
 // whiteboard.
 export const useFailure = (key: string) => {
-  const subscribe = useCallback(
-    (listener: () => void) => store.watch(key, listener),
-    [key],
+  return useSyncExternalStore(
+    (listener) => store.watch(key, listener),
+    () => {
+      const failure = store.failure(key);
+      return failure ? messageOf(failure.error) : null;
+    },
   );
-  return useSyncExternalStore(subscribe, () => {
-    const failure = store.failure(key);
-    return failure ? messageOf(failure.error) : null;
-  });
 };
 
 export type ThreadList = ResultOf<"threads.list">;
@@ -480,15 +472,7 @@ export const useWhiteboardImage = (threadId: string) =>
 // The newest message of each thread the user has seen, so the list marks what
 // arrived while they were elsewhere.
 const seenFile = new File(Paths.document, "seen.json");
-let seen: Record<string, string> = (() => {
-  try {
-    return seenFile.exists
-      ? (JSON.parse(seenFile.textSync()) as Record<string, string>)
-      : {};
-  } catch {
-    return {};
-  }
-})();
+let seen = readJson<Record<string, string>>(seenFile, {});
 const seenListeners = new Set<() => void>();
 export const markSeen = ({ id, last }: Thread) => {
   if (!last || seen[id] === last.id) return;

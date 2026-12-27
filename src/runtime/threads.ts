@@ -146,7 +146,13 @@ import {
 import { botTools, type Secrets, type Shell } from "./tools";
 import { BoardRepl, boardInstructions, boardModel } from "./board";
 import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
-import { newHook, type SavedWebhook } from "./webhook";
+import {
+  newHook,
+  makeWebhook,
+  changeWebhook,
+  viewWebhook,
+  type SavedWebhook,
+} from "./webhook";
 import type { Webhooks } from "./webhooks";
 import { imageTypes } from "./images";
 import { writeNew } from "./writeNew";
@@ -734,10 +740,7 @@ export class Threads {
       >;
       plugins: Pick<Plugins, "apps" | "forBots" | "ready" | "run" | "upload">;
       // Listens to the webhooks of the threads this server writes.
-      webhooks: Pick<
-        Webhooks,
-        "change" | "delete" | "listen" | "make" | "view"
-      >;
+      webhooks: Pick<Webhooks, "delete" | "listen">;
       // The user's Multiwork, when this computer is linked to it.
       multiwork: Pick<
         Multiwork,
@@ -902,7 +905,6 @@ export class Threads {
         "identity",
       ],
       voice: {
-        hears: () => options.voice?.hears() ?? false,
         say: async (text, signal) => {
           if (!options.voice) throw new Error("There is no speech model here.");
           return options.voice.say(text, this.bot().voice, signal);
@@ -2465,7 +2467,7 @@ export class Threads {
             thread.routines.flatMap((routine) => {
               const webhook = thread.webhooks[routine.id];
               return webhook && hooked(routine)
-                ? [[routine.id, this.options.webhooks.view(webhook)]]
+                ? [[routine.id, viewWebhook(webhook)]]
                 : [];
             }),
           ),
@@ -2831,11 +2833,7 @@ export class Threads {
         );
         if (!webhook || !routine || !hooked(routine))
           throw new Error("That routine no longer has a webhook.");
-        const changed = this.options.webhooks.change(
-          webhook,
-          command.sender,
-          command.secret,
-        );
+        const changed = changeWebhook(webhook, command.sender, command.secret);
         if (!changed) return null;
         thread.webhooks[command.routineId] = changed;
         await this.write(command.threadId, files.webhooks, thread.webhooks);
@@ -3227,8 +3225,7 @@ export class Threads {
     const hooked = hookedIds({ routines });
     const added = [...hooked].filter((id) => !thread.webhooks[id]);
     for (const id of added)
-      thread.webhooks[id] =
-        this.legacy?.hooks.get(id) ?? this.options.webhooks.make();
+      thread.webhooks[id] = this.legacy?.hooks.get(id) ?? makeWebhook();
     if (added.length)
       await this.write(threadId, files.webhooks, thread.webhooks);
     await this.write(threadId, files.routines, routines);

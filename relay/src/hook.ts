@@ -306,7 +306,6 @@ export class Hook extends DurableObject<Env> {
   async forget() {
     for (const socket of this.ctx.getWebSockets())
       socket.close(1000, "This webhook was deleted.");
-    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
 }

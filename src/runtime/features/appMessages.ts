@@ -1,3 +1,4 @@
+import { messageOf as reason } from "../fallback";
 import type { ToolSet } from "ai";
 
 import type { FeatureHost, Outgoing, Run, Sender, Sent } from "../features";
@@ -275,26 +276,22 @@ export const guessedShape = (tool: string): Shape | null =>
 const shapeOf = (tool: string) => shapes[tool] ?? guessedShape(tool);
 
 // The apps of the tools, whose names begin with them.
-const apps: [prefix: string, app: string, name: string][] = [
-  ["AGENT_MAIL", "agent_mail", "AgentMail"],
-  ["DISCORDBOT", "discordbot", "Discord"],
-  ["GMAIL", "gmail", "Gmail"],
-  ["MICROSOFT_TEAMS", "microsoft_teams", "Microsoft Teams"],
-  ["OUTLOOK", "outlook", "Outlook"],
-  ["SENDGRID", "sendgrid", "SendGrid"],
-  ["SLACKBOT", "slackbot", "Slack"],
-  ["SLACK", "slack", "Slack"],
-  ["WHATSAPP", "whatsapp", "WhatsApp"],
-  ["ZOHO_MAIL", "zoho_mail", "Zoho Mail"],
+const apps: [prefix: string, name: string][] = [
+  ["AGENT_MAIL", "AgentMail"],
+  ["DISCORDBOT", "Discord"],
+  ["MICROSOFT_TEAMS", "Microsoft Teams"],
+  ["SENDGRID", "SendGrid"],
+  ["SLACKBOT", "Slack"],
+  ["WHATSAPP", "WhatsApp"],
+  ["ZOHO_MAIL", "Zoho Mail"],
 ];
 const appOf = (tool: string) => {
   const known = apps.find(([prefix]) => tool.startsWith(`${prefix}_`));
-  if (known) return { app: known[1], name: known[2], prefix: known[0] };
-  const [first = tool] = tool.split("_");
+  const [prefix, name] = known ?? [tool.split("_", 1)[0]!];
   return {
-    app: first.toLowerCase(),
-    name: first[0] + first.slice(1).toLowerCase(),
-    prefix: first,
+    app: prefix.toLowerCase(),
+    name: name ?? prefix[0] + prefix.slice(1).toLowerCase(),
+    prefix,
   };
 };
 
@@ -597,8 +594,6 @@ const parsed = (value: unknown): unknown => {
     return undefined;
   }
 };
-const reason = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
 
 // The tool that runs the apps' tools, with the messages it would send taken
 // out for the user to review (`run.send`) and the rest run as they were. Once

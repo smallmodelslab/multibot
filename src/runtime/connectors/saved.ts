@@ -60,11 +60,13 @@ export const readEntries = (host: FeatureHost) =>
   host.shared.read<Entries>(file, {});
 
 // The connector by an id, or none when it is gone.
-export const readEntry = async (host: FeatureHost, id: string) => {
-  const entries = await readEntries(host);
+export const entryIn = (entries: Entries, id: string) => {
   const entry = Object.hasOwn(entries, id) ? entries[id] : undefined;
   return entry?.gone ? undefined : entry;
 };
+
+export const readEntry = async (host: FeatureHost, id: string) =>
+  entryIn(await readEntries(host), id);
 
 export const changeEntry = async (
   host: FeatureHost,

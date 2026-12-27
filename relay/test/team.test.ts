@@ -395,11 +395,10 @@ test("a routine's webhook wakes the chat that set it, after a restart too", asyn
       })
     ).status;
   assert.equal(await post(), 202);
-  for (const until = Date.now() + 10_000; Date.now() < until;) {
+  await settled(async () => {
     const now = await ben.chat(id);
-    if (now.messages.length > messages.length && !now.thread.working) break;
-    await new Promise((wait) => setTimeout(wait, 50));
-  }
+    return now.messages.length > messages.length && !now.thread.working;
+  });
   assert.match(texts(await ben.chat(id)).at(-1)!, /Version 2 is live/);
   assert.deepEqual((await cy.chat(id)).messages, []);
   // It is Ben's alone to test and delete.

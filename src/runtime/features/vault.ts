@@ -32,6 +32,8 @@ import {
   type FeatureHost,
   type Run,
 } from "../features";
+import { after } from "../../shared/attention";
+import { listed } from "../../shared/schedule";
 
 // The vault: logins, contact info and secrets the user saves, or types into a
 // card a thread shows, which threads use by name. What is in it goes straight
@@ -59,10 +61,6 @@ const all = <K extends Item["kind"]>(kept: Kept, kind: K) =>
 
 // Ids a model copies without a slip, as it would one of 36 characters.
 const newId = () => randomUUID().slice(0, 8);
-
-// Later than what it replaces, whatever the clocks of two servers say.
-const after = (was: Item | undefined) =>
-  Math.max(Date.now(), (was?.at ?? 0) + 1);
 
 // What there is only one of: a website's login for a username, and a secret
 // of a name.
@@ -130,7 +128,7 @@ const saveLogin = async (
     if (!password) throw new Error("Enter the password.");
     return {
       [saved]: {
-        at: after(was),
+        at: after(was?.at),
         hint: login.hint.trim() || (id ? "" : (before?.hint ?? "")),
         kind: "login",
         password,
@@ -159,7 +157,9 @@ const saveContact = async (
     throw new Error("Enter a name, an address, a phone number or an email.");
   await put(host, (kept) => {
     if (id) existing(kept, id, "contact");
-    return { [saved]: { ...contact, at: after(kept[saved]), kind: "contact" } };
+    return {
+      [saved]: { ...contact, at: after(kept[saved]?.at), kind: "contact" },
+    };
   });
   return saved;
 };
@@ -185,7 +185,7 @@ const saveSecret = async (
     if (!now) throw new Error("Enter the secret.");
     return {
       [saved]: {
-        at: after(was),
+        at: after(was?.at),
         description: description.trim(),
         kind: "secret",
         name,
@@ -331,10 +331,10 @@ const reason = (error: unknown) =>
 
 // ---- Tools ----
 
-const listed = (words: string[]) =>
-  words.length < 2
-    ? words.join("")
-    : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
+const fillable = (host: FeatureHost) =>
+  host.browser.state().connected ||
+  host.computer.screen() === "ready" ||
+  host.computer.others().length > 0;
 
 const matches = (search: string | undefined, ...texts: string[]) =>
   !search ||
@@ -534,8 +534,6 @@ const tabTools = (run: Run) => ({
         });
         return "The user is asked whether it goes in there. End your run: you are woken if they let it.";
       }
-      // A call paused by an earlier release may not have named a website.
-      if (!website) throw new Error(websiteNeeded);
       if (place.origin !== website)
         throw new Error(
           `The page moved. Its fields are at ${place.origin} now. Check the page and request a new fill for the correct website.`,
@@ -677,9 +675,7 @@ export const vault = defineFeature<VaultCommands>({
   prompt: ({ host }) =>
     [
       "Never ask the user to send a password, a one-time code or an API key in your conversation, and never type or print one yourself.",
-      host.browser.state().connected ||
-      host.computer.screen() === "ready" ||
-      host.computer.others().length
+      fillable(host)
         ? "To sign in or fill in a form, look in the vault with list_vault and fill with fill_from_vault; what isn't there, the user types into a form with ask_to_fill. Filled fields read as ••• to you: that is no error."
         : "",
       "For a key a command needs, use shell_with_secrets with one of the vault's secrets, or have the user save it with ask_for_secret.",
@@ -700,10 +696,7 @@ export const vault = defineFeature<VaultCommands>({
         }),
         execute: ({ search }) => listVault(host, search),
       }),
-      ...((host.browser.state().connected ||
-        host.computer.screen() === "ready" ||
-        host.computer.others().length > 0) &&
-        tabTools(run)),
+      ...(fillable(host) && tabTools(run)),
       ask_for_secret: tool({
         description:
           "Ask the user for an API key or another secret your commands need, with a card they type it into. It is saved in the vault and you are never shown it; use it with shell_with_secrets. End your run then: you are woken once they save it.",
@@ -923,7 +916,7 @@ export const vault = defineFeature<VaultCommands>({
     },
     remove: async ({ id }, { host }) => {
       await put(host, (kept): { [id: string]: Item } =>
-        kept[id] ? { [id]: { at: after(kept[id]), kind: "removed" } } : {},
+        kept[id] ? { [id]: { at: after(kept[id].at), kind: "removed" } } : {},
       );
       return null;
     },

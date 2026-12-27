@@ -57,7 +57,7 @@ export const localDisk: Disk = {
   entries: (path) => readdir(path, { withFileTypes: true }),
   lstat,
   mkdir,
-  readFile: (path, options) => readFile(path, options),
+  readFile,
   readPart: async (path, from, to) => {
     const file = await open(path, "r");
     try {
@@ -75,5 +75,5 @@ export const localDisk: Disk = {
   rmdir,
   unseal,
   writeFile,
-  writeSealed: (path, value) => writeSealed(path, value),
+  writeSealed,
 };

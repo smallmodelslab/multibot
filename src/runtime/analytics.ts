@@ -17,7 +17,7 @@ import { channel, RELEASE, VERSION } from "./release";
 
 type Properties = Record<string, string | boolean>;
 
-const os =
+export const osName =
   { darwin: "macOS", linux: "Linux", win32: "Windows" }[
     process.platform as string
   ] ?? process.platform;
@@ -72,7 +72,7 @@ const properties = (extra?: Properties) => ({
   // Error tracking breaks issues down by the standard `$app_version`.
   $app_version: VERSION,
   channel,
-  $os: os,
+  $os: osName,
   $process_person_profile: false,
   ...(flags && { flags }),
   ...extra,
@@ -132,13 +132,8 @@ export const setFlags = (next: string[]) => {
   if (opened) capture("app opened");
 };
 
-// An action the user took, by name, and whether it worked: it threw, or
-// gave what `failed` takes for a failure.
-export const tracked = async <T>(
-  action: string,
-  run: () => T | Promise<T>,
-  failed: (result: T) => boolean = () => false,
-) => {
+// Whether an action the user took completed or threw.
+export const tracked = async <T>(action: string, run: () => T | Promise<T>) => {
   let result: T;
   try {
     result = await run();
@@ -147,6 +142,6 @@ export const tracked = async <T>(
     captureError("action", `${action} failed.`, error, { action });
     throw error;
   }
-  capture("action completed", { action, succeeded: !failed(result) });
+  capture("action completed", { action, succeeded: true });
   return result;
 };

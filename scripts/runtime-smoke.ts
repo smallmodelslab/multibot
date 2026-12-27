@@ -39,28 +39,26 @@ for (const version of [first, second]) {
 
 // The catalog the update comes from, and a model server the credential is
 // kept for, on a free port: two runs may share a computer.
-const served = new Map<string, Buffer>();
+let served: { bytes: Buffer; name: string } | null = null;
 const catalog = Bun.serve({
   fetch: (request) => {
     const path = new URL(request.url).pathname;
     if (path.startsWith("/multibots-runtime/channels/")) {
-      const bytes = served.get("archive");
-      const name = served.get("name")?.toString();
-      return bytes && name
-        ? Response.json({
-            assets: [
-              {
-                name,
-                sha256: createHash("sha256").update(bytes).digest("hex"),
-                size: bytes.length,
-                url: new URL(`/files/${name}`, request.url).href,
-              },
-            ],
-            version: second,
-          })
-        : new Response("none", { status: 404 });
+      if (!served) return new Response("none", { status: 404 });
+      const { bytes, name } = served;
+      return Response.json({
+        assets: [
+          {
+            name,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+            size: bytes.length,
+            url: new URL(`/files/${name}`, request.url).href,
+          },
+        ],
+        version: second,
+      });
     }
-    if (path.startsWith("/files/")) return new Response(served.get("archive"));
+    if (path.startsWith("/files/")) return new Response(served?.bytes);
     if (path === "/v1/models")
       return Response.json({ data: [{ id: "smoke", object: "model" }] });
     return new Response("none", { status: 404 });
@@ -119,18 +117,13 @@ const run = async () => {
 };
 
 // The processes `run` started: `serve`, not the console Windows gives it.
-const children = async (pid: number) =>
-  process.platform === "win32"
-    ? (
-        await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name='multibots.exe'").ProcessId`}`.text()
-      )
-        .split(/\s+/)
-        .filter(Boolean)
-        .map(Number)
-    : (await $`pgrep -P ${pid}`.nothrow().text())
-        .split(/\s+/)
-        .filter(Boolean)
-        .map(Number);
+const children = async (pid: number) => {
+  const output =
+    process.platform === "win32"
+      ? await $`powershell.exe -NoProfile -Command ${`(Get-CimInstance Win32_Process -Filter "ParentProcessId=${pid} AND Name='multibots.exe'").ProcessId`}`.text()
+      : await $`pgrep -P ${pid}`.nothrow().text();
+  return output.split(/\s+/).filter(Boolean).map(Number);
+};
 
 const sealedOnDisk = async () => {
   const saved = await readFile(join(dataFolder(), "own-models.json"));
@@ -153,7 +146,7 @@ try {
   await mkdir(join(work, "my downloads"));
   await cp(archives[first]!, downloaded);
   const unpacked = join(work, "unpacked");
-  await unpackRelease(downloaded, unpacked, first!);
+  await unpackRelease(downloaded, unpacked, first);
   const executable =
     process.platform === "win32" ? "multibots.exe" : "multibots";
   console.log(
@@ -291,8 +284,10 @@ try {
   }
 
   step(`Update to ${second} from the catalog`);
-  served.set("archive", await readFile(archives[second]!));
-  served.set("name", Buffer.from(archives[second]!.split(/[\\/]/).pop()!));
+  served = {
+    bytes: await readFile(archives[second]!),
+    name: archives[second]!.split(/[\\/]/).pop()!,
+  };
   const updated = (await connection.call("update")) as { latest: string };
   if (updated.latest !== second) fail(`The update found ${updated.latest}.`);
   connection.close();

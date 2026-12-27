@@ -3,16 +3,7 @@ import { isSender } from "@wrkrsh/webhooks";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
-import {
-  answer,
-  bearer,
-  bodyLimit,
-  cloudOf,
-  invitesIn,
-  json,
-  readBody,
-  sha256,
-} from "./http";
+import { answer, cloudOf, invitesIn, json, readBody, refused } from "./http";
 import { mail } from "./mail";
 import { answerPage } from "./pages";
 import { teamRequest } from "./team";
@@ -89,7 +80,7 @@ const turnOn = async (request: Request, env: Env) => {
   const from = request.headers.get("cf-connecting-ip") ?? "";
   if (!(await env.COMPUTERS.limit({ key: from })).success)
     return json(429, { error: "Too many tries. Wait a minute." });
-  const body = await readBody(request, bodyLimit);
+  const body = await readBody(request);
   let asked: Partial<Record<keyof Asked, unknown>> = {};
   try {
     asked = Object(JSON.parse(body ?? "")) as typeof asked;
@@ -108,7 +99,7 @@ const turnOn = async (request: Request, env: Env) => {
     return json(400, { error: "Check your invite code and API key." });
   if (!env.CLOUD_KEY || !invitesIn(env.CLOUD_INVITES).includes(invite.trim()))
     return json(403, { error: "That invite code isn't valid." });
-  const id = await cloudOf(invite.trim());
+  const id = cloudOf(invite.trim());
   const address = `${new URL(request.url).host}/cloud/${id}`;
   const { error } = await env.CLOUDS.getByName(id).turnOn(
     { address, id },
@@ -116,22 +107,6 @@ const turnOn = async (request: Request, env: Env) => {
     alone === true,
   );
   return error ? json(400, { error }) : json(200, { address });
-};
-
-// Whether a request shows the secret a webhook's or a page's id is of.
-const holds = async (request: Request, id: string) => {
-  const secret = bearer(request);
-  return Boolean(secret && (await sha256(secret)).slice(0, 32) === id);
-};
-
-// Why a request for what `id` names is not its owner's to make, or null: it
-// carries the secret the id comes from, and not too often from one address.
-const refused = async (request: Request, env: Env, id: string) => {
-  if (!(await holds(request, id))) return answer(401);
-  const from = request.headers.get("cf-connecting-ip") ?? "";
-  return (await env.COMPUTERS.limit({ key: from })).success
-    ? null
-    : answer(429);
 };
 
 const shared = async (request: Request, env: Env, id: string) => {
@@ -171,15 +146,7 @@ export default {
     }
     const [, page, view] =
       /^\/page\/([0-9a-f]{32})(\/view)?$/.exec(pathname) ?? [];
-    if (page)
-      return answerPage(
-        request,
-        env,
-        page,
-        Boolean(view),
-        await holds(request, page),
-        (limit) => readBody(request, limit),
-      );
+    if (page) return answerPage(request, env, page, Boolean(view));
     if (pathname === "/join" || /^\/team(\/|$)/.test(pathname))
       return teamRequest(request, env);
     const template = /^\/templates\/([0-9a-f]{32})$/.exec(pathname)?.[1];
@@ -189,7 +156,7 @@ export default {
     const hook = env.HOOKS.getByName(id);
     if (request.method === "POST") {
       if (!(await env.POSTS.limit({ key: id })).success) return answer(429);
-      const body = await readBody(request, bodyLimit);
+      const body = await readBody(request);
       if (body === null) return answer(413);
       const { status, text } = await hook.post([...request.headers], body);
       return answer(status, text);

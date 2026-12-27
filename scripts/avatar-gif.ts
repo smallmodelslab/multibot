@@ -17,33 +17,29 @@ const { values } = parseArgs({
     out: { type: "string", default: "bot.gif" },
   },
 });
-try {
-  if (!motions.includes(values.motion as Motion))
-    throw new Error(
-      `Unknown motion ${values.motion}; choose ${motions.join(", ")}.`,
-    );
-  const appearance = {
-    hue: Number(values.hue),
-    ...accessoriesSchema.parse({ hat: values.hat, glasses: values.glasses }),
-  };
-  const bytes = await encodeAvatarGif(
-    appearance,
-    async (svg, size) =>
-      new Resvg(svg, {
-        fitTo: { mode: "width", value: size },
-        font: { loadSystemFonts: false },
-      }).render().pixels,
-    {
-      size: Number(values.size),
-      fps: Number(values.fps),
-      motion: values.motion as Motion,
-    },
+
+if (!motions.includes(values.motion as Motion))
+  throw new Error(
+    `Unknown motion ${values.motion}; choose ${motions.join(", ")}.`,
   );
-  const path = resolve(values.out!);
-  await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, bytes);
-  console.log(`Saved ${path} (${bytes.length} bytes, six-second loop).`);
-} catch (error) {
-  console.error("Avatar GIF generation failed:", error);
-  process.exitCode = 1;
-}
+const appearance = {
+  hue: Number(values.hue),
+  ...accessoriesSchema.parse({ hat: values.hat, glasses: values.glasses }),
+};
+const bytes = await encodeAvatarGif(
+  appearance,
+  async (svg, size) =>
+    new Resvg(svg, {
+      fitTo: { mode: "width", value: size },
+      font: { loadSystemFonts: false },
+    }).render().pixels,
+  {
+    size: Number(values.size),
+    fps: Number(values.fps),
+    motion: values.motion as Motion,
+  },
+);
+const path = resolve(values.out);
+await mkdir(dirname(path), { recursive: true });
+await writeFile(path, bytes);
+console.log(`Saved ${path} (${bytes.length} bytes, six-second loop).`);

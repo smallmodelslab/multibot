@@ -1,5 +1,5 @@
 import { tool } from "ai";
-import { extname, join, normalize, sep } from "node:path";
+import { join, normalize, sep } from "node:path";
 import { z } from "zod";
 
 import {
@@ -16,6 +16,7 @@ import {
   type FeatureHost,
   type Run,
 } from "../features";
+import { writeNew } from "../writeNew";
 import {
   addressOf,
   attached,
@@ -85,29 +86,6 @@ const line = (mail: Mail) => ({
   to: mail.sent ? [...mail.to, ...mail.bcc] : mail.named,
   unauthenticated: !mail.authenticated || undefined,
 });
-
-// Puts a file in the folder under a name that is free there, and settles with
-// it.
-const put = async (
-  host: FeatureHost,
-  folder: string,
-  name: string,
-  data: Buffer,
-) => {
-  const type = extname(name);
-  for (let n = 1; ; n++) {
-    const made =
-      n === 1
-        ? name
-        : `${name.slice(0, name.length - type.length)} ${n}${type}`;
-    try {
-      await host.disk.writeFile(join(folder, made), data, { flag: "wx" });
-      return made;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    }
-  }
-};
 
 const inFolder = (folder: string, path: string) => {
   const inside = normalize(path);
@@ -240,7 +218,9 @@ const mailTools = (run: Run, address: string) => ({
         const folder = join(run.folder, "email");
         await run.host.disk.mkdir(folder, { recursive: true });
         for (const { data, name } of attached(await parsed(run.host, mail)))
-          saved.push(`email/${await put(run.host, folder, name, data)}`);
+          saved.push(
+            `email/${await writeNew(run.host.disk, folder, name, data)}`,
+          );
       }
       return {
         at: new Date(mail.at).toISOString(),
@@ -369,11 +349,32 @@ const mailTools = (run: Run, address: string) => ({
 });
 
 // Whose mail starts a routine.
-type MailSpec = {
-  from: string[];
-  alias?: string;
-  unauthenticated?: boolean;
-};
+const mailSpec = z.object({
+  from: z
+    .array(
+      z
+        .string()
+        .trim()
+        .toLowerCase()
+        .regex(
+          /^(?:\*|[^\s@*]+)@[^\s@*]+\.[^\s@*]+$/,
+          "An address, or *@ and a domain.",
+        ),
+    )
+    .max(50)
+    .describe(
+      "The senders that start it, as addresses or whole domains, such as *@example.com; none for anyone, which only the user may ask for.",
+    ),
+  alias: anAlias
+    .optional()
+    .describe("Only mail to this alias, what follows the plus."),
+  unauthenticated: z
+    .boolean()
+    .optional()
+    .describe(
+      "Also mail whose sender isn't proven to be who it says. Only when the user asks for it.",
+    ),
+});
 
 export const email = defineFeature<EmailCommands>({
   // Reading mail, and asking the user on a card to claim an address. What
@@ -498,7 +499,7 @@ export const email = defineFeature<EmailCommands>({
       }),
   },
   triggers: {
-    email: defineTrigger<MailSpec>({
+    email: defineTrigger<z.infer<typeof mailSpec>>({
       about:
         "Mail comes to your email address. Its fields: from, name, to, cc, named (which of your aliases it came to), subject, text, files (names), authenticated, id (for read_email).",
       check: async (_spec, { host }) => {
@@ -507,32 +508,7 @@ export const email = defineFeature<EmailCommands>({
             "You have no email address yet: claim one with the user first.",
           );
       },
-      input: z.object({
-        from: z
-          .array(
-            z
-              .string()
-              .trim()
-              .toLowerCase()
-              .regex(
-                /^(?:\*|[^\s@*]+)@[^\s@*]+\.[^\s@*]+$/,
-                "An address, or *@ and a domain.",
-              ),
-          )
-          .max(50)
-          .describe(
-            "The senders that start it, as addresses or whole domains, such as *@example.com; none for anyone, which only the user may ask for.",
-          ),
-        alias: anAlias
-          .optional()
-          .describe("Only mail to this alias, what follows the plus."),
-        unauthenticated: z
-          .boolean()
-          .optional()
-          .describe(
-            "Also mail whose sender isn't proven to be who it says. Only when the user asks for it.",
-          ),
-      }),
+      input: mailSpec,
       matches: ({ alias, from, unauthenticated }, { items }) =>
         items.some((item) => {
           const sender = String(item.from);

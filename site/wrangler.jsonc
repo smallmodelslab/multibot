@@ -1,5 +1,4 @@
-// multibots.ca, built by `bun run site:build` and deployed by
-// `bun run site:deploy` (worker.ts).
+// From site/, run `bun run build` then `bun run deploy` for multibots.ca.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "openbots-site",

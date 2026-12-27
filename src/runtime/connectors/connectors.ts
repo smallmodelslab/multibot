@@ -10,6 +10,7 @@ import type { FeatureHost, Outgoing } from "../features";
 import { logError } from "../log";
 import { addressOf, beginSignIn, revoke, type Begun } from "../oauth";
 import { MaybeSent } from "../plugins";
+import { messageOf } from "../fallback";
 import { catalog, inCatalog } from "./catalog";
 import { appHelp, inputOf, methodHelp } from "./help";
 import { messageIn } from "./messages";
@@ -27,6 +28,7 @@ import {
   changeSecret,
   known,
   readEntries,
+  entryIn,
   readEntry,
   readSecret,
   type Address,
@@ -55,9 +57,6 @@ export type Went =
   | { error: string; maybe: boolean }
   | { result: CallToolResult };
 
-const messageOf = (error: unknown) =>
-  error instanceof Error ? error.message : String(error);
-
 // What an app's tools are to a thread: those that run code as the wrkrsh
 // products' REPLs do (packages/repl-rust), and the rest, its methods.
 const isCode = ({ inputSchema, name }: Tool) =>
@@ -71,6 +70,15 @@ const methodsOf = (id: string, tools: Tool[]) => {
   return tools.filter(
     (tool) => tool.name !== code && tool.name !== resets && !hides?.(tool),
   );
+};
+
+const methodOf = (id: string, tools: Tool[], method: string) => {
+  const names = tools.map((tool) => tool.name);
+  const named = toolNamed(id, names, method);
+  const tool = tools.find((each) => each.name === named);
+  if (!tool)
+    throw new Error(`${id} has no ${method}. help(${id}) lists what it has.`);
+  return { names, tool };
 };
 
 // One being signed in to from here.
@@ -127,10 +135,7 @@ export class Connectors {
           : (entry?.status ?? "notConnected"),
       };
     };
-    const there = (id: string) =>
-      Object.hasOwn(entries, id) && !entries[id]!.gone
-        ? entries[id]
-        : undefined;
+    const there = (id: string) => entryIn(entries, id);
     const added = await Promise.all(
       Object.keys(entries)
         .filter((id) => !inCatalog(id) && there(id))
@@ -225,7 +230,7 @@ export class Connectors {
       (each) =>
         this.signingIn.has(each) ||
         inCatalog(each) !== undefined ||
-        (Object.hasOwn(entries, each) && !entries[each]!.gone),
+        entryIn(entries, each) !== undefined,
     );
     this.names.set(id, name);
     if (connector.type === "command")
@@ -522,17 +527,7 @@ export class Connectors {
       connection = undefined;
       connection = await this.open(id, name, entry);
       const tools = methodsOf(id, connection.tools);
-      const named = toolNamed(
-        id,
-        tools.map((tool) => tool.name),
-        method,
-      );
-      const tool = tools.find((each) => each.name === named);
-      if (!tool)
-        throw new Error(
-          `${id} has no ${method}. help(${id}) lists what it has.`,
-        );
-      return act(connection, tool);
+      return act(connection, methodOf(id, tools, method).tool);
     };
     try {
       return await once();
@@ -618,13 +613,9 @@ export class Connectors {
       ]
         .filter(Boolean)
         .join("\n\n");
-    const names = tools.map((tool) => tool.name);
-    const named = toolNamed(id, names, method);
-    const tool = tools.find((each) => each.name === named);
-    if (!tool)
-      throw new Error(`${id} has no ${method}. help(${id}) lists what it has.`);
+    const { names, tool } = methodOf(id, tools, method);
     const [called] = [...methodNames(id, names)].find(
-      ([, each]) => each === named,
+      ([, each]) => each === tool.name,
     )!;
     return methodHelp(id, called, tool);
   }

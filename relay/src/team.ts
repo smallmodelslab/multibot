@@ -29,7 +29,7 @@ import { beat, codeLength, goneStatus, urlOf } from "../../src/shared/peer";
 import { storedDisk } from "./disk";
 import type { Env } from "./env";
 import { home, hookListener, hosted, largest, requestLimit } from "./hosted";
-import { json, messageOf, readBody, signed } from "./http";
+import { invitesIn, json, messageOf, readBody, signed } from "./http";
 import { approve, lessons } from "./lessons";
 import { endSandbox, ownSandboxes, sandboxShell } from "./shell";
 
@@ -123,11 +123,9 @@ const checked = <T>(type: z.ZodType<T>, given: unknown): T => {
   if (!error) return data;
   const [issue] = error.issues;
   throw new Error(
-    issue?.code === "too_big" || issue?.code === "too_small"
+    issue && ["too_big", "too_small", "invalid_format"].includes(issue.code)
       ? issue.message
-      : issue?.code === "invalid_format"
-        ? issue.message
-        : "A team bot can't take that. Update Multibot.",
+      : "A team bot can't take that. Update Multibot.",
   );
 };
 
@@ -393,11 +391,7 @@ export class Team extends DurableObject<Env> {
       peers: { call: none, handOn: none, servers: () => [] },
       replica,
     });
-    return {
-      threads,
-      replica,
-      route: (command: Command) => route(command),
-    };
+    return { threads, replica, route };
   }
 
   // Keeps what the bot was taught, and shows its owner.
@@ -453,9 +447,6 @@ export class Team extends DurableObject<Env> {
     if (person.chat && this.ctx.getWebSockets(person.id).length)
       this.tell(person, { view: this.asSeen(person) });
   }
-  private tellAll() {
-    for (const person of this.kept?.people ?? []) this.tellView(person);
-  }
   private chatChanged(
     chat: string,
     extra?: { whiteboard?: true; boardText?: string },
@@ -493,7 +484,7 @@ export class Team extends DurableObject<Env> {
       answer: async (change, _, kept) => {
         Object.assign(kept.bot, change);
         await this.save();
-        this.tellAll();
+        for (const person of this.kept?.people ?? []) this.tellView(person);
         return null;
       },
       takes: bot.partial(),
@@ -611,7 +602,6 @@ export class Team extends DurableObject<Env> {
     for (const webhook of webhooks) this.hooks.webhooks.delete("", webhook);
     this.kept = null;
     this.server = null;
-    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     this.hangUp();
     return null;
@@ -871,8 +861,7 @@ const make = async (request: Request, env: Env, host: string) => {
     newTeam,
     JSON.parse((await readBody(request)) ?? "null"),
   );
-  const invited = (env.CLOUD_INVITES ?? "").split(/[\s,]+/).filter(Boolean);
-  if (!env.CLOUD_KEY || !invited.includes(invite))
+  if (!env.CLOUD_KEY || !invitesIn(env.CLOUD_INVITES).includes(invite))
     throw new Error("That invite code isn't valid.");
   await checkKey(asked.key, env.ANTHROPIC_URL);
   return env.TEAMS.getByName(asked.team).make(host, asked);

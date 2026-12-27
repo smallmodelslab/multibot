@@ -76,31 +76,19 @@ const main = async () => {
       // An installed release keeps the runtime going under the login
       // service, across its updates; one from source is the runtime.
       if (await installed()) return supervise(log);
-      const started = await serveHere(selfCommand());
-      if (!started) {
-        console.log("Multibot's runtime is already running.");
-        process.exit(0);
-      }
-      console.log(`Multibot's runtime ${VERSION} is running.`);
-      return;
+      return serveHere(selfCommand());
     }
     case "serve": {
       const release = await installed();
       // A release on probation that does not come up gives way to the one
       // that last did.
       const from = release ? await fallback() : undefined;
-      let started;
       try {
-        started = await serveHere(release ? [command()] : selfCommand());
+        await serveHere(release ? [command()] : selfCommand());
       } catch (error) {
         if (from) await back(from);
         throw error;
       }
-      if (!started) {
-        console.log("Multibot's runtime is already running.");
-        process.exit(0);
-      }
-      console.log(`Multibot's runtime ${VERSION} is running.`);
       if (release)
         await settle().catch((error: unknown) =>
           console.error(
@@ -259,8 +247,12 @@ const serveHere = async (again: string[]) => {
   const { serve } = await import("./server");
   try {
     const started = await serve(again);
-    if (started) await startedOk(dataFolder());
-    return started;
+    if (!started) {
+      console.log("Multibot's runtime is already running.");
+      process.exit(0);
+    }
+    await startedOk(dataFolder());
+    console.log(`Multibot's runtime ${VERSION} is running.`);
   } catch (error) {
     await startFailed(dataFolder(), error).catch(() => {});
     throw error;

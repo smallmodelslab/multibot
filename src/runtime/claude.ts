@@ -18,6 +18,7 @@ import { streamed } from "./streamed";
 // run on in Multibot Cloud. Fetch only.
 
 const modelId = "claude-opus-5-5";
+export const claudeModelName = "Claude Opus 5.5";
 const name = "Claude";
 
 // Whether Anthropic takes a key for the threads' model, and why not.
@@ -32,7 +33,7 @@ export const checkKey = async (key: string, baseUrl: string) => {
     answer.status === 401 || answer.status === 403
       ? "Anthropic doesn't take that API key."
       : answer.status === 404
-        ? "That API key can't use Claude Opus 5.5."
+        ? `That API key can't use ${claudeModelName}.`
         : `Anthropic answered ${answer.status}. Try again.`,
   );
 };
@@ -177,7 +178,7 @@ export const claudeModel = (
 ): CallableModel => {
   const anthropic = createAnthropic({ apiKey: key, baseURL: baseUrl });
   return {
-    about: `Claude Opus 5.5, on ${whose} Anthropic API key`,
+    about: `${claudeModelName}, on ${whose} Anthropic API key`,
     contextWindow: 1_000_000,
     keep: portable,
     model: wrapLanguageModel({

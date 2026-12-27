@@ -11,7 +11,7 @@ export type Fallback = {
   model: () => CallableModel | Promise<CallableModel>;
 };
 
-const messageOf = (error: unknown) =>
+export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
 // What `call` gives for the first of `models` it works with, in order.
@@ -157,21 +157,19 @@ export const fallback = async (
       name,
     };
   });
-  let lead: CallableModel | undefined;
-  const failures: string[] = [];
-  let missing: unknown;
-  while (!lead && had.length) {
-    const entry = had[0]!;
-    try {
-      lead = await entry.get();
-    } catch (error) {
-      if (signal.aborted || models.length === 1) throw error;
-      missing = error;
-      failures.push(`${entry.name}: ${messageOf(error)}`);
-      had.shift();
-    }
-  }
-  if (!lead) throw failures.length ? new Error(failures.join("\n")) : missing;
+  const lead = await inOrder(
+    [...had],
+    ({ name }) => name,
+    async ({ get }) => {
+      try {
+        return await get();
+      } catch (error) {
+        had.shift();
+        throw error;
+      }
+    },
+    () => signal.aborted,
+  );
   if (had.length === 1) return lead;
   const { contextWindow } = lead;
   const keeps = new Set<NonNullable<CallableModel["keep"]>>(
