@@ -232,10 +232,10 @@ const files = {
   whiteboard: "whiteboard.json",
 } as const;
 
-// Keep small deletion records through a long spell offline. Online-only
-// boards use the shared package's much shorter undo window.
+// A server can be away indefinitely. After a day keep just the deletion
+// marker, without the image, stroke or document it used to describe.
 const mergeBoard = (stored: BoardElement[], changed: BoardElement[]) =>
-  mergeElements(stored, changed, Date.now(), 90 * 24 * 60 * 60_000);
+  mergeElements(stored, changed, Date.now(), Infinity);
 
 type Record = RunState &
   Conversation & {
@@ -262,7 +262,7 @@ type Record = RunState &
 
 // A conversation two servers wrote apart: the newer, with the messages only
 // the older has that neither deleted, each where it came, and what became of
-// a draft or a card since on the older, whose message is otherwise the
+// an edit, draft or card since on the older, whose message is otherwise the
 // newer's; null when the newer has it all.
 export const mergeConversations = (older: string, newer: string) => {
   const a = conversationOf(JSON.parse(older));
@@ -272,10 +272,13 @@ export const mergeConversations = (older: string, newer: string) => {
   const missing = a.messages.filter(({ id }) => !kept.has(id) && !gone.has(id));
   const deletedToo = a.deleted.filter((id) => !b.deleted.includes(id));
   const dropped = b.messages.filter(({ id }) => gone.has(id));
-  // A draft or a card decided on the older only.
+  // Changes to a shared message, independent of when each conversation
+  // last gained a new message. Old edits have only the boolean.
   const before = new Map(
     a.messages.flatMap((message): [string, Message][] =>
-      message.draft || message.cards ? [[message.id, message]] : [],
+      message.edited || message.draft || message.cards
+        ? [[message.id, message]]
+        : [],
     ),
   );
   let changed = false;
@@ -285,6 +288,16 @@ export const mergeConversations = (older: string, newer: string) => {
       const was = before.get(message.id);
       if (!was) return message;
       let merged = message;
+      if (
+        was.edited &&
+        (!message.edited || (was.editedAt ?? 0) > (message.editedAt ?? 0))
+      )
+        merged = {
+          ...merged,
+          text: was.text,
+          edited: true,
+          editedAt: was.editedAt,
+        };
       if (was.draft && furtherDraft(was.draft, message.draft))
         merged = withDraft(merged, was.draft);
       const cards = message.cards?.map((card) => {
@@ -641,6 +654,7 @@ export class Threads {
   // Each thread's routine saves, one at a time, apart from its changes, as a
   // run's tools save routines too.
   private readonly routineSaves = new Map<string, Promise<unknown>>();
+  private legacy?: { path: string; hooks: Map<string, SavedWebhook> };
   // This server is stopping: no run starts or goes on, and what one was
   // reading stays saved for the next server.
   private closed = false;
@@ -1239,6 +1253,7 @@ export class Threads {
     this.sendMail();
     this.sendDrafts();
     if (!this.started || this.closed) return;
+    if (this.legacy) this.later(sharedId, () => this.adoptArrivals());
     this.restoreMain();
     for (const [threadId, thread] of this.threads) {
       this.checkEvents(threadId, thread);
@@ -1926,6 +1941,19 @@ export class Threads {
       id && servers.some((each) => each.id === id) ? id : null;
     const held = online(thread?.held);
     if (held) return held;
+    // A former bot can have an answer waiting in its own thread. Let a
+    // linked writer deliver it, even if the run finished on another
+    // computer. Placement still honours the user's choice of where to run.
+    if (
+      thread &&
+      Object.values(thread.wakes).some(({ mail }) => mail !== null)
+    ) {
+      const sender = picked(
+        threadId,
+        servers.filter(({ can }) => can.includes(linkedName)),
+      );
+      if (sender) return sender;
+    }
     const pin = online(thread?.saved.runsOn?.id);
     if (pin) return pin;
     const linked = servers.filter((server) => this.links(threadId, server));
@@ -2533,6 +2561,7 @@ export class Threads {
           (message) => ({
             ...message,
             edited: true,
+            editedAt: Math.max(Date.now(), (message.editedAt ?? 0) + 1),
             text,
           }),
         );
@@ -3150,7 +3179,9 @@ export class Threads {
     const { routines } = thread;
     const hooked = hookedIds({ routines });
     const added = [...hooked].filter((id) => !thread.webhooks[id]);
-    for (const id of added) thread.webhooks[id] = this.options.webhooks.make();
+    for (const id of added)
+      thread.webhooks[id] =
+        this.legacy?.hooks.get(id) ?? this.options.webhooks.make();
     if (added.length)
       await this.write(threadId, files.webhooks, thread.webhooks);
     await this.write(threadId, files.routines, routines);
@@ -3186,20 +3217,54 @@ export class Threads {
     );
   }
 
-  // Webhooks released versions kept for the whole computer, by routine, kept
-  // with their threads now, as they were, so their URLs stay.
-  async adopt(webhooks: { [routineId: string]: SavedWebhook }) {
+  // Released versions kept webhooks for the whole computer. A routine
+  // may only arrive after another computer comes back online.
+  async adopt(path: string) {
+    const saved = await this.options.disk
+      .readSealed<Record["webhooks"]>(path)
+      .catch(() => null);
+    if (!saved) return;
+    this.legacy = { path, hooks: new Map(Object.entries(saved)) };
+    await this.adoptArrivals();
+  }
+
+  private async adoptArrivals() {
+    const legacy = this.legacy;
+    if (!legacy || !this.options.replica.caughtUp()) return;
+    const left = new Map(legacy.hooks);
     for (const [threadId, thread] of this.threads) {
-      const adopted = thread.routines.filter(
-        (routine) =>
-          hooked(routine) &&
-          webhooks[routine.id] &&
-          !thread.webhooks[routine.id],
-      );
-      if (!adopted.length) continue;
-      for (const { id } of adopted) thread.webhooks[id] = webhooks[id]!;
-      await this.write(threadId, files.webhooks, thread.webhooks);
+      const ids = [...hookedIds(thread)].filter((id) => left.has(id));
+      if (!ids.length) continue;
+      // Check again in the replica's write queue. Other computers may
+      // have sent a newer secret for this same routine.
+      await this.options.replica.write(threadId, files.webhooks, () => {
+        if (
+          this.threads.get(threadId) !== thread ||
+          !this.options.replica.caughtUp()
+        )
+          return;
+        const hooked = hookedIds(thread);
+        const added: Record["webhooks"] = {};
+        for (const id of ids) {
+          if (!hooked.has(id)) continue;
+          left.delete(id);
+          if (!thread.webhooks[id]) added[id] = legacy.hooks.get(id)!;
+        }
+        if (!Object.keys(added).length) return;
+        return {
+          data: { ...thread.webhooks, ...added },
+          kept: () => Object.assign(thread.webhooks, added),
+        };
+      });
     }
+    if (left.size && left.size === legacy.hooks.size) return;
+    if (left.size)
+      await this.options.disk.writeSealed(
+        legacy.path,
+        Object.fromEntries(left),
+      );
+    else await this.options.disk.rm(legacy.path, { force: true });
+    this.legacy = left.size ? { path: legacy.path, hooks: left } : undefined;
     this.listen();
   }
 
@@ -3832,9 +3897,9 @@ export class Threads {
     }
     // Not to a server copies of the bot wait to reach, which would not
     // hear it holds it.
-    const servers = this.options
-      .servers()
-      .filter(({ id }) => !this.options.replica.behindOn(id, threadId));
+    const servers = this.runners(thread).filter(
+      ({ id }) => !this.options.replica.behindOn(id, threadId),
+    );
     const pin = thread.saved.runsOn?.id;
     const ready = servers.filter((server) => server.ready);
     const asked = this.askedOn(thread);
@@ -3955,6 +4020,22 @@ export class Threads {
     thread.call?.close();
   }
 
+  // A wake needs the user's Multiwork tools as well as a model. Leave it
+  // in the inbox when no such server is ready, including after a restart.
+  private runners(thread: Record) {
+    const servers = this.options.servers();
+    const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
+    if (!next?.startsWith(multiworkWake)) return servers;
+    const wake = thread.wakes[next.slice(multiworkWake.length)];
+    return servers.filter(
+      ({ id, ready, can }) =>
+        ready &&
+        (id === this.options.hostId
+          ? wake && this.options.multiwork.answers(wake.account)
+          : can.includes(linkedName)),
+    );
+  }
+
   // Where the bot's next run belongs: here while this server has a model
   // to run it on, a voice chat holds it here, or no other server has one;
   // there, given to one, when another that copies of the bot reach has;
@@ -3962,14 +4043,13 @@ export class Threads {
   // what they missed of it, or while one is awaited. One the user has run on a
   // server runs only there, waiting while it is offline.
   private placement(threadId: string, thread: Record) {
-    const servers = this.options.servers();
+    const servers = this.runners(thread);
+    if (!servers.length) return "later";
     const pin = thread.saved.runsOn?.id;
     if (pin && !thread.call) {
+      if (!servers.some(({ id }) => id === pin)) return "later";
       if (pin === this.options.hostId) return "here";
-      return servers.some(({ id }) => id === pin) &&
-        !this.options.replica.behindOn(pin, threadId)
-        ? "there"
-        : "later";
+      return !this.options.replica.behindOn(pin, threadId) ? "there" : "later";
     }
     const ready = servers.filter(
       ({ id, ready }) => ready && id !== this.options.hostId,

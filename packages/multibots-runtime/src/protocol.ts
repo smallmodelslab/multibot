@@ -261,6 +261,8 @@ export type Message = {
   reactions?: string[];
   // The user changed what it says since sending it.
   edited?: boolean;
+  // A later append to the conversation need not include this edit yet.
+  editedAt?: number;
   // A text the bot wrote for the user to send, shown as a card with Send and
   // Don't send (`draft.decide`). `text` says the same in plain words, for a
   // GUI that doesn't know it.

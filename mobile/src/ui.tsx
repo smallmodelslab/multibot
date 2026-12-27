@@ -2,6 +2,7 @@ import { GlassView, isLiquidGlassAvailable } from "expo-glass-effect";
 import { Image } from "expo-image";
 import type { ReactNode } from "react";
 import {
+  Alert,
   PlatformColor,
   Pressable,
   Text,
@@ -71,19 +72,27 @@ export const Glass = ({
 
 // A round glass button with a symbol, as the system's bars have them.
 export const GlassButton = ({
+  hold,
   icon,
   label,
   onPress,
   size = 44,
   tint,
 }: {
+  hold?: string | null;
   icon: SFSymbol;
   label: string;
   onPress: () => void;
   size?: number;
   tint?: ColorValue;
 }) => (
-  <Pressable accessibilityLabel={label} hitSlop={6} onPress={onPress}>
+  <Pressable
+    accessibilityLabel={label}
+    accessibilityHint={hold ?? undefined}
+    accessibilityState={{ disabled: Boolean(hold) }}
+    hitSlop={6}
+    onPress={() => (hold ? Alert.alert(label, hold) : onPress())}
+  >
     <Glass
       style={{
         alignItems: "center",
@@ -93,7 +102,11 @@ export const GlassButton = ({
         width: size,
       }}
     >
-      <Icon color={tint} name={icon} size={size * 0.42} />
+      <Icon
+        color={hold ? colors.tertiary : tint}
+        name={icon}
+        size={size * 0.42}
+      />
     </Glass>
   </Pressable>
 );

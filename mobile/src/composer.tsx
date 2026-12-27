@@ -69,17 +69,20 @@ const Pending = ({
 export const Composer = ({
   chat: { bot, hold, thread },
   color,
-  onReplied,
+  onReply,
   replyTo,
 }: {
   chat: Pick<Chat, "bot" | "hold" | "thread">;
   color: string;
-  onReplied: () => void;
+  onReply: (message: Message | null) => void;
   replyTo: Message | null;
 }) => {
   const [text, setText] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [sending, setSending] = useState(false);
+  const [unsent, setUnsent] = useState<
+    { text: string; uploads: Upload[]; replyTo: Message | null }[]
+  >([]);
   const hasDraft = Boolean(text.trim() || uploads.length);
   const ready = hasDraft && !sending && !hold;
 
@@ -99,15 +102,14 @@ export const Composer = ({
       },
     );
 
-  // What was sent leaves the composer at once, so what the user writes
-  // meanwhile is theirs; it comes back if sending fails and they wrote
-  // nothing since.
+  // Let them start the next message. A failed one can be restored with
+  // its own files and quote without overwriting the new draft.
   const send = () => {
     if (!ready) return;
-    const draft = { text: text.trim(), uploads };
+    const draft = { text: text.trim(), uploads, replyTo };
     setText("");
     setUploads([]);
-    onReplied();
+    onReply(null);
     setSending(true);
     call({
       text: draft.text,
@@ -126,8 +128,7 @@ export const Composer = ({
                 : detail,
           ),
         (error: unknown) => {
-          setText((current) => current || draft.text);
-          setUploads((current) => (current.length ? current : draft.uploads));
+          setUnsent((items) => [...items, draft]);
           showError(error);
         },
       )
@@ -153,6 +154,26 @@ export const Composer = ({
           minHeight: 44,
         }}
       >
+        {unsent.length ? (
+          <Pressable
+            accessibilityRole="button"
+            onPress={() => {
+              const draft = unsent[0]!;
+              const next = unsent.slice(1);
+              if (text || uploads.length || replyTo)
+                next.push({ text, uploads, replyTo });
+              setUnsent(next);
+              setText(draft.text);
+              setUploads(draft.uploads);
+              onReply(draft.replyTo);
+            }}
+            style={{ paddingHorizontal: 16, paddingTop: 10 }}
+          >
+            <Text style={{ color: colors.blue, fontSize: 15 }}>
+              Restore unsent message
+            </Text>
+          </Pressable>
+        ) : null}
         {replyTo ? (
           <View
             style={{
@@ -172,7 +193,7 @@ export const Composer = ({
             <Pressable
               accessibilityLabel="Stop replying"
               hitSlop={8}
-              onPress={onReplied}
+              onPress={() => onReply(null)}
             >
               <Icon color={colors.secondary} name="xmark" size={14} />
             </Pressable>

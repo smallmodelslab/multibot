@@ -49,6 +49,7 @@ const guide = ({ typeset, screenshot }: BoardHost) =>
   [
     `Run JavaScript on the shared whiteboard. Top-level await and console.log work. Variables persist between calls in this run. Await each board method. The last expression is printed. Coordinates are in board units, x right, y down.
 await board.list() summarizes live elements in paint order. await board.bounds() gives their bounding box or null. await board.get(id) reads an element in full. Coordinates and points are absolute, before the element's angle is applied about its centre. Replacing points keeps the angle. Set angle:0 for points already in their final positions.`,
+    "Set frameId to a frame's id to place an element in it, or null to release it. Positions stay in board coordinates. Moving a frame carries its members. Resizing crops them.",
     screenshot &&
       "Check your layout with await board.screenshot(). It returns a PNG to you. Pass an array of ids to zoom in.",
     'const note = await board.text("Open questions", {x:0,y:0,fontSize:26,strokeColor:"#215aca"})',
@@ -75,7 +76,9 @@ const points = z
   .min(2)
   .max(10_000);
 const position = { x: coordinate.optional(), y: coordinate.optional() };
+const idOf = z.string().min(1).max(256);
 const appearance = {
+  frameId: idOf.nullable().optional(),
   strokeColor: colour.optional(),
   strokeWidth: z.number().positive().max(32).optional(),
   strokeStyle: z.enum(["solid", "dashed", "dotted"]).optional(),
@@ -157,8 +160,6 @@ const update = z
     (patch) => Object.keys(patch).length > 0,
     "Give the changes to make.",
   );
-const idOf = z.string().min(1).max(256);
-
 export type BoardHost = {
   scene: () => readonly BoardElement[];
   save: (changed: BoardElement[], file?: BoardFile) => Promise<void>;
@@ -182,6 +183,7 @@ const summary = (element: BoardElement) => {
     id,
     type: typstOf(element) ? "typst" : type,
     ...(type === "frame" && { name: element.name }),
+    ...(typeof element.frameId === "string" && { frameId: element.frameId }),
     x,
     y,
     width,
@@ -321,6 +323,9 @@ export class BoardRepl {
   ) {
     signal.throwIfAborted();
     const { added, changed } = applyEdit(this.host.scene(), edit);
+    // Moving a frame or a bound label may affect more than the requested id.
+    for (const element of changed)
+      if (this.seen.has(element.id)) this.element(element.id, true);
     await this.host.save(changed, file);
     this.changed = true;
     for (const element of changed) this.observe(element);

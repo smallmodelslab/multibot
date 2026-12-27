@@ -237,7 +237,7 @@ impl Board {
     pub fn extent(&self, element: &Element) -> Bounds {
         if element.container_id().is_some()
             && let Some(container) = self.container(element)
-            && container.is_arrow()
+            && container.linear().is_some()
         {
             let [x, y] = self.label_place(container, element);
             return Bounds::new(x, y, x + element.width, y + element.height);

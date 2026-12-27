@@ -1,10 +1,95 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { memory } from "./features/memory";
-import { folder, rested, server, started, type Server } from "./rig";
+import {
+  folder,
+  idle,
+  rested,
+  server,
+  started,
+  thread,
+  type Server,
+} from "./rig";
+import { makeWebhook } from "./webhook";
+
+test("a deletion interrupted before or after its marker never leaves half a thread", async () => {
+  const dir = await folder();
+  const one = server({ dir, features: [] });
+  try {
+    await one.replica.load();
+    const id = "research";
+    await one.replica.write(id, "bot.json", () => ({ data: { id } }));
+    const file = join(dir, id, "bot.json");
+    const copy = (await one.replica.copy(id, "bot.json"))!;
+    const blocked = join(dir, id, ".versions.json.tmp");
+    await mkdir(blocked);
+    await assert.rejects(one.replica.delete(id));
+    assert.equal(one.replica.deleted(id), false);
+    assert.deepEqual(JSON.parse(await readFile(file, "utf8")), { id });
+    await rm(blocked, { recursive: true });
+    await one.replica.delete(id);
+    // Contents left by an interruption after recording the deletion,
+    // plus a copy a computer that was away still holds.
+    await writeFile(file, JSON.stringify({ id }));
+    const next = server({ dir, features: [] });
+    await next.replica.load();
+    await next.replica.apply(copy);
+    assert.equal(next.replica.deleted(id), true);
+    assert.deepEqual(await readdir(join(dir, id)), [".versions.json"]);
+  } finally {
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("an older computer keeps webhook URLs for routines that arrive later", async () => {
+  const dir = await folder();
+  const one = await started(server({ dir, features: [] }));
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Research"));
+    const legacy = join(dir, "webhooks.json");
+    const saved = { first: makeWebhook(), late: makeWebhook() };
+    const newer = makeWebhook();
+    await writeFile(legacy, JSON.stringify(saved));
+    let at = Date.now() + 60_000;
+    const send = (path: string, data: unknown) =>
+      one.replica.apply({
+        threadId,
+        path,
+        data: Buffer.from(JSON.stringify(data)).toString("base64"),
+        v: [++at, "two"],
+      });
+    await send("webhooks.sealed", { first: newer });
+    const routine = (id: string) => ({
+      id,
+      title: id,
+      instructions: "Tell me.",
+      schedule: { kind: "webhook" },
+      enabled: true,
+      nextRunAt: null,
+    });
+    await send("routines.json", [routine("first")]);
+    await one.threads.adopt(legacy);
+    assert.deepEqual(JSON.parse(await readFile(legacy, "utf8")), {
+      late: saved.late,
+    });
+    await send("routines.json", [routine("first"), routine("late")]);
+    one.threads.tick();
+    await one.threads.exclusive("shared", async () => {});
+    assert.deepEqual(
+      JSON.parse(
+        await readFile(join(dir, threadId, "webhooks.sealed"), "utf8"),
+      ),
+      { first: newer, late: saved.late },
+    );
+    await assert.rejects(readFile(legacy), { code: "ENOENT" });
+  } finally {
+    await one.threads.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
 
 // Two computers upgrading apart, with an old copy of each bot.
 const upgrading = async (names = ["Ada", "Bob"]) => {
@@ -57,8 +142,111 @@ const upgrading = async (names = ["Ada", "Bob"]) => {
     for (const { threads } of all.values()) await threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   };
-  return { close, meet, one, two };
+  const apart = () => {
+    online = false;
+    for (const { threads } of all.values()) threads.serversChanged();
+  };
+  return { apart, close, meet, one, two };
 };
+
+test("a later append on another computer preserves an offline edit and a deletion", async () => {
+  const { apart, close, meet, one, two } = await upgrading(["Ada"]);
+  try {
+    await started(one);
+    await started(two);
+    const threadId = "Ada";
+    const say = async (at: Server, text: string) => {
+      await at.threads.handle({
+        type: "thread.send",
+        threadId,
+        text,
+        uploads: [],
+      });
+      await idle(at);
+    };
+    await say(one, "First");
+    await say(one, "Second");
+    const words = async (at: Server) =>
+      (await at.threads.handle({
+        type: "thread.get",
+        threadId,
+      }))!.messages.filter(({ role }) => role === "user");
+    const [first, second] = await words(one);
+    await meet();
+    apart();
+    await one.threads.handle({
+      type: "message.edit",
+      threadId,
+      messageId: first!.id,
+      text: "Corrected",
+    });
+    await one.threads.handle({
+      type: "message.delete",
+      threadId,
+      messageId: second!.id,
+    });
+    await idle(one);
+    await say(two, "Third");
+    await meet();
+    for (const at of [one, two])
+      assert.deepEqual(
+        (await words(at)).map(({ text }) => text),
+        ["Corrected", "Third"],
+      );
+  } finally {
+    await close();
+  }
+});
+
+test("offline routine and webhook changes meet without reviving a removed routine", async () => {
+  const { apart, close, meet, one, two } = await upgrading(["Ada"]);
+  const first = makeWebhook(),
+    second = makeWebhook(),
+    removed = makeWebhook();
+  const keep = async (
+    server: Server,
+    hooks: { [id: string]: typeof first },
+  ) => {
+    const routines = Object.keys(hooks).map((id) => ({
+      id,
+      title: id,
+      instructions: "Tell me.",
+      schedule: { kind: "webhook" },
+      enabled: true,
+      nextRunAt: null,
+    }));
+    await server.replica.write("Ada", "webhooks.sealed", () => ({
+      data: hooks,
+    }));
+    await server.replica.write("Ada", "routines.json", () => ({
+      data: routines,
+    }));
+  };
+  try {
+    await started(one);
+    await started(two);
+    await keep(one, { removed });
+    await meet();
+    apart();
+    await keep(one, { first });
+    await keep(two, { removed, second });
+    await meet();
+    for (const server of [one, two]) {
+      const read = async (path: string) => {
+        const copy = await server.replica.copy("Ada", path);
+        return JSON.parse(Buffer.from(copy!.data!, "base64").toString());
+      };
+      const routines = (await read("routines.json")) as { id: string }[];
+      assert.deepEqual(routines.map(({ id }) => id).sort(), [
+        "first",
+        "second",
+      ]);
+      assert.deepEqual(await read("webhooks.sealed"), { first, second });
+    }
+  } finally {
+    await close();
+  }
+});
 
 test("pairing two fresh installs keeps each profile with its thread", async () => {
   const { close, meet, one, two } = await upgrading([]);

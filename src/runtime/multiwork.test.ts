@@ -4,6 +4,76 @@ import { test } from "node:test";
 
 import { folder, idle, server, started, thread } from "./rig";
 
+test("a wake waits for a model and a linked computer sends the pending reply after a handoff", async () => {
+  const dirs = [await folder(), await folder()];
+  const asked: string[] = [];
+  const sent: string[] = [];
+  let ready = false;
+  let linked = true;
+  let together = false;
+  const one = server({
+    dir: dirs[0]!,
+    asked,
+    ready: () => ready,
+    others: (): Map<string, typeof one> =>
+      new Map(together ? [["two", two]] : []),
+    multiwork: { answers: (account) => linked && account === "account" },
+    says: [
+      async () => {
+        linked = false;
+        one.can.splice(one.can.indexOf("multiwork"), 1);
+        return "The answer";
+      },
+    ],
+  });
+  const two = server({
+    dir: dirs[1]!,
+    hostId: "two",
+    others: () => new Map(together ? [["one", one]] : []),
+    multiwork: {
+      answers: (account) => account === "account",
+      answer: async (_thread, id, account, text) => {
+        sent.push([id, account, text].join(" "));
+        return "mail-1";
+      },
+    },
+  });
+  one.can.push("multiwork");
+  two.can.push("multiwork");
+  try {
+    await started(one);
+    const { id: threadId } = await one.threads.handle(thread("Research"));
+    await one.threads.handle({
+      type: "thread.update",
+      threadId,
+      runsOn: { id: "one", name: "One" },
+    });
+    await one.threads.wakeFromMultiwork(threadId, "w1", "account", "Hi");
+    await idle(one);
+    assert.equal(asked.length, 0);
+    const waiting = await one.threads.handle({ type: "thread.get", threadId });
+    assert.match(waiting!.thread.working!, /Waiting/);
+    assert.deepEqual(waiting!.messages, []);
+    ready = true;
+    one.threads.tick();
+    await one.threads.exclusive(threadId, async () => {});
+    await idle(one);
+    assert.equal(asked.length, 1);
+    await started(two);
+    together = true;
+    await two.replica.meet("one");
+    await one.replica.meet("two");
+    await two.replica.retry();
+    two.threads.tick();
+    await two.threads.exclusive(threadId, async () => {});
+    await one.replica.retry();
+    assert.deepEqual(sent, ["w1 account The answer"]);
+  } finally {
+    await Promise.all([one.threads.close(), two.threads.close()]);
+    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+  }
+});
+
 test("a request from Multiwork the user stops is answered that it stopped", async () => {
   const dir = await folder();
   const answered: string[] = [];

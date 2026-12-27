@@ -120,7 +120,11 @@ impl Render for Loop {
         let take = Button::new("take")
             .label("Take over")
             .disabled(taken)
-            .on_click(move |_, window, cx| screen.update(cx, |screen, cx| screen.take(window, cx)));
+            .on_click(move |_, window, cx| {
+                screen.update(cx, |screen, cx| {
+                    screen.take(cfg!(target_os = "macos"), window, cx)
+                })
+            });
         let voice = self.voice.as_ref().map(|voice| {
             let muted = voice.read(cx).muted();
             let (mute, hang_up) = (voice.clone(), voice.clone());

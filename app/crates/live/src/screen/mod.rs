@@ -201,7 +201,8 @@ impl Screen {
     }
 
     /// Takes the screen, as soon as it is live, until this is dropped.
-    pub fn take(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn take(&mut self, remote_mac: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.controls.mac = remote_mac;
         self.wanted = true;
         self.focus.focus(window, cx);
         self.have(cx);
@@ -613,8 +614,15 @@ impl Render for Screen {
         let (placed, painted) = (cx.entity(), cx.entity());
         let frame = canvas(
             move |room, window, cx| {
-                placed.update(cx, |this, cx| this.place(room, window, cx));
-                window.insert_hitbox(room, HitboxBehavior::Normal)
+                let picture = placed.update(cx, |this, cx| {
+                    this.place(room, window, cx);
+                    if this.live() && this.frame.is_some() {
+                        this.painted
+                    } else {
+                        Bounds::default()
+                    }
+                });
+                window.insert_hitbox(picture, HitboxBehavior::Normal)
             },
             move |_, hitbox, window, cx| Self::paint(&painted, &hitbox, window, cx),
         );

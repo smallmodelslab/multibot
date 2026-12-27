@@ -19,7 +19,7 @@ use tokio::{process::Command, time::sleep};
 
 use crate::{
     catalog::{check_signature, newest, output, quiet},
-    connect::{Connection, Event, data_folder, set, user_home},
+    connect::{Connection, Event, Mismatch, data_folder, set, user_home},
     protocol::PROTOCOL,
 };
 
@@ -111,16 +111,19 @@ fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<Stri
 
 type Connected = (Connection, mpsc::UnboundedReceiver<Event>);
 
-/// Connects to the runtime, waiting for one of the app's protocol to listen: an
-/// older one may still be at work, as it hands over to the release it updates
-/// to.
-async fn reach(home: &Path, client: &str, limit: Duration) -> Result<Connected> {
+/// Wait for startup. An older runtime needs an update request even when it
+/// was stopped when the app opened. Only wait for a handover after asking.
+async fn reach(
+    home: &Path,
+    client: &str,
+    updating: bool,
+) -> Result<(Connection, mpsc::UnboundedReceiver<Event>, Option<Mismatch>)> {
     let (since, started) = (SystemTime::now(), Instant::now());
+    let limit = Duration::from_secs(if updating { 600 } else { 60 });
     loop {
         let error = match Connection::open(home, client).await {
-            Ok((connection, events, None)) => return Ok((connection, events)),
-            Ok((_, _, Some(mismatch))) if !mismatch.runtime_older() => bail!(mismatch),
-            Ok((_, _, Some(mismatch))) => anyhow!(mismatch),
+            Ok((_, _, Some(mismatch))) if updating && mismatch.runtime_older() => anyhow!(mismatch),
+            Ok(opened) => return Ok(opened),
             Err(error) => error,
         };
         if let Some(reason) = failed_since(home, since, started.elapsed()) {
@@ -137,22 +140,32 @@ async fn reach(home: &Path, client: &str, limit: Duration) -> Result<Connected> 
 /// one's own.
 pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Connected> {
     let home = data_folder();
-    let minute = Duration::from_secs(60);
     progress(Progress::Connecting);
-    if let Ok((connection, events, mismatch)) = Connection::open(&home, &options.client).await {
-        let Some(mismatch) = mismatch else {
-            return Ok((connection, events));
-        };
-        if !mismatch.runtime_older() || !options.runtime.is_empty() {
-            bail!(mismatch);
+    let (connection, events, mismatch) = match Connection::open(&home, &options.client).await {
+        Ok(opened) => opened,
+        Err(_) => {
+            start(options, &progress).await?;
+            reach(&home, &options.client, false).await?
         }
-        progress(Progress::Updating);
-        // It moves to the release it finds at once, as an app that can't use
-        // this one asked.
-        let ask = json!([{ "channel": options.channel, "protocol": PROTOCOL }]);
-        connection.ask::<serde_json::Value>("update", ask).await?;
-        return reach(&home, &options.client, 10 * minute).await;
+    };
+    let Some(mismatch) = mismatch else {
+        return Ok((connection, events));
+    };
+    if !mismatch.runtime_older() || !options.runtime.is_empty() {
+        bail!(mismatch);
     }
+    progress(Progress::Updating);
+    let ask = json!([{ "channel": options.channel, "protocol": PROTOCOL }]);
+    connection.ask::<serde_json::Value>("update", ask).await?;
+    drop(connection);
+    let (connection, events, mismatch) = reach(&home, &options.client, true).await?;
+    if let Some(mismatch) = mismatch {
+        bail!(mismatch);
+    }
+    Ok((connection, events))
+}
+
+async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
     if let [program, args @ ..] = options.runtime.as_slice() {
         progress(Progress::Starting);
         let mut command = Command::new(program);
@@ -169,15 +182,15 @@ pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Co
         command
             .spawn()
             .with_context(|| format!("{program} couldn't be run"))?;
-        return reach(&home, &options.client, minute).await;
+        return Ok(());
     }
     if installed().is_none() {
-        install(options, &progress).await?;
+        install(options, progress).await?;
     }
     progress(Progress::Starting);
     let runtime = installed().ok_or_else(|| anyhow!("Multibots' runtime isn't installed."))?;
-    output(quiet(runtime).arg("up"), 2 * minute).await?;
-    reach(&home, &options.client, minute).await
+    output(quiet(runtime).arg("up"), Duration::from_secs(120)).await?;
+    Ok(())
 }
 
 /// Installs the catalog's newest release: checks the archive's checksum,

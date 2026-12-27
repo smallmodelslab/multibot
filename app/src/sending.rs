@@ -2,6 +2,8 @@
 //! message. A thread's go one after another, so the bot reads them in the order
 //! they were sent.
 
+mod pending;
+
 use std::{
     collections::HashMap,
     fs::{self, File},
@@ -59,7 +61,11 @@ impl Picked {
             "{} is a folder: send the files in it.",
             path.display()
         );
-        Ok(Self {
+        Ok(Self::at(path, about.len()))
+    }
+
+    fn at(path: &Path, size: u64) -> Self {
+        Self {
             name: path
                 .file_name()
                 .unwrap_or_default()
@@ -70,10 +76,10 @@ impl Picked {
                 .first_or_octet_stream()
                 .to_string()
                 .into(),
-            size: about.len(),
+            size,
             from: From::Path(path.to_owned()),
             had: None,
-        })
+        }
     }
 
     pub fn image(image: Image) -> Self {
@@ -167,11 +173,25 @@ impl Picked {
 
 #[derive(Clone, Debug, Default)]
 pub struct Outgoing {
+    /// It may have reached the runtime as the window closed. Let the user
+    /// check before putting it back in the field.
+    pub recovered: bool,
     pub board: bool,
     pub text: String,
     pub files: Vec<Picked>,
     pub comments: Vec<Comment>,
     pub replied: Option<Arc<Message>>,
+}
+
+impl Outgoing {
+    fn quote(&self) -> Option<Quote> {
+        self.replied.as_ref().map(|replied| Quote {
+            message_id: replied.id.clone(),
+            role: replied.role,
+            from: replied.from.as_ref().map(|from| from.name.clone()),
+            text: replied.quoted(),
+        })
+    }
 }
 
 struct Queued {
@@ -199,8 +219,23 @@ struct Handle(Entity<Sending>);
 impl Global for Handle {}
 
 pub fn init(cx: &mut App) {
-    let sending = cx.new(|_| Sending::default());
+    let unsent = pending::load(cx);
+    let sending = cx.new(|_| Sending {
+        unsent,
+        ..Sending::default()
+    });
     cx.set_global(Handle(sending));
+    cx.on_app_quit(|cx| {
+        if let Err(error) = pending::keep(cx.global::<Handle>().0.read(cx), cx) {
+            client_log::error(
+                "sending",
+                "Couldn't keep unfinished messages.",
+                json!({"error": error.to_string()}),
+            );
+        }
+        async {}
+    })
+    .detach();
 }
 
 /// For views to observe.
@@ -209,6 +244,12 @@ pub fn sending(cx: &App) -> Entity<Sending> {
 }
 
 impl Sending {
+    pub fn unsent(&self, thread: &SharedString, board: bool) -> bool {
+        self.unsent
+            .get(thread)
+            .is_some_and(|items| items.iter().any(|item| item.board == board))
+    }
+
     pub fn waiting(&self, thread: &SharedString) -> Vec<Arc<Message>> {
         self.waiting
             .get(thread)
@@ -228,9 +269,25 @@ pub fn is_pending(message: &Message) -> bool {
     message.id.starts_with("pending-")
 }
 
-/// What didn't reach a thread, the last first.
-pub fn take_unsent(thread: &SharedString, cx: &mut App) -> Option<Outgoing> {
-    sending(cx).update(cx, |sending, _| sending.unsent.get_mut(thread)?.pop())
+/// One message at a time, in the mode it came from. Keep a newer draft
+/// separate, with its own attachments and quote.
+pub fn take_unsent(
+    thread: &SharedString,
+    board: bool,
+    manual: bool,
+    instead: Option<Outgoing>,
+    cx: &mut App,
+) -> Option<Outgoing> {
+    sending(cx).update(cx, |sending, _| {
+        let messages = sending.unsent.get_mut(thread)?;
+        let at = messages.iter().position(|message| message.board == board)?;
+        if !manual && messages[at].recovered {
+            return None;
+        }
+        let next = messages.remove(at);
+        messages.extend(instead);
+        Some(next)
+    })
 }
 
 /// The last edit that wasn't taken.
@@ -273,12 +330,7 @@ pub fn send(thread: SharedString, starts: bool, outgoing: Outgoing, cx: &mut App
             text,
             at: now(),
             comments: outgoing.comments.clone(),
-            reply_to: outgoing.replied.as_ref().map(|replied| Quote {
-                message_id: replied.id.clone(),
-                role: replied.role,
-                from: replied.from.as_ref().map(|from| from.name.clone()),
-                text: replied.quoted(),
-            }),
+            reply_to: outgoing.quote(),
             attachments: outgoing
                 .files
                 .iter()

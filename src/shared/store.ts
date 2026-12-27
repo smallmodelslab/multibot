@@ -52,9 +52,32 @@ type Entry = {
 
 export const createStore = (load: (key: string) => Promise<unknown>) => {
   const entries = new Map<string, Entry>();
+  const empty = (listeners = new Set<() => void>()): Entry => ({
+    again: null,
+    failure: null,
+    listeners,
+    loaded: false,
+    loading: null,
+    value: undefined,
+  });
 
   const notify = (entry: Entry) => {
     for (const listener of entry.listeners) listener();
+  };
+
+  // A new pairing gets fresh entries. Requests still in flight can finish
+  // against their old objects without repopulating the new user's views.
+  const reset = () => {
+    const watched: Entry[] = [];
+    for (const [key, entry] of entries) {
+      if (!entry.listeners.size) entries.delete(key);
+      else {
+        const next = empty(entry.listeners);
+        entries.set(key, next);
+        watched.push(next);
+      }
+    }
+    for (const entry of watched) notify(entry);
   };
 
   // Loads an entry again from the servers, such as after a change it showed
@@ -65,7 +88,7 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     if (entry.loading) {
       entry.again ??= entry.loading.then(() => {
         entry.again = null;
-        return refresh(key);
+        if (entries.get(key) === entry) return refresh(key);
       });
       return entry.again;
     }
@@ -83,7 +106,7 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
       )
       .finally(() => {
         entry.loading = null;
-        notify(entry);
+        if (entries.get(key) === entry) notify(entry);
       });
     return entry.loading;
   };
@@ -91,14 +114,7 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
   const watch = (key: string, listener: () => void) => {
     let entry = entries.get(key);
     if (!entry) {
-      entry = {
-        again: null,
-        failure: null,
-        listeners: new Set(),
-        loaded: false,
-        loading: null,
-        value: undefined,
-      };
+      entry = empty();
       entries.set(key, entry);
     }
     entry.listeners.add(listener);
@@ -158,5 +174,5 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     }
   };
 
-  return { changed, failure, get, patch, refresh, settled, watch };
+  return { changed, failure, get, patch, refresh, reset, settled, watch };
 };

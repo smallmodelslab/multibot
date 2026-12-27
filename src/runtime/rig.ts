@@ -145,6 +145,7 @@ export const noPlugins: ConstructorParameters<typeof Threads>[0]["plugins"] = {
 export type Server = {
   threads: Threads;
   replica: Replica;
+  ready: () => boolean;
   // What it told windows changed, in order, and who hears each as it does.
   changes: unknown[];
   heard: Set<() => void>;
@@ -175,6 +176,7 @@ export const server = ({
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
+  ready = () => true,
   renderBoard,
   typeset,
   relay = no("no relay"),
@@ -201,6 +203,7 @@ export const server = ({
   own?: Pick<ConstructorParameters<typeof Threads>[0]["own"], "voice">;
   voice?: ServerVoice;
   plugins?: typeof noPlugins;
+  ready?: () => boolean;
   renderBoard?: ConstructorParameters<typeof Threads>[0]["renderBoard"];
   typeset?: ConstructorParameters<typeof Threads>[0]["typeset"];
   shell?: Shell["run"];
@@ -268,7 +271,8 @@ export const server = ({
       texts: no("no Messages"),
     },
     largest: largestFile,
-    models: () => [{ model: stubModel(says, asked), name: "Stub" }],
+    models: () =>
+      ready() ? [{ model: stubModel(says, asked), name: "Stub" }] : [],
     multiwork: {
       answer: no("no Multiwork"),
       answers: () => false,
@@ -293,13 +297,16 @@ export const server = ({
     replica,
     servers: () =>
       [
-        { can, id: hostId },
-        ...[...others()].map(([id, other]) => ({ can: other.can, id })),
+        { can, id: hostId, ready: ready() },
+        ...[...others()].map(([id, other]) => ({
+          can: other.can,
+          id,
+          ready: other.ready(),
+        })),
       ].map((each) => ({
         ...each,
         cloud: false,
         name: each.id,
-        ready: true,
         running: 0,
       })),
     shell: { name: "sh", run: shell },
@@ -334,7 +341,7 @@ export const server = ({
     },
     replica,
   });
-  return { ask, threads, can, changes, heard, replica };
+  return { ask, threads, can, changes, heard, replica, ready };
 };
 
 export const started = async (made: Server) => {

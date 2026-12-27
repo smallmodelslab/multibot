@@ -203,19 +203,24 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
     .filter((element) => !containerOf(element))
     .map((element) => {
       const at = extent(element);
-      const where =
-        element.type === "freedraw" || !Array.isArray(element.points)
-          ? {
-              x: Math.round(at.left),
-              y: Math.round(at.top),
-              width: Math.round(at.right - at.left),
-              height: Math.round(at.bottom - at.top),
-            }
-          : { points: pointsOf(element) };
+      const box = {
+        x: Math.round(at.left),
+        y: Math.round(at.top),
+        width: Math.round(at.right - at.left),
+        height: Math.round(at.bottom - at.top),
+      };
+      const where = !Array.isArray(element.points)
+        ? box
+        : {
+            x: element.x,
+            y: element.y,
+            ...(element.type === "freedraw" ? { bounds: box } : { points: pointsOf(element) }),
+          };
       return JSON.stringify({
         id: element.id,
         type: element.type,
         ...where,
+        ...(typeof element.frameId === "string" && { frameId: element.frameId }),
         ...(element.angle && !Array.isArray(element.points)
           ? { angle: Math.round(((element.angle as number) * 180) / Math.PI) }
           : {}),
@@ -229,7 +234,7 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
     });
   const bounds = boardBounds(shown)!;
   return [
-    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). One with an angle is turned by it, in degrees, about its middle. A freehand stroke is listed by where it lies; the image shows its shape. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
+    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
     ...lines,
   ].join("\n");
 };
@@ -263,6 +268,7 @@ const object = (properties: Record<string, object>, required: string[] = []) => 
 });
 
 type Style = {
+  frameId?: string | null;
   strokeColor?: string;
   strokeWidth?: number;
   strokeStyle?: "solid" | "dashed" | "dotted";
@@ -457,6 +463,13 @@ export const applyEdit = (
   now = Date.now(),
 ) => {
   const board = new Map(elements.map((element) => [element.id, element]));
+  const frameFor = (type: string, id?: string | null) => {
+    if (id == null) return null;
+    const frame = board.get(id);
+    if (type === "frame" || frame?.type !== "frame" || frame.isDeleted)
+      throw new Error("Choose a live frame for this element. Frames can't be nested.");
+    return id;
+  };
   const touched = new Set<string>();
   const put = (element: BoardElement) => {
     board.set(element.id, element);
@@ -491,7 +504,7 @@ export const applyEdit = (
       roughness: style.roughness ?? 1,
       opacity: style.opacity ?? 100,
       groupIds: [],
-      frameId: null,
+      frameId: frameFor(type, style.frameId),
       index: last,
       roundness: type === "rectangle" ? { type: 3 } : type === "diamond" ? { type: 2 } : null,
       seed: randomInt(),
@@ -536,7 +549,8 @@ export const applyEdit = (
     const size = measure(text, points);
     const middle = middleOf(container);
     return {
-      angle: container.type === "arrow" ? 0 : ((container.angle as number | undefined) ?? 0),
+      frameId: typeof container.frameId === "string" ? container.frameId : null,
+      angle: Array.isArray(container.points) ? 0 : ((container.angle as number | undefined) ?? 0),
       x: middle.x - size.width / 2,
       y: middle.y - size.height / 2,
       ...size,
@@ -555,7 +569,7 @@ export const applyEdit = (
     const made = make(
       "text",
       at,
-      { strokeColor: container.strokeColor as string, angle: at.angle },
+      { strokeColor: container.strokeColor as string, angle: at.angle, frameId: at.frameId },
       {
         ...textFields(text, fontSize),
         textAlign: "center",
@@ -625,6 +639,9 @@ export const applyEdit = (
     const element = board.get(id);
     if (!element || element.isDeleted)
       throw new Error(`There is no element ${id} on the whiteboard.`);
+    if (element.type === "frame")
+      for (const child of board.values())
+        if (!child.isDeleted && child.frameId === id) bump(child, { frameId: null });
     const label = labelOf(element);
     if (label) bump(label, { isDeleted: true });
     const owner = board.get(containerOf(element) ?? "");
@@ -654,15 +671,21 @@ export const applyEdit = (
       throw new Error("Only images have a fileId.");
     if (change.name !== undefined && element.type !== "frame")
       throw new Error("Only frames have a name.");
+    if (change.text !== undefined && ![...shapes, ...linear, "text"].includes(element.type))
+      throw new Error("Only text, shapes, arrows and lines have text.");
     if (change.backgroundColor !== undefined && element.type === "text")
       throw new Error(`Text has no background; ${change.id} is text.`);
     const { id: _id, text, ...patch } = change;
+    if (change.frameId !== undefined) patch.frameId = frameFor(element.type, change.frameId);
     const label = labelOf(element);
     const owner = board.get(containerOf(element) ?? "");
     if (
       owner &&
       !owner.isDeleted &&
-      (patch.x !== undefined || patch.y !== undefined || patch.angle !== undefined)
+      (patch.x !== undefined ||
+        patch.y !== undefined ||
+        patch.angle !== undefined ||
+        patch.frameId !== undefined)
     )
       throw new Error(`Move or turn the label's container ${owner.id} instead.`);
     if (element.type === "text" && (text !== undefined || change.fontSize !== undefined)) {
@@ -681,6 +704,8 @@ export const applyEdit = (
       if (!Array.isArray(element.points))
         throw new Error("Only lines, arrows and strokes have points.");
       const [x, y] = change.points[0]!;
+      if ((change.x !== undefined && change.x !== x) || (change.y !== undefined && change.y !== y))
+        throw new Error("The first point sets the position. Omit x and y when replacing points.");
       const xs = change.points.map(([x]) => x);
       const ys = change.points.map(([, y]) => y);
       Object.assign(patch, {
@@ -703,6 +728,23 @@ export const applyEdit = (
       Object.assign(patch, { startBinding: null, endBinding: null });
     bump(element, patch);
     const moved = board.get(element.id)!;
+    // A frame is a clipping region. Moving it carries its members, while
+    // resizing changes the visible area without stretching a document.
+    if (element.type === "frame" && (moved.x !== element.x || moved.y !== element.y)) {
+      const dx = moved.x - element.x,
+        dy = moved.y - element.y;
+      const shift: Place = (x, y) => [x + dx, y + dy];
+      for (const child of board.values()) {
+        if (child.isDeleted || child.frameId !== element.id || containerOf(child)) continue;
+        bump(child, { x: child.x + dx, y: child.y + dy });
+        const label = labelOf(child);
+        if (label) bump(label, { x: label.x + dx, y: label.y + dy });
+        for (const { id, type } of boundTo(child)) {
+          const arrow = board.get(id);
+          if (type === "arrow" && arrow?.frameId !== element.id) follow(arrow, child.id, shift);
+        }
+      }
+    }
     if (element.type !== "text" && text !== undefined) setLabel(moved, text, change.strokeColor);
     else if (label)
       bump(label, {

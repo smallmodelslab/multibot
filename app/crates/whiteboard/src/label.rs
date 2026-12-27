@@ -91,13 +91,13 @@ pub fn place(board: &mut Board, container: &str) {
     let Some(label) = board.label(container) else {
         return;
     };
-    let arrow = container.is_arrow();
-    let [x, y] = if arrow {
+    let path = container.linear().is_some();
+    let [x, y] = if path {
         board.label_place(container, label)
     } else {
         place_in(container, label)
     };
-    let angle = if arrow { 0. } else { container.angle };
+    let angle = if path { 0. } else { container.angle };
     let id = label.id.clone();
     board.change(&id, |label| (label.x, label.y, label.angle) = (x, y, angle));
 }
@@ -147,7 +147,7 @@ pub fn refresh(board: &mut Board, id: &str) {
     });
     if let Some(container) = container {
         board.change(&container, |container| {
-            if container.is_arrow() {
+            if container.linear().is_some() {
                 return;
             }
             if height > max_height(container) {
@@ -190,7 +190,7 @@ pub fn refit(board: &mut Board, container: &str, from_top: bool) {
         }
     });
     board.change(container, |shape| {
-        if !shape.is_arrow() && height > max_height(shape) {
+        if shape.linear().is_none() && height > max_height(shape) {
             let next = size_to_hold(shape, height);
             if from_top {
                 shape.y -= next - shape.height;

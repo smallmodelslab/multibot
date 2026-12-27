@@ -76,11 +76,10 @@ import { relay } from "./relay";
 import { follow, moving, update, VERSION } from "./release";
 import { largestFile, Replica } from "./replica";
 import { answerer, moved, reads, router } from "./route";
-import { appSealed, readSealed } from "./seal";
+import { appSealed } from "./seal";
 import { hearsName } from "../shared/voice";
 import { localShell } from "./tools";
 import { serverVoice } from "./voice";
-import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
 import { localZone } from "./zone";
 
@@ -921,6 +920,7 @@ export const serve = async (again: string[]) => {
     // Each server online takes what this one wrote while they were apart
     // before any copy made since, as one coming online later does.
     await Promise.all([...met].map((id) => replica.meet(id)));
+    await made.adopt(join(home, "webhooks.json"));
     serving = true;
     made.start();
     multiwork.serve({
@@ -931,15 +931,6 @@ export const serve = async (again: string[]) => {
         made.wakeFromMultiwork(threadId, wakeId, account, text),
     });
     hostChanged();
-    // Released versions kept webhooks for the whole computer.
-    const legacy = join(home, "webhooks.json");
-    const webhooksBefore = await readSealed<{
-      [routineId: string]: SavedWebhook;
-    }>(legacy).catch(() => null);
-    if (webhooksBefore) {
-      await made.adopt(webhooksBefore);
-      await rm(legacy, { force: true });
-    }
     await computer.start();
     await texting;
     // Not when it serves again after turning server mode off was refused.

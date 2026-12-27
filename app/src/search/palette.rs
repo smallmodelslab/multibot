@@ -341,17 +341,17 @@ impl Palette {
     }
 
     /// Asks the servers for the words as they are now, once the user stops
-    /// typing. What there was of the words before stays until they answer.
+    /// typing. Only results for these words may be opened.
     fn search(&mut self, cx: &mut Context<Self>) {
         self.chosen = 0;
         self.entered = false;
         self.whole.clear();
         self.looking = None;
+        self.answer = None;
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
         if self.query.is_empty() {
             self.asking = None;
-            self.answer = None;
             return;
         }
         let query = self.query.clone();

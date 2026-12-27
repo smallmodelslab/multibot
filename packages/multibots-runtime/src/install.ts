@@ -157,19 +157,20 @@ export const failedSince = async (home: string, since: number) => {
     : null;
 };
 
-// Connects to the runtime, waiting up to `ms` for one of this GUI's
-// protocol to listen: a runtime of an older one may still be at work, as
-// it hands over to the release it updates to. A runtime that fails to
-// start says why.
-const reach = async (home: string, client: string, ms: number) => {
+// Only wait for a handover after asking for one. An older runtime that
+// was stopped when the app opened must first be asked to update.
+const reach = async (home: string, client: string, updating: boolean) => {
   const since = Date.now();
+  const ms = updating ? 10 * 60_000 : 60_000;
   for (;;) {
     try {
       return await Connection.open(home, client);
     } catch (error) {
-      if (error instanceof ProtocolMismatch) error.connection?.close();
-      const older = error instanceof ProtocolMismatch && error.runtimeOlder;
-      if (error instanceof ProtocolMismatch && !older) throw error;
+      if (error instanceof ProtocolMismatch) {
+        if (!updating) throw error;
+        error.connection?.close();
+        if (!error.runtimeOlder) throw error;
+      }
       const failed = await failedSince(home, since);
       if (failed) throw new Error(`Multibot's runtime didn't start: ${failed}`);
       if (Date.now() > since + ms) throw error;
@@ -186,27 +187,37 @@ export const ensureRuntime = async (options: Options) => {
   const home = dataFolder();
   const progress = options.onProgress ?? (() => {});
   progress({ step: "connecting" });
-  const connected = await Connection.open(home, options.client).catch(
-    (error: unknown) => error,
-  );
-  if (connected instanceof Connection) return connected;
-  if (connected instanceof ProtocolMismatch) {
-    if (!connected.connection || options.runtime) {
-      connected.connection?.close();
-      throw connected;
+  try {
+    return await Connection.open(home, options.client).catch(
+      async (error: unknown) => {
+        if (error instanceof ProtocolMismatch) throw error;
+        await start(options, progress);
+        return reach(home, options.client, false);
+      },
+    );
+  } catch (error) {
+    if (!(error instanceof ProtocolMismatch)) throw error;
+    if (!error.connection || options.runtime) {
+      error.connection?.close();
+      throw error;
     }
     progress({ step: "updating" });
     try {
-      await connected.connection.call("update", {
+      await error.connection.call("update", {
         channel: options.channel,
         protocol,
       });
     } finally {
-      connected.connection.close();
+      error.connection.close();
     }
-    // The runtime moves to it at once, as a GUI that cannot use it asked.
-    return reach(home, options.client, 10 * 60_000);
+    return reach(home, options.client, true);
   }
+};
+
+const start = async (
+  options: Options,
+  progress: (progress: Progress) => void,
+) => {
   if (options.runtime) {
     progress({ step: "starting" });
     const [file, ...args] = options.runtime;
@@ -215,7 +226,7 @@ export const ensureRuntime = async (options: Options) => {
       stdio: "ignore",
       windowsHide: true,
     }).unref();
-    return reach(home, options.client, 60_000);
+    return;
   }
   if (!(await commandTarget()))
     await install(options, progress).catch((error: unknown) => {
@@ -228,7 +239,6 @@ export const ensureRuntime = async (options: Options) => {
     });
   progress({ step: "starting" });
   await runtime(["up"]);
-  return reach(home, options.client, 60_000);
 };
 
 type Catalog = {

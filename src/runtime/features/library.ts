@@ -24,7 +24,7 @@ const fileIn = async (
   host: FeatureHost,
   threadId: string,
   path: string,
-): Promise<{ at: string; file: Attachment }> => {
+): Promise<{ at: string; file: Attachment; modifiedAt: number }> => {
   const { folder } = host.thread(threadId);
   const at = resolve(folder, path);
   if (!at.startsWith(folder + sep))
@@ -33,6 +33,7 @@ const fileIn = async (
   if (!info?.isFile()) throw new Error(`${path} isn't there.`);
   return {
     at,
+    modifiedAt: info.mtimeMs,
     file: {
       name: basename(at),
       path: relative(folder, at).split(sep).join("/"),
@@ -145,9 +146,16 @@ export const library = defineFeature<LibraryCommands>({
         .toSorted(([, a], [, b]) => b.at - a.at)
         .map(([id]) => id),
     read: async ({ from, path }, { threadId, host }) => {
-      const { at, file } = await fileIn(host, threadId!, path);
+      const { at, file, modifiedAt } = await fileIn(host, threadId!, path);
       const part = await host.disk.readPart(at, from, from + partSize);
-      return { data: part.toString("base64"), size: file.size };
+      const after = await host.disk.lstat(at);
+      if (
+        !after.isFile() ||
+        after.size !== file.size ||
+        after.mtimeMs !== modifiedAt
+      )
+        throw new Error(`${path} changed while it was read. Try again.`);
+      return { data: part.toString("base64"), size: file.size, modifiedAt };
     },
     send: async (
       { board, comments, files, replyTo, text },

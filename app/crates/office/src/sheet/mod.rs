@@ -128,10 +128,14 @@ impl Book {
         if let Some(grid) = self.grids.last_mut()
             && (rows > 1 || columns > 1)
             && row < MOST_ROWS
+            && column < MOST_COLUMNS
         {
             grid.merges.insert(
                 (row, column),
-                (rows.clamp(1, MOST_ROWS), columns.clamp(1, MOST_COLUMNS)),
+                (
+                    rows.clamp(1, MOST_ROWS - row),
+                    columns.clamp(1, MOST_COLUMNS - column),
+                ),
             );
         }
     }
@@ -140,6 +144,19 @@ impl Book {
         for grid in &mut self.grids {
             let cells = grid.rows.iter().filter_map(|cells| cells.last());
             grid.columns = cells.map(|cell| cell.column + 1).max().unwrap_or(0);
+            // The rest of a merged cell can be empty, even at the sheet's edge.
+            let mut rows = grid.rows.len();
+            for (&(row, column), &(down, across)) in &grid.merges {
+                if grid.rows.get(row).is_some_and(|cells| {
+                    cells
+                        .binary_search_by_key(&column, |cell| cell.column)
+                        .is_ok()
+                }) {
+                    rows = rows.max(row + down);
+                    grid.columns = grid.columns.max(column + across);
+                }
+            }
+            grid.rows.resize_with(rows, Vec::new);
             grid.widths.resize(grid.columns, None);
         }
         self.grids

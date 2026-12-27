@@ -91,6 +91,8 @@ type Computers = {
 };
 let computers: Computers = { cloud: null, code: "", hosts: [], offline: [] };
 const listeners = new Set<() => void>();
+// A preview is only valid for the pairing that supplied the file.
+export let pairing = { previews: new Map<string, string>() };
 
 // Why the phone can't use a computer's Multibot, whose release says things
 // another way; null when it can.
@@ -199,6 +201,7 @@ const follow = async (
   void readEvents(
     events.body,
     (event) => {
+      if (connections.get(hostId) !== connection) return;
       if ("host" in event) {
         connection.info = event.host;
         publish();
@@ -230,6 +233,7 @@ const connect = async (address: string) => {
   const withCode = code;
   try {
     const info = (await get(address, "", withCode)) as HostInfo | null;
+    if (withCode !== code) return;
     if (unpaired.delete(address)) publish();
     if (!info || connections.has(info.id)) return;
     await follow(
@@ -303,6 +307,11 @@ export const addComputer = async (typedAddress: string, typedCode: string) => {
     for (const connection of connections.values()) connection.stop.abort();
     connections.clear();
     unpaired.clear();
+    pairing = { previews: new Map() };
+    store.reset();
+    seen = {};
+    void seenFile.write("{}");
+    for (const listener of seenListeners) listener();
   }
   if (address) remember(address);
   reach();
@@ -329,12 +338,16 @@ export const call = async <K extends CommandName>(
     );
   const why = outdated(connection.info);
   if (why) throw new Error(why);
-  return askAt<ResultOf<K>>(
+  const before = pairing;
+  const reply = await askAt<ResultOf<K>>(
     connection.address,
     code,
     "/call",
     command as Command,
   );
+  if (before !== pairing)
+    throw new Error("This phone has a different pairing code now.");
+  return reply;
 };
 
 // What every screen reads, loaded from the servers. The whiteboard is an
@@ -448,7 +461,14 @@ export const useChat = (threadId: string) => {
   const { hosts } = useComputers();
   const chat = useChats().find(({ thread }) => thread.id === threadId) ?? null;
   const host = hosts.find(({ id }) => id === chat?.thread.server) ?? null;
-  return { chat, host };
+  const callHold =
+    chat?.hold ??
+    (host?.voice
+      ? null
+      : host
+        ? `Set up a voice model on ${host.name} to call.`
+        : "Connect to the computer running this thread to call.");
+  return { chat, host, callHold };
 };
 
 export const useThreadDetail = (threadId: string) =>

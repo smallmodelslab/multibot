@@ -45,6 +45,7 @@ import { BotAvatar } from "../../../src/bot-avatar";
 import {
   call,
   store,
+  threadKey,
   useBot,
   useChat,
   useFailure,
@@ -552,9 +553,10 @@ const ThreadDetails = ({
 // main thread.
 export default function About() {
   const { thread: threadId } = useLocalSearchParams<{ thread: string }>();
-  const { chat, host } = useChat(threadId);
+  const { chat, host, callHold } = useChat(threadId);
   const bot = useBot();
   const detail = useThreadDetail(threadId);
+  const failure = useFailure(threadKey(threadId));
   const [picked, setPicked] = useState<Tab>("computer");
   const focused = useIsFocused();
   const { top } = useSafeAreaInsets();
@@ -595,16 +597,15 @@ export default function About() {
                 {doing}
               </Text>
             ) : null}
-            {host?.voice ? (
-              <View style={{ paddingTop: 12 }}>
-                <GlassButton
-                  icon="phone.fill"
-                  label={`Call ${chat.bot.name}`}
-                  onPress={() => router.push(`/threads/${threadId}/call`)}
-                  size={56}
-                />
-              </View>
-            ) : null}
+            <View style={{ paddingTop: 12 }}>
+              <GlassButton
+                hold={callHold}
+                icon="phone.fill"
+                label={`Call ${chat.bot.name}`}
+                onPress={() => router.push(`/threads/${threadId}/call`)}
+                size={56}
+              />
+            </View>
           </View>
           <View
             style={{
@@ -635,6 +636,14 @@ export default function About() {
           <View style={{ gap: 22, paddingHorizontal: 16 }}>
             {!detail && chat.hold ? (
               <Note>{chat.hold}</Note>
+            ) : !detail && failure ? (
+              <Failure
+                title="Couldn't load thread details"
+                message={failure}
+                onRetry={() => store.refresh(threadKey(threadId))}
+              />
+            ) : detail === null ? (
+              <Note>This thread is no longer available.</Note>
             ) : !detail ? (
               <ActivityIndicator />
             ) : tab === "computer" && host ? (

@@ -120,9 +120,19 @@ fn links_in<'a>(messages: impl Iterator<Item = &'a Message>) -> Vec<Link> {
         for link in LINK.captures_iter(&said) {
             let url = match (link.get(2), link.get(3)) {
                 (Some(named), _) => named.as_str(),
-                (_, Some(bare)) => bare
-                    .as_str()
-                    .trim_end_matches(['.', ',', ';', ':', '!', '?', '*', '_']),
+                (_, Some(bare)) => {
+                    let url = bare
+                        .as_str()
+                        .trim_end_matches(['.', ',', ';', ':', '!', '?', '*']);
+                    let before = &said[..bare.start()];
+                    // An underscore is part of the URL unless it closes emphasis.
+                    let end = if before.ends_with("__") { "__" } else { "_" };
+                    if before.ends_with('_') {
+                        url.strip_suffix(end).unwrap_or(url)
+                    } else {
+                        url
+                    }
+                }
                 _ => continue,
             };
             if Url::parse(url).is_err() {
