@@ -1,6 +1,6 @@
 import { fetch as streamingFetch } from "expo/fetch";
 import { File, Paths } from "expo-file-system";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
 import { AppState } from "react-native";
 
 import {
@@ -15,29 +15,33 @@ import {
   Unpaired,
   type HostInfo,
 } from "../../src/shared/peer";
+import type { Team } from "../../src/shared/features/team";
 import {
-  botKey,
-  botsKey,
   createStore,
+  featureAsk,
+  featureKey,
   keyParts,
+  threadKey,
+  threadsKey,
   whiteboardKey,
 } from "../../src/shared/store";
 import {
-  knowsDrafts,
+  protocol,
   type Bot,
-  type BotDetail,
   type Command,
   type CommandName,
   type Commands,
   type Host,
   type ResultOf,
+  type Thread,
+  type ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
 
 // The user's computers running Multibots, reached over their tailnet as they
 // reach each other: the phone is one of the user's devices there, and holds
 // the pairing code they share, so their computers answer it. It asks the
-// servers among them about the bots, keeps none of its own, and listens for
-// none.
+// servers among them about the bot's threads, keeps none of its own, and
+// listens for none.
 
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
@@ -80,18 +84,31 @@ const unpaired = new Set<string>();
 // of those it cannot, the user's Multibots Cloud, which only their computers
 // reach, and the phone's pairing code.
 type Computers = {
-  cloud: Pick<Host, "id" | "name" | "online" | "protocol" | "server"> | null;
+  cloud: Pick<Host, "id" | "name" | "online" | "server"> | null;
   code: string;
   hosts: Host[];
   offline: { address: string; unpaired: boolean }[];
 };
 let computers: Computers = { cloud: null, code: "", hosts: [], offline: [] };
 const listeners = new Set<() => void>();
-// The servers it reaches, by id: the bots are read anew whenever they
-// change, such as when the first comes, or one newer than those.
+
+// Why the phone can't use a computer's Multibots, whose release says things
+// another way; null when it can.
+export const outdated = ({
+  name,
+  protocol: spoken,
+}: Pick<Host, "name" | "protocol">) =>
+  spoken === protocol
+    ? null
+    : spoken > protocol
+      ? `Update this app to use Multibots on ${name}.`
+      : `Update Multibots on ${name} to use it from this phone.`;
+
+// The servers it can ask, by id: the threads are read anew whenever they
+// change, such as when the first comes.
 const serversOf = (hosts: HostInfo[]) =>
   hosts
-    .filter((host) => host.server)
+    .filter((host) => host.server && !outdated(host))
     .map((host) => host.id)
     .sort()
     .join(" ");
@@ -106,8 +123,6 @@ const publish = () => {
           id: cloudId(cloudAddress),
           name: "Multibots Cloud",
           online: true,
-          // It began with 6.
-          protocol: 6,
           server: true,
         }
       : null,
@@ -117,7 +132,7 @@ const publish = () => {
       .filter((address) => !reached.some((each) => each.address === address))
       .map((address) => ({ address, unpaired: unpaired.has(address) })),
   };
-  if (serversOf(computers.hosts) !== before) store.changed({ botId: null });
+  if (serversOf(computers.hosts) !== before) store.changed({ threadId: null });
   for (const listener of listeners) listener();
 };
 
@@ -170,7 +185,7 @@ const follow = async (
   connections.set(hostId, connection);
   publish();
   // What changed while it was away is read anew.
-  store.changed({ botId: null });
+  store.changed({ threadId: null });
   let timer = setTimeout(() => connection.stop.abort(), silentMs);
   void readEvents(
     events.body,
@@ -178,7 +193,7 @@ const follow = async (
       if ("host" in event) {
         connection.info = event.host;
         publish();
-      } else store.changed(event);
+      } else if (!outdated(connection.info)) store.changed(event);
     },
     () => {
       clearTimeout(timer);
@@ -284,29 +299,25 @@ export const addComputer = async (typedAddress: string, typedCode: string) => {
   reach();
 };
 
-// The server to ask: of those it reaches, one speaking the newest protocol,
-// since an older one leaves out, or drops, what came after it.
-const newestServer = () =>
-  [...connections.values()]
-    .filter(({ info }) => info.server)
-    .sort((a, b) => (b.info.protocol ?? 0) - (a.info.protocol ?? 0))[0];
-
-// Asks a server, which hands a bot's command to the one writing the bot; a
-// screen is its computer's own.
+// Asks a server, which hands a thread's command to the one writing the thread;
+// a screen is its computer's own.
 export const call = async <K extends CommandName>(
   command: { type: K } & Commands[K]["args"],
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  const connection = hostId ? connections.get(hostId) : newestServer();
+  const servers = [...connections.values()].filter(({ info }) => info.server);
+  const connection = hostId
+    ? connections.get(hostId)
+    : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);
   if (!connection)
     throw new Error(
       hostId
         ? "That computer is offline."
         : "None of your Multibots servers is online.",
     );
-  if (command.type === "draft.decide" && !knowsDrafts(connection.info))
-    throw new Error(`Update Multibots on ${connection.info.name} first.`);
+  const why = outdated(connection.info);
+  if (why) throw new Error(why);
   return askAt<ResultOf<K>>(
     connection.address,
     code,
@@ -318,14 +329,17 @@ export const call = async <K extends CommandName>(
 // What every screen reads, loaded from the servers. The whiteboard is an
 // image a server draws.
 export const store = createStore((key) => {
-  const [kind, botId] = keyParts(key);
-  return kind === "bots"
-    ? call({ type: "bots.list" })
+  const [kind, threadId] = keyParts(key);
+  return kind === "threads"
+    ? call({ type: "threads.list" })
     : kind === "whiteboard"
-      ? call({ botId, type: "whiteboard.image" })
-      : call({ botId, type: "bot.get" });
+      ? call({ threadId, type: "whiteboard.image" })
+      : kind === "feature"
+        ? call({ ...featureAsk(key), type: "feature" })
+        : call({ threadId, type: "thread.get" });
 });
-export { botKey, botsKey, whiteboardKey };
+export const teamsKey = featureKey("team", "list", null, null);
+export { threadKey, threadsKey, whiteboardKey };
 
 const useEntry = <T>(key: string) => {
   const subscribe = useCallback(
@@ -335,10 +349,7 @@ const useEntry = <T>(key: string) => {
   return useSyncExternalStore(subscribe, () => store.get(key) as T | undefined);
 };
 
-// Every bot, oldest first; null until they are known.
-export const useBots = () => useEntry<Bot[]>(botsKey) ?? null;
-
-// Why an entry could not be read the last time, as the bots or a
+// Why an entry could not be read the last time, as the threads or a
 // whiteboard.
 export const useFailure = (key: string) => {
   const subscribe = useCallback(
@@ -351,21 +362,91 @@ export const useFailure = (key: string) => {
   });
 };
 
-// A bot, with the server running it.
-export const useBot = (botId: string) => {
-  const { hosts } = useComputers();
-  const bot = (useBots() ?? []).find((each) => each.id === botId) ?? null;
-  const host = hosts.find((each) => each.id === bot?.server) ?? null;
-  return { bot, host };
+export type ThreadList = ResultOf<"threads.list">;
+
+// A conversation as the screens show it: one of the bot's threads, of which
+// the main one goes by the bot's own name; or the user's own chat with a team
+// bot.
+export type Chat = {
+  bot: Pick<Bot, "accessories" | "hue" | "name">;
+  kind: "main" | "team" | "thread";
+  thread: Thread;
+  title: string;
+  // Why nothing can be said in it now, as with a team bot that is away; null
+  // when it can.
+  hold: string | null;
 };
 
-export const useBotDetail = (botId: string) =>
-  useEntry<BotDetail | null>(botKey(botId));
+const threadChat = (bot: Bot, thread: Thread): Chat => {
+  const main = thread.id === bot.main;
+  return {
+    bot,
+    hold: null,
+    kind: main ? "main" : "thread",
+    thread,
+    title: main ? bot.name : (thread.title ?? "New thread"),
+  };
+};
+const teamChat = (team: Team): Chat => ({
+  bot: team,
+  hold: team.gone
+    ? "You're no longer in this team bot."
+    : team.away
+      ? "This team bot can't be reached now."
+      : null,
+  kind: "team",
+  thread: team.chat,
+  title: team.name,
+});
 
-export const useWhiteboardImage = (botId: string) =>
-  useEntry<string | null>(whiteboardKey(botId));
+// The bot itself; null until it is known.
+export const useBot = () => useEntry<ThreadList>(threadsKey)?.bot ?? null;
 
-// The newest message of each bot the user has seen, so the list marks what
+// Every conversation, in no order; none until they are known.
+export const useChats = (): Chat[] => {
+  const list = useEntry<ThreadList>(threadsKey);
+  const teams = useEntry<Team[]>(teamsKey);
+  return [
+    ...(list?.threads.map((thread) => threadChat(list.bot, thread)) ?? []),
+    ...(teams?.map(teamChat) ?? []),
+  ];
+};
+
+// A server stops hearing from the team bots ten minutes after it was last
+// asked for them, and can't always hear from one, which is asked more often.
+const keepMs = 4 * 60_000;
+const lookMs = 10_000;
+export const useTeamsFresh = () => {
+  const teams = useEntry<Team[]>(teamsKey);
+  const any = Boolean(teams?.length);
+  const deaf = teams?.some(({ gone, live }) => !gone && !live) ?? false;
+  useEffect(() => {
+    if (!any) return;
+    const timer = setInterval(
+      () => {
+        if (AppState.currentState === "active") void store.refresh(teamsKey);
+      },
+      deaf ? lookMs : keepMs,
+    );
+    return () => clearInterval(timer);
+  }, [any, deaf]);
+};
+
+// A conversation, with the server running it when the phone reaches that.
+export const useChat = (threadId: string) => {
+  const { hosts } = useComputers();
+  const chat = useChats().find(({ thread }) => thread.id === threadId) ?? null;
+  const host = hosts.find(({ id }) => id === chat?.thread.server) ?? null;
+  return { chat, host };
+};
+
+export const useThreadDetail = (threadId: string) =>
+  useEntry<ThreadDetail | null>(threadKey(threadId));
+
+export const useWhiteboardImage = (threadId: string) =>
+  useEntry<string | null>(whiteboardKey(threadId));
+
+// The newest message of each thread the user has seen, so the list marks what
 // arrived while they were elsewhere.
 const seenFile = new File(Paths.document, "seen.json");
 let seen: Record<string, string> = (() => {
@@ -378,9 +459,9 @@ let seen: Record<string, string> = (() => {
   }
 })();
 const seenListeners = new Set<() => void>();
-export const markSeen = (bot: Bot) => {
-  if (!bot.last || seen[bot.id] === bot.last.id) return;
-  seen = { ...seen, [bot.id]: bot.last.id };
+export const markSeen = ({ id, last }: Thread) => {
+  if (!last || seen[id] === last.id) return;
+  seen = { ...seen, [id]: last.id };
   void seenFile.write(JSON.stringify(seen));
   for (const listener of seenListeners) listener();
 };

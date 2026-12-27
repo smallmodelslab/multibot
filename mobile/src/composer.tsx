@@ -12,12 +12,11 @@ import {
 import { previewOf } from "../../src/shared/preview";
 import {
   uploadLimits,
-  type Bot,
   type Message,
   type Upload,
 } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
-import { botKey, call, store } from "./data";
+import { call, store, threadKey, type Chat } from "./data";
 import { pickFiles, pickPhotos } from "./files";
 import { colors, Glass, GlassButton, Icon } from "./ui";
 
@@ -64,15 +63,16 @@ const Pending = ({
   </View>
 );
 
-// What the user sends a bot: text, files and photos, maybe in reply to one
-// of its messages. While the bot works and nothing is written, it stops it.
+// What the user sends in a thread: text, files and photos, maybe in reply to
+// one of its messages. While the bot works there and nothing is written, it
+// stops it.
 export const Composer = ({
-  bot,
+  chat: { bot, thread },
   color,
   onReplied,
   replyTo,
 }: {
-  bot: Bot;
+  chat: Pick<Chat, "bot" | "thread">;
   color: string;
   onReplied: () => void;
   replyTo: Message | null;
@@ -109,16 +109,16 @@ export const Composer = ({
     onReplied();
     setSending(true);
     call({
-      botId: bot.id,
       text: draft.text,
-      type: "bot.send",
+      threadId: thread.id,
+      type: "thread.send",
       uploads: draft.uploads,
       ...(replyTo && { replyTo: replyTo.id }),
     })
       .then(
         (message) =>
           store.patch<{ messages: Message[] } | null>(
-            botKey(bot.id),
+            threadKey(thread.id),
             (detail) =>
               detail && !detail.messages.some((each) => each.id === message.id)
                 ? { ...detail, messages: [...detail.messages, message] }
@@ -222,11 +222,13 @@ export const Composer = ({
             >
               <Icon color={color} name="arrow.up.circle.fill" size={32} />
             </Pressable>
-          ) : bot.working && !text ? (
+          ) : thread.working && !text ? (
             <Pressable
               accessibilityLabel={`Stop ${bot.name}`}
               onPress={() =>
-                call({ botId: bot.id, type: "bot.stop" }).catch(showError)
+                call({ threadId: thread.id, type: "thread.stop" }).catch(
+                  showError,
+                )
               }
               style={{ padding: 6 }}
             >

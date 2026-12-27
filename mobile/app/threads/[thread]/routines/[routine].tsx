@@ -16,7 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeTrigger } from "../../../../../src/shared/routines";
 import { showError } from "../../../../src/actions";
-import { call, useBotDetail } from "../../../../src/data";
+import { call, useThreadDetail } from "../../../../src/data";
 import { TopBar } from "../../../../src/top-bar";
 import { colors, Group, Icon, Note, Row } from "../../../../src/ui";
 
@@ -142,25 +142,25 @@ const PastedSecret = ({
   );
 };
 
-// A routine opened from a bot's details: what wakes it, what it does, and
+// A routine opened from the page about its thread: what wakes it, what it does, and
 // for one a webhook wakes, who calls it, where, and with what secret: ours
 // to copy, or theirs to paste.
 export default function Routine() {
-  const { bot: botId, routine: routineId } = useLocalSearchParams<{
-    bot: string;
+  const { routine: routineId, thread: threadId } = useLocalSearchParams<{
     routine: string;
+    thread: string;
   }>();
-  const detail = useBotDetail(botId);
+  const detail = useThreadDetail(threadId);
   const routine = detail?.routines.find((each) => each.id === routineId);
   const webhook = detail?.webhooks[routineId];
   const sender = webhook && senders[webhook.sender];
   const { top } = useSafeAreaInsets();
   const set = (next: Sender, secret?: string) =>
     void call({
-      botId,
       routineId,
       secret,
       sender: next,
+      threadId,
       type: "routine.webhook",
     }).catch(showError);
 

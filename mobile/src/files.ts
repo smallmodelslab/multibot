@@ -10,18 +10,18 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import { call } from "./data";
 
-// A file of a bot's, as a data URL, read once from a server.
+// A file of a thread's, as a data URL, read once from a server.
 const dataUrls = new Map<string, string>();
 export const useDataUrl = (
-  botId: string,
+  threadId: string,
   file: Pick<Attachment, "path" | "type">,
 ) => {
-  const key = `${botId}:${file.path}`;
+  const key = `${threadId}:${file.path}`;
   const [url, setUrl] = useState(() => dataUrls.get(key) ?? null);
   useEffect(() => {
     if (dataUrls.has(key)) return;
     let current = true;
-    call({ botId, path: file.path, type: "file.read" }).then(
+    call({ threadId, path: file.path, type: "file.read" }).then(
       (data) => {
         const value = `data:${file.type};base64,${data}`;
         dataUrls.set(key, value);
@@ -33,14 +33,14 @@ export const useDataUrl = (
     return () => {
       current = false;
     };
-  }, [botId, file.path, file.type, key]);
+  }, [threadId, file.path, file.type, key]);
   return url;
 };
 
-// A file of a bot's opened in Quick Look, from a copy on the phone.
-export const openFile = async (botId: string, path: string) => {
-  const data = await call({ botId, path, type: "file.read" });
-  const folder = new Directory(Paths.cache, "files", botId);
+// A file of a thread's opened in Quick Look, from a copy on the phone.
+export const openFile = async (threadId: string, path: string) => {
+  const data = await call({ threadId, path, type: "file.read" });
+  const folder = new Directory(Paths.cache, "files", threadId);
   folder.create({ idempotent: true, intermediates: true });
   const file = new File(folder, path.split("/").pop()!);
   await file.write(data, { encoding: "base64" });

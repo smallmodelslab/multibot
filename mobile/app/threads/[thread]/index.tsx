@@ -13,7 +13,16 @@ import type { Message } from "@wrkrsh/multibots-runtime";
 import { BotAvatar } from "../../../src/bot-avatar";
 import { Bubble, Typing } from "../../../src/bubble";
 import { Composer } from "../../../src/composer";
-import { markSeen, useBot, useBotDetail } from "../../../src/data";
+import {
+  markSeen,
+  store,
+  threadKey,
+  useChat,
+  useComputers,
+  useFailure,
+  useThreadDetail,
+} from "../../../src/data";
+import { Failure } from "../../../src/failure";
 import { Tapback } from "../../../src/tapback";
 import { TopBar, topBarHeight } from "../../../src/top-bar";
 import { colors, Glass, GlassButton, Note, Icon } from "../../../src/ui";
@@ -65,24 +74,26 @@ const itemsOf = (messages: Message[], now: number): Item[] =>
     .reverse();
 
 export default function Conversation() {
-  const { bot: botId } = useLocalSearchParams<{ bot: string }>();
-  const { bot, host } = useBot(botId);
-  const detail = useBotDetail(botId);
+  const { thread: threadId } = useLocalSearchParams<{ thread: string }>();
+  const { chat, host } = useChat(threadId);
+  const { hosts } = useComputers();
+  const detail = useThreadDetail(threadId);
+  const failure = useFailure(threadKey(threadId));
   const { bottom, top } = useSafeAreaInsets();
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [held, setHeld] = useState<Message | null>(null);
   const [composerHeight, setComposerHeight] = useState(60);
-  const color = botColor(bot?.hue ?? 215);
+  const thread = chat?.thread;
+  const color = botColor(chat?.bot.hue ?? 215);
 
   useEffect(() => {
-    if (bot) markSeen(bot);
-  }, [bot]);
-  // Deleted, here or elsewhere.
+    if (thread) markSeen(thread);
+  }, [thread]);
+  // Deleted, here or elsewhere, with the page about it maybe over this one.
   useEffect(() => {
-    if (detail === null) router.back();
+    if (detail === null) router.dismissTo("/");
   }, [detail]);
 
-  const profile = `/bots/${botId}/profile` as const;
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
       <Stack.Screen options={{ headerShown: false }} />
@@ -97,9 +108,9 @@ export default function Conversation() {
         keyboardDismissMode="interactive"
         keyExtractor={(item) => item.message.id}
         ListHeaderComponent={
-          bot?.working || detail?.recap ? (
+          thread?.working || detail?.recap ? (
             <View style={{ gap: 6, paddingTop: 12 }}>
-              {bot?.working ? <Typing working={bot.working} /> : null}
+              {thread?.working ? <Typing working={thread.working} /> : null}
               {detail?.recap ? (
                 <Text
                   selectable
@@ -132,11 +143,11 @@ export default function Conversation() {
               </Text>
             ) : null}
             <Bubble
-              bot={{ id: botId }}
               color={color}
               message={item.message}
               onLongPress={() => setHeld(item.message)}
               tail={item.tail}
+              threadId={threadId}
             />
           </View>
         )}
@@ -154,32 +165,45 @@ export default function Conversation() {
           }}
           style={{ paddingBottom: bottom + 6 }}
         >
-          {bot ? (
+          {chat?.hold ? (
+            <Note>{chat.hold}</Note>
+          ) : chat ? (
             <Composer
-              bot={bot}
+              chat={chat}
               color={color}
               onReplied={() => setReplyTo(null)}
               replyTo={replyTo}
             />
-          ) : (
-            <Note>{host ? "" : "This bot's computer is out of reach."}</Note>
+          ) : hosts.length ? null : (
+            <Note>Can't reach your computers right now.</Note>
           )}
         </View>
       </KeyboardStickyView>
+      {failure && !detail && !chat?.hold ? (
+        <View
+          style={{
+            left: 0,
+            position: "absolute",
+            right: 0,
+            top: top + topBarHeight + 60,
+          }}
+        >
+          <Failure
+            message={failure}
+            onRetry={() => store.refresh(threadKey(threadId))}
+            title="Couldn't load this thread"
+          />
+        </View>
+      ) : null}
       <TopBar
         middle={
-          bot ? (
+          chat ? (
             <Pressable
-              accessibilityLabel={`${bot.name}'s profile`}
-              onPress={() => router.push(profile)}
+              accessibilityLabel={`About ${chat.title}`}
+              onPress={() => router.push(`/threads/${threadId}/about`)}
               style={{ alignItems: "center" }}
             >
-              <BotAvatar
-                bot={bot}
-                size={60}
-                waiting={Boolean(bot.drafts)}
-                working={Boolean(bot.working)}
-              />
+              <BotAvatar bot={chat.bot} size={60} thread={chat.thread} />
               <Glass
                 style={{
                   alignItems: "center",
@@ -200,7 +224,7 @@ export default function Conversation() {
                     maxWidth: 180,
                   }}
                 >
-                  {bot.name}
+                  {chat.title}
                 </Text>
                 <Icon color={colors.tertiary} name="chevron.right" size={11} />
               </Glass>
@@ -208,22 +232,22 @@ export default function Conversation() {
           ) : null
         }
         right={
-          bot && host?.voice ? (
+          chat && host?.voice ? (
             <GlassButton
               icon="phone"
-              label={`Call ${bot.name}`}
-              onPress={() => router.push(`/bots/${botId}/call`)}
+              label={`Call ${chat.bot.name}`}
+              onPress={() => router.push(`/threads/${threadId}/call`)}
             />
           ) : null
         }
       />
       {held ? (
         <Tapback
-          bot={{ id: botId }}
           color={color}
           message={held}
           onClose={() => setHeld(null)}
           onReply={() => setReplyTo(held)}
+          threadId={threadId}
         />
       ) : null}
     </View>

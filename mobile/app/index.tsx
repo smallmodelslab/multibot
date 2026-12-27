@@ -1,31 +1,48 @@
-import { Link, router, Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
-import { draftsWaiting, type Bot } from "@wrkrsh/multibots-runtime";
-import { pin, remove } from "../src/actions";
-import { BotAvatar } from "../src/bot-avatar";
+import { draftsWaiting } from "@wrkrsh/multibots-runtime";
+import { pin, remove, showError, startThread } from "../src/actions";
+import { BotAvatar, StatusDot } from "../src/bot-avatar";
 import {
-  botsKey,
+  outdated,
   store,
-  useBots,
+  threadsKey,
+  useChats,
   useComputers,
   useFailure,
   useSeen,
+  useTeamsFresh,
+  type Chat,
 } from "../src/data";
 import { Failure } from "../src/failure";
 import { colors, Note, Icon } from "../src/ui";
 
-// When a bot last did something, which orders the list, newest first.
-const activity = (bot: Bot) => bot.last?.at ?? bot.createdAt;
+// Pinned ones first, as they were pinned, then by when they last did
+// something, newest first.
+const activity = ({ thread }: Chat) => thread.last?.at ?? thread.createdAt;
+const inOrder = (chats: Chat[]) => [
+  ...chats
+    .filter(({ thread }) => thread.pinnedAt !== null)
+    .sort((a, b) => a.thread.pinnedAt! - b.thread.pinnedAt!),
+  ...chats
+    .filter(({ thread }) => thread.pinnedAt === null)
+    .sort((a, b) => activity(b) - activity(a)),
+];
 
-const chatOf = (bot: Bot) => `/bots/${bot.id}` as const;
+const open = (id: string) => router.push(`/threads/${id}`);
 
-// What the mark on its avatar says, for who can't see it.
-const waitingHint = (bot: Bot) =>
-  bot.drafts ? `${draftsWaiting(bot.drafts)}.` : undefined;
+// Why nothing can be said in it now, what the bot is doing there, or what was
+// said last.
+const lineOf = ({ hold, thread }: Chat) =>
+  hold ?? thread.working ?? botPreview(thread);
+
+// What the dot of one says, for who can't see it.
+const waitingHint = ({ thread }: Chat) =>
+  thread.drafts ? `${draftsWaiting(thread.drafts)}.` : undefined;
 
 const Dot = ({ shown }: { shown: boolean }) => (
   <View
@@ -38,46 +55,51 @@ const Dot = ({ shown }: { shown: boolean }) => (
   />
 );
 
-const Pinned = ({ bot, unread }: { bot: Bot; unread: boolean }) => (
-  <Link asChild href={chatOf(bot)}>
-    <Link.Trigger>
-      <Pressable
-        accessibilityHint={waitingHint(bot)}
-        style={{ alignItems: "center", gap: 6, width: "33.3%" }}
-      >
-        <View>
-          <BotAvatar
-            bot={bot}
-            size={84}
-            waiting={Boolean(bot.drafts)}
-            working={Boolean(bot.working)}
-          />
-          <View style={{ left: 2, position: "absolute", top: 18 }}>
-            <Dot shown={unread} />
-          </View>
-        </View>
+// The bot, which is its main thread.
+const Main = ({ chat, unread }: { chat: Chat; unread: boolean }) => {
+  const line = lineOf(chat);
+  return (
+    <Pressable
+      accessibilityHint={waitingHint(chat)}
+      onPress={() => open(chat.thread.id)}
+      style={({ pressed }) => ({
+        alignItems: "center",
+        gap: 6,
+        opacity: pressed ? 0.6 : 1,
+        paddingHorizontal: 32,
+      })}
+    >
+      <BotAvatar bot={chat.bot} size={112} thread={chat.thread} />
+      <View style={{ alignItems: "center", flexDirection: "row", gap: 8 }}>
+        {unread ? <Dot shown /> : null}
         <Text
           numberOfLines={1}
-          style={{ color: colors.secondary, fontSize: 13, maxWidth: 104 }}
+          style={{
+            color: colors.label,
+            flexShrink: 1,
+            fontSize: 28,
+            fontWeight: "700",
+          }}
         >
-          {bot.name}
+          {chat.title}
         </Text>
-      </Pressable>
-    </Link.Trigger>
-    <Link.Menu>
-      <Link.MenuAction icon="pin.slash" onPress={() => pin(bot, false)}>
-        Unpin
-      </Link.MenuAction>
-      <Link.MenuAction
-        destructive
-        icon="trash"
-        onPress={() => void remove(bot)}
-      >
-        Delete
-      </Link.MenuAction>
-    </Link.Menu>
-  </Link>
-);
+      </View>
+      {line ? (
+        <Text
+          numberOfLines={2}
+          style={{
+            color: colors.secondary,
+            fontSize: 15,
+            lineHeight: 20,
+            textAlign: "center",
+          }}
+        >
+          {line}
+        </Text>
+      ) : null}
+    </Pressable>
+  );
+};
 
 const Action = ({
   color,
@@ -86,7 +108,7 @@ const Action = ({
   onPress,
 }: {
   color: string;
-  icon: "pin.fill" | "trash.fill";
+  icon: "pin.fill" | "pin.slash.fill" | "trash.fill";
   label: string;
   onPress: () => void;
 }) => (
@@ -104,172 +126,206 @@ const Action = ({
   </Pressable>
 );
 
-const BotRow = ({
-  bot,
+// A thread by its title; only a team bot, which is another, and the bot itself
+// among what a search finds, show a face. The main thread stays as it is, and
+// a team bot is deleted or left from a computer.
+const ChatRow = ({
+  chat,
   now,
   unread,
 }: {
-  bot: Bot;
+  chat: Chat;
   now: number;
   unread: boolean;
-}) => (
-  <Swipeable
-    friction={2}
-    renderLeftActions={(_progress, _translation, swipeable) => (
-      <Action
-        color="#FF9F0A"
-        icon="pin.fill"
-        label={`Pin ${bot.name}`}
-        onPress={() => {
-          swipeable.close();
-          pin(bot, true);
-        }}
-      />
-    )}
-    renderRightActions={(_progress, _translation, swipeable) => (
-      <Action
-        color="#FF3B30"
-        icon="trash.fill"
-        label={`Delete ${bot.name}`}
-        onPress={() => {
-          swipeable.close();
-          void remove(bot);
-        }}
-      />
-    )}
-  >
-    <Pressable
-      accessibilityHint={waitingHint(bot)}
-      onPress={() => router.push(chatOf(bot))}
-      style={({ pressed }) => ({
-        alignItems: "center",
-        backgroundColor: pressed ? colors.fill : colors.background,
-        flexDirection: "row",
-        gap: 10,
-        paddingLeft: 8,
-      })}
+}) => {
+  const { bot, hold, kind, thread, title } = chat;
+  const pinned = thread.pinnedAt !== null;
+  const line = lineOf(chat);
+  return (
+    <Swipeable
+      enabled={kind !== "main"}
+      friction={2}
+      renderLeftActions={(_progress, _translation, swipeable) => (
+        <Action
+          color="#FF9F0A"
+          icon={pinned ? "pin.slash.fill" : "pin.fill"}
+          label={`${pinned ? "Unpin" : "Pin"} ${title}`}
+          onPress={() => {
+            swipeable.close();
+            pin(chat, !pinned);
+          }}
+        />
+      )}
+      renderRightActions={
+        kind === "thread"
+          ? (_progress, _translation, swipeable) => (
+              <Action
+                color="#FF3B30"
+                icon="trash.fill"
+                label={`Delete ${title}`}
+                onPress={() => {
+                  swipeable.close();
+                  void remove(thread);
+                }}
+              />
+            )
+          : undefined
+      }
     >
-      <Dot shown={unread} />
-      <BotAvatar
-        bot={bot}
-        size={56}
-        waiting={Boolean(bot.drafts)}
-        working={Boolean(bot.working)}
-      />
-      <View
-        style={{
-          borderBottomColor: colors.separator,
-          borderBottomWidth: 0.5,
-          flex: 1,
-          gap: 2,
-          paddingRight: 16,
-          paddingVertical: 12,
-        }}
+      <Pressable
+        accessibilityHint={waitingHint(chat)}
+        onPress={() => open(thread.id)}
+        style={({ pressed }) => ({
+          alignItems: "center",
+          backgroundColor: pressed ? colors.fill : colors.background,
+          flexDirection: "row",
+          gap: 10,
+          paddingLeft: 8,
+        })}
       >
-        <View style={{ alignItems: "center", flexDirection: "row", gap: 6 }}>
-          <Text
-            numberOfLines={1}
-            style={{
-              color: colors.label,
-              flex: 1,
-              fontSize: 17,
-              fontWeight: "600",
-            }}
-          >
-            {bot.name}
-          </Text>
-          {bot.last ? (
-            <Text style={{ color: colors.secondary, fontSize: 15 }}>
-              {listTime(bot.last.at, now)}
+        <Dot shown={unread} />
+        {kind === "thread" ? null : (
+          <BotAvatar bot={bot} size={48} thread={thread} />
+        )}
+        <View
+          style={{
+            borderBottomColor: colors.separator,
+            borderBottomWidth: 0.5,
+            flex: 1,
+            gap: 2,
+            paddingRight: 16,
+            paddingVertical: 12,
+          }}
+        >
+          <View style={{ alignItems: "center", flexDirection: "row", gap: 6 }}>
+            <Text
+              numberOfLines={1}
+              style={{
+                color: hold ? colors.secondary : colors.label,
+                flex: 1,
+                fontSize: 17,
+                fontWeight: "600",
+              }}
+            >
+              {title}
+            </Text>
+            {kind === "thread" ? <StatusDot size={10} thread={thread} /> : null}
+            {pinned && kind !== "main" ? (
+              <Icon color={colors.tertiary} name="pin.fill" size={13} />
+            ) : null}
+            {thread.last ? (
+              <Text style={{ color: colors.secondary, fontSize: 15 }}>
+                {listTime(thread.last.at, now)}
+              </Text>
+            ) : null}
+            <Icon color={colors.tertiary} name="chevron.right" size={13} />
+          </View>
+          {line ? (
+            <Text
+              numberOfLines={2}
+              style={{ color: colors.secondary, fontSize: 15, lineHeight: 20 }}
+            >
+              {line}
             </Text>
           ) : null}
-          <Icon color={colors.tertiary} name="chevron.right" size={13} />
         </View>
-        <Text
-          numberOfLines={2}
-          style={{ color: colors.secondary, fontSize: 15, lineHeight: 20 }}
-        >
-          {bot.working ?? botPreview(bot)}
-        </Text>
-      </View>
-    </Pressable>
-  </Swipeable>
-);
+      </Pressable>
+    </Swipeable>
+  );
+};
 
-export default function Bots() {
+// The bot with its threads, then the team bots the user is in.
+export default function Home() {
   const { hosts, offline } = useComputers();
-  const bots = useBots();
-  const failure = useFailure(botsKey);
+  const chats = useChats();
+  const failure = useFailure(threadsKey);
   const seen = useSeen();
   const [query, setQuery] = useState("");
+  const [starting, setStarting] = useState(false);
+  useTeamsFresh();
   const now = Date.now();
   const typed = query.trim().toLowerCase();
-  const unread = (bot: Bot) =>
-    bot.last?.role === "bot" && !bot.last.known && seen[bot.id] !== bot.last.id;
-  const pinned = typed
-    ? []
-    : (bots ?? [])
-        .filter((bot) => bot.pinnedAt !== null)
-        .sort((a, b) => a.pinnedAt! - b.pinnedAt!);
-  const rest = (bots ?? [])
-    .filter((bot) =>
-      typed
-        ? `${bot.name} ${bot.last?.text ?? ""}`.toLowerCase().includes(typed)
-        : bot.pinnedAt === null,
-    )
-    .sort((a, b) => activity(b) - activity(a));
+  const servers = hosts.filter(({ server }) => server);
+  const usable = servers.some((host) => !outdated(host));
+  const unread = ({ thread: { id, last } }: Chat) =>
+    last?.role === "bot" && !last.known && seen[id] !== last.id;
+  const main = chats.find(({ kind }) => kind === "main");
+  const found = (chat: Chat) =>
+    `${chat.title} ${chat.thread.last?.text ?? ""}`
+      .toLowerCase()
+      .includes(typed);
+  const rows = (kind: Chat["kind"]) =>
+    inOrder(chats.filter((chat) => chat.kind === kind && found(chat)));
+  const lists = [
+    typed ? [...rows("main"), ...rows("thread")] : rows("thread"),
+    rows("team"),
+  ].filter((list) => list.length);
+  const start = () => {
+    setStarting(true);
+    startThread()
+      .then(({ id }) => open(id), showError)
+      .finally(() => setStarting(false));
+  };
 
   return (
     <>
       <ScrollView
-        contentContainerStyle={{ gap: 20, paddingBottom: 24, paddingTop: 8 }}
+        contentContainerStyle={{ gap: 28, paddingBottom: 24, paddingTop: 8 }}
         contentInsetAdjustmentBehavior="automatic"
       >
-        {!hosts.length && !offline.length ? (
-          <View style={{ alignItems: "center", gap: 14, paddingTop: 120 }}>
-            <Note>Your bots live on your computers.</Note>
-            <Pressable onPress={() => router.push("/computers")}>
-              <Text
-                style={{ color: colors.blue, fontSize: 17, fontWeight: "600" }}
-              >
-                Add a Computer
-              </Text>
-            </Pressable>
-          </View>
-        ) : !hosts.length ? (
-          <View style={{ paddingTop: 120 }}>
-            <Note>Can't reach your computers right now.</Note>
-          </View>
-        ) : failure ? (
-          <View style={{ paddingTop: bots ? 0 : 120 }}>
-            <Failure
-              message={failure}
-              onRetry={() => store.refresh(botsKey)}
-              title={
-                bots ? "Couldn't refresh your bots" : "Couldn't load your bots"
-              }
-            />
-          </View>
-        ) : null}
-        {pinned.length ? (
+        {usable && !failure ? null : (
           <View
             style={{
-              flexDirection: "row",
-              flexWrap: "wrap",
-              paddingHorizontal: 8,
-              rowGap: 18,
+              alignItems: "center",
+              gap: 14,
+              paddingTop: chats.length ? 0 : 120,
             }}
           >
-            {pinned.map((bot) => (
-              <Pinned bot={bot} key={bot.id} unread={unread(bot)} />
+            {!hosts.length && !offline.length ? (
+              <>
+                <Note>Your bot lives on your computers.</Note>
+                <Pressable onPress={() => router.push("/computers")}>
+                  <Text
+                    style={{
+                      color: colors.blue,
+                      fontSize: 17,
+                      fontWeight: "600",
+                    }}
+                  >
+                    Add a Computer
+                  </Text>
+                </Pressable>
+              </>
+            ) : !hosts.length ? (
+              <Note>Can't reach your computers right now.</Note>
+            ) : servers.length && !usable ? (
+              servers.map((host) => <Note key={host.id}>{outdated(host)}</Note>)
+            ) : failure ? (
+              <Failure
+                message={failure}
+                onRetry={() => store.refresh(threadsKey)}
+                title={
+                  main
+                    ? "Couldn't refresh your threads"
+                    : "Couldn't load your threads"
+                }
+              />
+            ) : null}
+          </View>
+        )}
+        {main && !typed ? <Main chat={main} unread={unread(main)} /> : null}
+        {lists.map((list) => (
+          <View key={list[0]!.kind === "team" ? "team" : "threads"}>
+            {list.map((chat) => (
+              <ChatRow
+                chat={chat}
+                key={chat.thread.id}
+                now={now}
+                unread={unread(chat)}
+              />
             ))}
           </View>
-        ) : null}
-        <View>
-          {rest.map((bot) => (
-            <BotRow bot={bot} key={bot.id} now={now} unread={unread(bot)} />
-          ))}
-        </View>
+        ))}
       </ScrollView>
       <Stack.Toolbar placement="right">
         <Stack.Toolbar.Button
@@ -285,10 +341,13 @@ export default function Bots() {
       <Stack.Toolbar placement="bottom">
         <Stack.Toolbar.SearchBarSlot />
         <Stack.Toolbar.Button
-          accessibilityLabel="New message"
-          disabled={!hosts.length}
+          accessibilityHint={
+            usable ? undefined : "None of your servers can be used now."
+          }
+          accessibilityLabel="New thread"
+          disabled={!usable || starting}
           icon="square.and.pencil"
-          onPress={() => router.push("/new")}
+          onPress={start}
           separateBackground
         />
       </Stack.Toolbar>

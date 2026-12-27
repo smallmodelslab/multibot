@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { avatarColor } from "../../../../src/features/avatars/parts";
 import { BotAvatar } from "../../../src/bot-avatar";
-import { useBot } from "../../../src/data";
+import { useChat, type Chat } from "../../../src/data";
 import { Icon } from "../../../src/ui";
 import { useVoiceCall } from "../../../src/voice";
 
@@ -44,23 +44,23 @@ const CallButton = ({
 );
 
 const Call = ({
-  bot,
+  chat: { bot, thread },
   kind,
 }: {
-  bot: NonNullable<ReturnType<typeof useBot>["bot"]>;
+  chat: Chat;
   kind: "chatgpt" | "own";
 }) => {
   const { bottom, top } = useSafeAreaInsets();
   const [muted, setMuted] = useState(false);
-  const call = useVoiceCall(bot, kind, muted);
+  const call = useVoiceCall(thread.id, kind, muted);
   const [seen, setSeen] = useState(false);
-  // The bot's computer ends a call it can no longer hand on: once the bot
+  // The bot's computer ends a call it can no longer hand on: once the thread
   // it showed in this call is out of it, so is the phone. A call it was in
   // before, which this one ends, is not this one.
   useEffect(() => {
-    if (call.callId && bot.call === call.callId) setSeen(true);
+    if (call.callId && thread.call === call.callId) setSeen(true);
     else if (seen) router.back();
-  }, [bot.call, call.callId, seen]);
+  }, [thread.call, call.callId, seen]);
   return (
     <View
       style={{
@@ -116,13 +116,13 @@ const Call = ({
 };
 
 export default function VoiceChat() {
-  const { bot: botId } = useLocalSearchParams<{ bot: string }>();
-  const { bot, host } = useBot(botId);
+  const { thread: threadId } = useLocalSearchParams<{ thread: string }>();
+  const { chat, host } = useChat(threadId);
   useEffect(() => {
-    if (!bot || !host?.voice) router.back();
-  }, [bot, host]);
-  return bot && host?.voice ? (
-    <Call bot={bot} kind={host.voice.kind} />
+    if (!chat || !host?.voice) router.back();
+  }, [chat, host]);
+  return chat && host?.voice ? (
+    <Call chat={chat} kind={host.voice.kind} />
   ) : (
     <View style={{ backgroundColor: "#111114", flex: 1 }} />
   );

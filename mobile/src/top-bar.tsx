@@ -7,7 +7,7 @@ import { GlassButton } from "./ui";
 
 export const topBarHeight = 132;
 
-// The top of a conversation or a bot's profile, as Messages has it: glass
+// The top of a conversation or the page about it, as Messages has it: glass
 // buttons either side of what is in the middle, over what scrolls beneath,
 // which fades into it.
 export const TopBar = ({

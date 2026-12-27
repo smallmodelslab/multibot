@@ -6,12 +6,11 @@ import {
   draftOutcome,
   undecided,
   withDecided,
-  type Bot,
-  type BotDetail,
   type Draft,
+  type ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
-import { botKey, call, store, useBot, useComputers } from "./data";
+import { call, store, threadKey, useChat, useComputers } from "./data";
 import { colors } from "./ui";
 
 const Choice = ({
@@ -58,30 +57,30 @@ const Choice = ({
 // A text the bot wrote for the user to send from their Messages: to whom,
 // what it says, and whether to send it, then what came of that.
 export const DraftCard = ({
-  bot: { id },
   draft,
   fill,
   messageId,
+  threadId,
 }: {
-  bot: Pick<Bot, "id">;
   draft: Draft;
   fill: string;
   messageId: string;
+  threadId: string;
 }) => {
   const { cloud, hosts } = useComputers();
-  const { bot } = useBot(id);
+  const { chat } = useChat(threadId);
   const [deciding, setDeciding] = useState(false);
   // The card says what the user chose only once a server has it.
   const decide = async (send: boolean) => {
     setDeciding(true);
     try {
-      await call({ botId: id, messageId, send, type: "draft.decide" });
-      store.patch<BotDetail | null>(
-        botKey(id),
+      await call({ messageId, send, threadId, type: "draft.decide" });
+      store.patch<ThreadDetail | null>(
+        threadKey(threadId),
         (detail) => detail && withDecided(detail, messageId, draft, send),
       );
     } catch (error) {
-      void store.refresh(botKey(id));
+      void store.refresh(threadKey(threadId));
       showError(error);
     } finally {
       setDeciding(false);
@@ -90,7 +89,7 @@ export const DraftCard = ({
   const outcome = draftOutcome(draft);
   const { decline, send } = draftHolds(
     draft,
-    { server: bot?.server ?? "" },
+    { server: chat?.thread.server ?? "" },
     cloud ? [...hosts, cloud] : hosts,
   );
   return (

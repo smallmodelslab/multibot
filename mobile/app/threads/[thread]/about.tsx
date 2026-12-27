@@ -20,24 +20,38 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { describeTrigger } from "../../../../src/shared/routines";
+import {
+  accessoryNames,
+  glasses,
+  hats,
+} from "../../../../src/features/avatars/appearance";
+import { botColors } from "../../../../src/features/bots/colors";
 import type {
+  Accessories,
   Bot,
-  BotDetail,
   Host,
+  ThreadDetail,
   VoiceSettings,
 } from "@wrkrsh/multibots-runtime";
 import { languages, speeds, voices } from "../../../../src/shared/voice";
-import { change, pin, remove, showError } from "../../../src/actions";
+import {
+  pin,
+  remove,
+  showError,
+  updateBot,
+  updateThread,
+} from "../../../src/actions";
 import { BotAvatar } from "../../../src/bot-avatar";
 import {
-  botKey,
   call,
   store,
   useBot,
-  useBotDetail,
+  useChat,
   useFailure,
+  useThreadDetail,
   useWhiteboardImage,
   whiteboardKey,
+  type Chat,
 } from "../../../src/data";
 import { Failure } from "../../../src/failure";
 import { openFile } from "../../../src/files";
@@ -52,17 +66,6 @@ const tabs = [
   ["details", "Details"],
 ] as const;
 type Tab = (typeof tabs)[number][0];
-
-const update = (
-  bot: Bot,
-  edit: Partial<Pick<Bot, "name" | "instructions" | "voice">>,
-) =>
-  change<BotDetail | null>(
-    botKey(bot.id),
-    (current) =>
-      current ? { ...current, bot: { ...current.bot, ...edit } } : current,
-    call({ botId: bot.id, type: "bot.update", ...edit }),
-  );
 
 const bytes = (size: number) =>
   size < 1024
@@ -101,7 +104,7 @@ const ComputerTab = ({
   host,
   shown,
 }: {
-  detail: BotDetail;
+  detail: ThreadDetail;
   host: Host;
   shown: boolean;
 }) => (
@@ -110,7 +113,7 @@ const ComputerTab = ({
       <LiveScreen hostId={host.id} shown={shown} />
     ) : host.screen === "blocked" ? (
       <Note>
-        Bots on {host.name} can use its screen once it is allowed there.
+        Your bot can use {host.name}'s screen once it is allowed there.
       </Note>
     ) : null}
     <Group>
@@ -155,15 +158,15 @@ const ComputerTab = ({
 
 // The board the bot and the user draw on, as its computer draws it; it opens
 // to zoom in.
-const WhiteboardTab = ({ bot }: { bot: Bot }) => {
-  const image = useWhiteboardImage(bot.id);
-  const failure = useFailure(whiteboardKey(bot.id));
+const WhiteboardTab = ({ thread, title }: Chat) => {
+  const image = useWhiteboardImage(thread.id);
+  const failure = useFailure(whiteboardKey(thread.id));
   const [ratio, setRatio] = useState(4 / 3);
   if (image === undefined)
     return failure ? (
       <Failure
         message={failure}
-        onRetry={() => store.refresh(whiteboardKey(bot.id))}
+        onRetry={() => store.refresh(whiteboardKey(thread.id))}
         title="Couldn't load the whiteboard"
       />
     ) : (
@@ -171,7 +174,11 @@ const WhiteboardTab = ({ bot }: { bot: Bot }) => {
     );
   if (image === null) return <Note>Nothing drawn yet.</Note>;
   const open = async () => {
-    const file = new File(Paths.cache, `${bot.name} whiteboard.png`);
+    // A title may hold what a file's name can't.
+    const file = new File(
+      Paths.cache,
+      `${title.replace(/[/:]/g, "-")} whiteboard.png`,
+    );
     await file.write(image, { encoding: "base64" });
     await file.preview();
   };
@@ -196,14 +203,14 @@ const WhiteboardTab = ({ bot }: { bot: Bot }) => {
   );
 };
 
-const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
+const LibraryTab = ({ detail, id }: { detail: ThreadDetail; id: string }) =>
   detail.files.length ? (
     <Group>
       {detail.files.map((file, index) => (
         <Row
           first={index === 0}
           key={file.path}
-          onPress={() => openFile(bot.id, file.path).catch(showError)}
+          onPress={() => openFile(id, file.path).catch(showError)}
         >
           <Icon color={colors.secondary} name="doc" />
           <Text
@@ -223,8 +230,8 @@ const LibraryTab = ({ bot, detail }: { bot: Bot; detail: BotDetail }) =>
     <Note>No files yet.</Note>
   );
 
-// One of the bot's voice settings, as a menu of what it can be.
-const VoiceSetting = ({
+// One of the bot's settings, as a menu of what it can be.
+const Setting = ({
   first = false,
   label,
   onChange,
@@ -255,25 +262,47 @@ const VoiceSetting = ({
   </Row>
 );
 
-// Its voice is one of ChatGPT's, or of the speech server's when its
-// computer speaks on the user's own model, where it may also keep the
+const Look = ({ bot: { accessories, hue } }: { bot: Bot }) => {
+  const named = (values: readonly (keyof typeof accessoryNames)[]) =>
+    values.map((each): [string, string] => [each, accessoryNames[each]]);
+  const wear = (edit: Partial<Accessories>) =>
+    updateBot({ accessories: { ...accessories, ...edit } });
+  return (
+    <Group>
+      <Setting
+        first
+        label="Color"
+        onChange={(value) => updateBot({ hue: Number(value) })}
+        options={botColors.map((each) => [String(each.hue), each.name])}
+        value={String(hue)}
+      />
+      <Setting
+        label="Hat"
+        onChange={(value) => wear({ hat: value as Accessories["hat"] })}
+        options={named(hats)}
+        value={accessories.hat}
+      />
+      <Setting
+        label="Glasses"
+        onChange={(value) => wear({ glasses: value as Accessories["glasses"] })}
+        options={named(glasses)}
+        value={accessories.glasses}
+      />
+    </Group>
+  );
+};
+
+// Its voice is one of ChatGPT's, or of the speech server's when the main
+// thread's computer speaks on the user's own model, where it may also keep the
 // server's default.
-const VoiceSettings = ({
-  bot,
-  host,
-  voice,
-}: {
-  bot: Bot;
-  host: Host;
-  voice: VoiceSettings;
-}) => {
-  const set = (change: Partial<VoiceSettings>) =>
-    update(bot, { voice: { ...voice, ...change } });
-  const own = host.voice?.kind === "own" ? host.voice.voices : null;
+const Voice = ({ bot: { voice }, host }: { bot: Bot; host: Host | null }) => {
+  const set = (edit: Partial<VoiceSettings>) =>
+    updateBot({ voice: { ...voice, ...edit } });
+  const own = host?.voice?.kind === "own" ? host.voice.voices : null;
   return (
     <Group>
       {own ? (
-        <VoiceSetting
+        <Setting
           first
           label="Voice"
           onChange={(value) =>
@@ -290,7 +319,7 @@ const VoiceSettings = ({
           }
         />
       ) : (
-        <VoiceSetting
+        <Setting
           first
           label="Voice"
           onChange={(value) => set({ voice: value })}
@@ -301,13 +330,13 @@ const VoiceSettings = ({
           value={voice.voice}
         />
       )}
-      <VoiceSetting
+      <Setting
         label="Speed"
         onChange={(value) => set({ speed: value as VoiceSettings["speed"] })}
         options={Object.entries(speeds)}
         value={voice.speed}
       />
-      <VoiceSetting
+      <Setting
         label="Language"
         onChange={(value) => set({ language: value === "auto" ? null : value })}
         options={[
@@ -333,128 +362,212 @@ const useField = (saved: string, save: (value: string) => void) => {
   };
 };
 
-const DetailsTab = ({
+const NameField = ({
+  label,
+  onSave,
+  placeholder,
+  saved,
+}: {
+  label: string;
+  onSave: (name: string) => void;
+  placeholder?: string;
+  saved: string;
+}) => {
+  const field = useField(saved, (value) => {
+    if (value.trim()) onSave(value.trim());
+  });
+  return (
+    <Group>
+      <Row first>
+        <TextInput
+          {...field}
+          accessibilityLabel={label}
+          maxLength={60}
+          placeholder={placeholder}
+          placeholderTextColor={colors.tertiary}
+          style={{ color: colors.label, flex: 1, fontSize: 17 }}
+        />
+      </Row>
+    </Group>
+  );
+};
+
+const InstructionsField = ({
+  onSave,
+  placeholder,
+  saved,
+}: {
+  onSave: (instructions: string) => void;
+  placeholder: string;
+  saved: string;
+}) => (
+  <Group>
+    <TextInput
+      {...useField(saved, onSave)}
+      accessibilityLabel="Instructions"
+      multiline
+      placeholder={placeholder}
+      placeholderTextColor={colors.tertiary}
+      style={{
+        color: colors.label,
+        fontSize: 17,
+        lineHeight: 22,
+        minHeight: 110,
+        paddingHorizontal: 18,
+        paddingVertical: 14,
+      }}
+    />
+  </Group>
+);
+
+const Routines = ({
+  detail: { routines, webhooks },
+  id,
+}: {
+  detail: ThreadDetail;
+  id: string;
+}) =>
+  routines.length ? (
+    <View>
+      <Title>Routines</Title>
+      <Group>
+        {routines.map((routine, index) => (
+          <Row
+            first={index === 0}
+            key={routine.id}
+            onPress={() => router.push(`/threads/${id}/routines/${routine.id}`)}
+          >
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: colors.label, fontSize: 17 }}>
+                {routine.title}
+              </Text>
+              <Text style={{ color: colors.secondary, fontSize: 15 }}>
+                {describeTrigger(routine, webhooks[routine.id])}
+              </Text>
+            </View>
+            <Switch
+              onValueChange={(enabled) =>
+                void call({
+                  enabled,
+                  routineId: routine.id,
+                  threadId: id,
+                  type: "routine.enable",
+                }).catch(showError)
+              }
+              value={routine.enabled}
+            />
+          </Row>
+        ))}
+      </Group>
+    </View>
+  ) : null;
+
+// The main thread goes by the bot, so its details are the bot's own, in every
+// thread.
+const MainDetails = ({
   bot,
   detail,
   host,
 }: {
   bot: Bot;
-  detail: BotDetail;
-  host: Host;
+  detail: ThreadDetail;
+  host: Host | null;
+}) => (
+  <>
+    <NameField
+      label="Name"
+      onSave={(name) => updateBot({ name })}
+      saved={bot.name}
+    />
+    <Look bot={bot} />
+    <InstructionsField
+      onSave={(instructions) => updateBot({ instructions })}
+      placeholder="How should it work, in every thread?"
+      saved={bot.instructions}
+    />
+    <Routines detail={detail} id={bot.main} />
+    <View>
+      <Title>Voice chat</Title>
+      <Voice bot={bot} host={host} />
+    </View>
+  </>
+);
+
+const ThreadDetails = ({
+  chat,
+  detail,
+}: {
+  chat: Chat;
+  detail: ThreadDetail;
 }) => {
-  const name = useField(detail.bot.name, (value) => {
-    if (value.trim()) update(bot, { name: value.trim() });
-  });
-  const instructions = useField(detail.bot.instructions, (value) =>
-    update(bot, { instructions: value }),
-  );
+  const { kind, thread } = chat;
   return (
     <>
-      <Group>
-        <Row first>
-          <TextInput
-            {...name}
-            accessibilityLabel="Name"
-            maxLength={40}
-            style={{ color: colors.label, flex: 1, fontSize: 17 }}
+      {kind === "thread" ? (
+        <>
+          <NameField
+            label="Thread name"
+            onSave={(title) => updateThread(thread, { title })}
+            placeholder={chat.title}
+            saved={thread.title ?? ""}
           />
-        </Row>
-      </Group>
-      <Group>
-        <TextInput
-          {...instructions}
-          accessibilityLabel="Instructions"
-          multiline
-          placeholder="What's it for?"
-          placeholderTextColor={colors.tertiary}
-          style={{
-            color: colors.label,
-            fontSize: 17,
-            lineHeight: 22,
-            minHeight: 110,
-            paddingHorizontal: 18,
-            paddingVertical: 14,
-          }}
-        />
-      </Group>
-      {detail.routines.length ? (
-        <View>
-          <Title>Routines</Title>
-          <Group>
-            {detail.routines.map((routine, index) => (
-              <Row
-                first={index === 0}
-                key={routine.id}
-                onPress={() =>
-                  router.push(`/bots/${bot.id}/routines/${routine.id}`)
-                }
-              >
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={{ color: colors.label, fontSize: 17 }}>
-                    {routine.title}
-                  </Text>
-                  <Text style={{ color: colors.secondary, fontSize: 15 }}>
-                    {describeTrigger(routine, detail.webhooks[routine.id])}
-                  </Text>
-                </View>
-                <Switch
-                  onValueChange={(enabled) =>
-                    void call({
-                      botId: bot.id,
-                      enabled,
-                      routineId: routine.id,
-                      type: "routine.enable",
-                    }).catch(showError)
-                  }
-                  value={routine.enabled}
-                />
-              </Row>
-            ))}
-          </Group>
-        </View>
+          <InstructionsField
+            onSave={(instructions) => updateThread(thread, { instructions })}
+            placeholder="What's this thread for?"
+            saved={thread.instructions}
+          />
+        </>
       ) : null}
-      <View>
-        <Title>Voice chat</Title>
-        <VoiceSettings bot={bot} host={host} voice={detail.bot.voice} />
-      </View>
+      <Routines detail={detail} id={thread.id} />
       <Group>
         <Row first>
           <Label>Pinned</Label>
           <Switch
-            onValueChange={(pinned) => pin(bot, pinned)}
-            value={bot.pinnedAt !== null}
+            onValueChange={(pinned) => pin(chat, pinned)}
+            value={thread.pinnedAt !== null}
           />
         </Row>
       </Group>
-      <Group>
-        <Row
-          first
-          onPress={() =>
-            void remove(bot).then((gone) => gone && router.dismissTo("/"))
-          }
-        >
-          <Text style={{ color: colors.red, fontSize: 17 }}>Delete Bot</Text>
-        </Row>
-      </Group>
+      {kind === "thread" ? (
+        <Group>
+          <Row
+            first
+            onPress={() =>
+              void remove(thread).then((gone) => gone && router.dismissTo("/"))
+            }
+          >
+            <Text style={{ color: colors.red, fontSize: 17 }}>
+              Delete Thread
+            </Text>
+          </Row>
+        </Group>
+      ) : null}
     </>
   );
 };
 
-// A bot's own page, as Messages shows a contact's: the bot, and tabs for
-// the computer it runs on, the whiteboard it shares with the user, the files
-// it keeps and its details.
-export default function Profile() {
-  const { bot: botId } = useLocalSearchParams<{ bot: string }>();
-  const { bot, host } = useBot(botId);
-  const detail = useBotDetail(botId);
-  const [tab, setTab] = useState<Tab>("computer");
+// The page about a conversation, as Messages has a contact's: who answers in
+// it, and tabs for the computer it runs on, the whiteboard it shares with the
+// user, the files it keeps and its details, which are the bot's own for the
+// main thread.
+export default function About() {
+  const { thread: threadId } = useLocalSearchParams<{ thread: string }>();
+  const { chat, host } = useChat(threadId);
+  const bot = useBot();
+  const detail = useThreadDetail(threadId);
+  const [picked, setPicked] = useState<Tab>("computer");
   const focused = useIsFocused();
   const { top } = useSafeAreaInsets();
+  // One running where the phone doesn't reach, as in Multibots Cloud, has no
+  // computer to show.
+  const shown = tabs.filter(([value]) => host || value !== "computer");
+  const tab = shown.some(([value]) => value === picked) ? picked : shown[0]![0];
+  const doing = chat?.thread.working ?? (host && `On ${host.name}`);
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
       <Stack.Screen options={{ headerShown: false }} />
-      {bot && host ? (
+      {chat ? (
         <ScrollView
           contentContainerStyle={{
             gap: 22,
@@ -464,28 +577,30 @@ export default function Profile() {
           contentInsetAdjustmentBehavior="never"
           keyboardDismissMode="interactive"
         >
-          <View style={{ alignItems: "center", gap: 6 }}>
-            <BotAvatar
-              bot={bot}
-              size={128}
-              waiting={Boolean(bot.drafts)}
-              working={Boolean(bot.working)}
-            />
+          <View style={{ alignItems: "center", gap: 6, paddingHorizontal: 16 }}>
+            <BotAvatar bot={chat.bot} size={128} thread={chat.thread} />
             <Text
               selectable
-              style={{ color: colors.label, fontSize: 32, fontWeight: "700" }}
+              style={{
+                color: colors.label,
+                fontSize: 32,
+                fontWeight: "700",
+                textAlign: "center",
+              }}
             >
-              {bot.name}
+              {chat.title}
             </Text>
-            <Text style={{ color: colors.secondary, fontSize: 15 }}>
-              {bot.working ?? `On ${host.name}`}
-            </Text>
-            {host.voice ? (
+            {doing ? (
+              <Text style={{ color: colors.secondary, fontSize: 15 }}>
+                {doing}
+              </Text>
+            ) : null}
+            {host?.voice ? (
               <View style={{ paddingTop: 12 }}>
                 <GlassButton
                   icon="phone.fill"
-                  label={`Call ${bot.name}`}
-                  onPress={() => router.push(`/bots/${botId}/call`)}
+                  label={`Call ${chat.bot.name}`}
+                  onPress={() => router.push(`/threads/${threadId}/call`)}
                   size={56}
                 />
               </View>
@@ -498,11 +613,11 @@ export default function Profile() {
               paddingHorizontal: 12,
             }}
           >
-            {tabs.map(([value, label]) => (
+            {shown.map(([value, label]) => (
               <Pressable
                 accessibilityState={{ selected: tab === value }}
                 key={value}
-                onPress={() => setTab(value)}
+                onPress={() => setPicked(value)}
                 style={{ paddingHorizontal: 11, paddingVertical: 6 }}
               >
                 <Text
@@ -518,16 +633,20 @@ export default function Profile() {
             ))}
           </View>
           <View style={{ gap: 22, paddingHorizontal: 16 }}>
-            {!detail ? (
+            {!detail && chat.hold ? (
+              <Note>{chat.hold}</Note>
+            ) : !detail ? (
               <ActivityIndicator />
-            ) : tab === "computer" ? (
+            ) : tab === "computer" && host ? (
               <ComputerTab detail={detail} host={host} shown={focused} />
             ) : tab === "whiteboard" ? (
-              <WhiteboardTab bot={bot} />
+              <WhiteboardTab {...chat} />
             ) : tab === "library" ? (
-              <LibraryTab bot={bot} detail={detail} />
+              <LibraryTab detail={detail} id={threadId} />
+            ) : chat.kind === "main" && bot ? (
+              <MainDetails bot={bot} detail={detail} host={host} />
             ) : (
-              <DetailsTab bot={bot} detail={detail} host={host} key={bot.id} />
+              <ThreadDetails chat={chat} detail={detail} />
             )}
           </View>
         </ScrollView>

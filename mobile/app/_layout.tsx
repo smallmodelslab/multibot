@@ -19,11 +19,7 @@ export default function Layout() {
           >
             <Stack.Screen
               name="index"
-              options={{
-                headerLargeTitle: true,
-                headerTransparent: true,
-                title: "Multibots",
-              }}
+              options={{ headerTransparent: true, title: "" }}
             />
             <Stack.Screen
               name="computers"
@@ -35,23 +31,19 @@ export default function Layout() {
               }}
             />
             <Stack.Screen
-              name="new"
-              options={{ presentation: "modal", title: "New Message" }}
-            />
-            <Stack.Screen
-              name="bots/[bot]/index"
+              name="threads/[thread]/index"
               options={{ headerTransparent: true, title: "" }}
             />
             <Stack.Screen
-              name="bots/[bot]/profile"
+              name="threads/[thread]/about"
               options={{ headerTransparent: true, title: "" }}
             />
             <Stack.Screen
-              name="bots/[bot]/routines/[routine]"
+              name="threads/[thread]/routines/[routine]"
               options={{ headerTransparent: true, title: "" }}
             />
             <Stack.Screen
-              name="bots/[bot]/call"
+              name="threads/[thread]/call"
               options={{ headerShown: false, presentation: "fullScreenModal" }}
             />
           </Stack>

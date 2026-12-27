@@ -26,7 +26,7 @@ at it, and neither applies:
   routine edits, and their voice on calls that use the user's own speech
   models go over Tailscale to Multibots on the user's own Macs or Linux
   computers (`src/shared/peer.ts`, `mobile/src/data.ts`), which hold the
-  bots. The live screen is a WebRTC stream from that computer to the phone
+  threads. The live screen is a WebRTC stream from that computer to the phone
   over the tailnet.
 - **OpenAI, on a ChatGPT voice call.** The user's computer places the call
   with its own ChatGPT sign-in, and the phone's microphone audio then goes
