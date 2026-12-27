@@ -17,7 +17,7 @@ use multibot_client::protocol::{Accessories, feature_command};
 use serde_json::json;
 
 use super::{
-    LONGEST_INSTRUCTIONS, LONGEST_NAME,
+    LONGEST_NAME, instructions_hold,
     look::{GLASSES, HATS, colors, wearing},
 };
 use crate::{
@@ -154,12 +154,7 @@ impl NewTeam {
         let missing = |field| Self::says(field, cx).is_empty();
         match self.step {
             Step::Name if missing(&self.name) => Some("Give it a name first"),
-            Step::Purpose
-                if self.purpose.read(cx).value().trim().encode_utf16().count()
-                    > LONGEST_INSTRUCTIONS =>
-            {
-                Some("Shorten the instructions to 20,000 characters or fewer")
-            }
+            Step::Purpose => instructions_hold(&self.purpose.read(cx).value()),
             Step::Hosting if missing(&self.invite) => Some("Paste your invite code first"),
             Step::Hosting if missing(&self.key) => Some("Paste a key first"),
             _ => None,

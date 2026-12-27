@@ -15,7 +15,10 @@ mod team;
 mod webhook;
 pub mod whiteboard;
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, AppContext as _, Context, Div, Entity,
@@ -61,6 +64,16 @@ const LIT_MS: u64 = 1600;
 /// A team bot's name and instructions are as long as its server takes.
 const LONGEST_NAME: usize = 40;
 const LONGEST_INSTRUCTIONS: usize = 20_000;
+
+fn instructions_hold(words: &str) -> Option<&'static str> {
+    (words.trim().encode_utf16().count() > LONGEST_INSTRUCTIONS)
+        .then_some("Shorten the instructions to 20,000 characters or fewer")
+}
+
+/// A team bot's owner can leave the panel while shortening the instructions.
+#[derive(Default)]
+struct Unsent(HashMap<String, String>);
+impl gpui::Global for Unsent {}
 
 pub struct Details {
     talk: Talk,
@@ -151,11 +164,16 @@ impl Details {
                 .validate(move |name, _| !shared || name.encode_utf16().count() <= LONGEST_NAME)
                 .default_value(name(&talk))
         });
+        let draft = talk
+            .team
+            .as_ref()
+            .filter(|team| team.owned())
+            .and_then(|team| cx.default_global::<Unsent>().0.remove(&team.id));
         let instructions_field = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(4, 14)
                 .placeholder("What's it for?")
-                .default_value(instructions(&talk))
+                .default_value(draft.unwrap_or_else(|| instructions(&talk)))
         });
         let subscriptions = vec![
             cx.observe_in(&store::store(cx), window, |this, _, window, cx| {
@@ -176,13 +194,23 @@ impl Details {
                 }
                 _ => {}
             }),
-            cx.subscribe(&instructions_field, |this, _, event, cx| {
-                if matches!(event, InputEvent::Blur) {
-                    this.keep(cx);
-                }
+            cx.subscribe(&instructions_field, |this, _, event, cx| match event {
+                InputEvent::Blur => this.keep(cx),
+                InputEvent::Change if this.talk.team.is_some() => cx.notify(),
+                _ => {}
             }),
             // The panel may close while one is still being written.
-            cx.on_release(|this, cx| this.keep(cx)),
+            cx.on_release(|this, cx| {
+                this.keep(cx);
+                if let Some(team) = this.talk.team.as_ref().filter(|team| team.owned())
+                    && this.instructions_hold(cx).is_some()
+                {
+                    let draft = this.instructions.state.read(cx).value().to_string();
+                    cx.default_global::<Unsent>()
+                        .0
+                        .insert(team.id.clone(), draft);
+                }
+            }),
         ];
         let key = talk
             .team
@@ -218,6 +246,11 @@ impl Details {
         self.talk = talk;
     }
 
+    fn instructions_hold(&self, cx: &App) -> Option<&'static str> {
+        self.talk.team.as_ref()?;
+        instructions_hold(&self.instructions.state.read(cx).value())
+    }
+
     fn keep(&mut self, cx: &mut App) {
         let talk = self.talk.clone();
         if !talk.main
@@ -239,14 +272,18 @@ impl Details {
         }
         if !talk.main
             && !talk.starts
+            && self.instructions_hold(cx).is_none()
+            && talk
+                .team
+                .as_ref()
+                .is_none_or(|team| team.owned() && !team.away)
             && let Some(words) = self.instructions.written(cx)
         {
             let set = json!({ "instructions": words });
             match &talk.team {
-                Some(team) if team.owned() && !team.away => {
+                Some(team) => {
                     crate::team::change(team, set, |team| team.instructions = Some(words), cx);
                 }
-                Some(_) => {}
                 None => change(&talk, set, |thread| thread.instructions = words, cx),
             }
         }
@@ -439,18 +476,22 @@ impl Details {
     /// What it is for, as the user writes it.
     fn purpose(&self, cx: &App) -> Div {
         let hold = self.talk.team.as_ref().and_then(|team| team.away_hold());
-        section("Instructions").child(match hold {
-            Some(hold) => muted(hold, cx),
-            None => writable(cx).child(
-                Textarea::new(&self.instructions.state)
-                    .aria_label("Instructions")
-                    .appearance(false)
-                    .px(px(2.))
-                    .py(px(2.))
-                    .text_size(px(13.))
-                    .line_height(px(20.)),
-            ),
-        })
+        section("Instructions")
+            .child(match hold {
+                Some(hold) => muted(hold, cx),
+                None => writable(cx).child(
+                    Textarea::new(&self.instructions.state)
+                        .aria_label("Instructions")
+                        .appearance(false)
+                        .px(px(2.))
+                        .py(px(2.))
+                        .text_size(px(13.))
+                        .line_height(px(20.)),
+                ),
+            })
+            .when_some(self.instructions_hold(cx), |section, why| {
+                section.child(muted(why, cx).text_color(cx.palette().red))
+            })
     }
 
     fn notifications(&self, cx: &mut App) -> Option<AnyElement> {
