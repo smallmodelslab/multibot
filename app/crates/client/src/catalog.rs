@@ -185,7 +185,10 @@ fn fetch(url: &str, start: u64) -> Result<ureq::http::Response<ureq::Body>> {
         Ok(response) => Ok(response),
         Err(ureq::Error::StatusCode(status)) => {
             let message = format!("The download answered {status}.");
-            if status >= 500 || matches!(status, 408 | 429) {
+            if status >= 500
+                || matches!(status, 408 | 429)
+                || (start > 0 && matches!(status, 412 | 416))
+            {
                 bail!(Interrupted(message));
             }
             Err(anyhow!(message))
