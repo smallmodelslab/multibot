@@ -18,6 +18,7 @@ mod notifications;
 mod pages;
 mod plugins;
 mod routines;
+mod search;
 mod sending;
 mod settings;
 mod shortcuts;

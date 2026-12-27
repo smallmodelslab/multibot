@@ -7,10 +7,10 @@ mod message;
 use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
 
 use gpui::{
-    AppContext as _, Context, Entity, ExternalPaths, FollowMode, InteractiveElement as _,
-    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, linear_color_stop,
-    linear_gradient, list, prelude::FluentBuilder as _, px,
+    AppContext as _, Bounds, Context, Entity, ExternalPaths, FollowMode, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    linear_color_stop, linear_gradient, list, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{h_flex, text::TextViewState, tooltip::Tooltip, v_flex};
 use multibot_client::protocol::{Message, Role, command};
@@ -20,6 +20,7 @@ use crate::{
     cards::Cards,
     composer::{Composer, ComposerEvent},
     nav::{go, nav, open_details},
+    search::{Finder, FinderEvent},
     sending::{self, sending},
     store::{self, Key},
     talk::{self, Talk},
@@ -68,6 +69,10 @@ pub struct Conversation {
     menu: Option<String>,
     /// The one just gone to, which is lit for a moment.
     lit: Option<(SharedString, Instant)>,
+    /// Finds words in it, over its top, and whether that is open or on its way
+    /// out.
+    finder: Option<(Entity<Finder>, Subscription)>,
+    finding: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -107,6 +112,8 @@ impl Conversation {
             hovered_bar: None,
             menu: None,
             lit: None,
+            finder: None,
+            finding: false,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -115,6 +122,87 @@ impl Conversation {
 
     pub fn composer(&self) -> &Entity<Composer> {
         &self.composer
+    }
+
+    /// Opens the finder, or has it take other words.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = true;
+        cx.notify();
+        if let Some((finder, _)) = &self.finder {
+            finder.update(cx, |finder, cx| finder.focus(window, cx));
+            return;
+        }
+        let finder = cx.new(|cx| Finder::new(self.talk.id.clone(), window, cx));
+        let told = cx.subscribe_in(&finder, window, |this, _, event, window, cx| match event {
+            FinderEvent::Show(id) => {
+                // One that is drawn is brought into sight by its words.
+                if let Some(index) = this.place_of(id)
+                    && this.list.bounds_for_item(index).is_none()
+                {
+                    this.go_to(index);
+                }
+                cx.notify();
+            }
+            FinderEvent::Close => {
+                this.finding = false;
+                let field = this.composer.read(cx).field.clone();
+                field.update(cx, |field, cx| field.focus(window, cx));
+                cx.notify();
+            }
+        });
+        self.finder = Some((finder, told));
+    }
+
+    /// Brings a line of what was found into sight, clear of what floats over
+    /// the conversation's top and its fades.
+    fn bring(&self, line: Bounds<Pixels>, cx: &mut Context<Self>) {
+        let (this, list) = (cx.entity_id(), self.list.clone());
+        // The list is still being laid out when a line says where it is.
+        cx.defer(move |cx| {
+            let room = list.viewport_bounds();
+            if line.top() < room.top() + px(HEAD_ROOM) || line.bottom() > room.bottom() - px(30.) {
+                list.scroll_by(line.top() - room.top() - room.size.height / 2.);
+                cx.notify(this);
+            }
+        });
+    }
+
+    fn place_of(&self, id: &str) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| matches!(row, Row::Message { message, .. } if message.id == *id))
+    }
+
+    /// Goes to a row, with what came before it in sight.
+    fn go_to(&self, index: usize) {
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(-HEAD_ROOM),
+        });
+    }
+
+    /// The finder, on its way in or out.
+    fn finder(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let near = moving("finder", f32::from(u8::from(self.finding)), 180, window, cx);
+        if near < 0.01 && !self.finding && self.finder.take().is_some() {
+            for text in self.texts.values() {
+                text.update(cx, |text, cx| text.clear_range_highlights(cx));
+            }
+        }
+        let (finder, _) = self.finder.as_ref()?;
+        // Under the window's own buttons, where they are at this end.
+        let top = if cfg!(target_os = "macos") { 10. } else { 40. };
+        Some(
+            div()
+                .absolute()
+                .top(px(top - 6. * (1. - near)))
+                .right(px(14.))
+                .w(px(300.))
+                .max_w(gpui::relative(0.95))
+                .opacity(near)
+                .child(finder.clone())
+                .into_any_element(),
+        )
     }
 
     /// Takes on what the servers say of the thread now.
@@ -220,18 +308,10 @@ impl Conversation {
         let Some(asked) = nav.read(cx).message.clone() else {
             return;
         };
-        let found = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, Row::Message { message, .. } if message.id == *asked));
-        let Some(index) = found else {
+        let Some(index) = self.place_of(&asked) else {
             return;
         };
-        // With what came before it in sight.
-        self.list.scroll_to(ListOffset {
-            item_ix: index,
-            offset_in_item: px(-HEAD_ROOM),
-        });
+        self.go_to(index);
         self.lit = Some((asked, Instant::now()));
         cx.defer(|cx| go(cx, |nav| nav.message = None));
         cx.notify();
@@ -562,6 +642,7 @@ impl Render for Conversation {
                     .justify_center()
                     .child(self.head(window, cx)),
             )
+            .children(self.finder(window, cx))
             .children(self.notice(cx))
             .child(self.composer.clone())
     }

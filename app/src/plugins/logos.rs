@@ -53,7 +53,7 @@ fn format_of(kind: &str, bytes: &[u8]) -> Option<ImageFormat> {
     (kind.contains("svg") || start.contains("<svg")).then_some(ImageFormat::Svg)
 }
 
-fn fetch(url: &str) -> Result<Image> {
+pub fn fetch(url: &str) -> Result<Image> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
         .timeout_global(Some(Duration::from_secs(20)))

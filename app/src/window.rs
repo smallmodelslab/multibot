@@ -17,10 +17,11 @@ use crate::{
     library::Library,
     nav::{self, Nav, Pane, Tab, nav, open_pane, open_thread, revisit, toggle_details},
     plugins::Plugins,
+    search,
     settings::Settings,
     shortcuts::{
-        Back, CloseWindow, CycleThreads, CycleThreadsBack, FocusComposer, Forward, FullScreen,
-        Minimize, NewThread, NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, SendMessage,
+        Back, CloseWindow, CycleThreads, CycleThreadsBack, Find, FocusComposer, Forward, FullScreen,
+        Minimize, NewThread, NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, Search, SendMessage,
         ShowShortcuts, ThreadSettings, ToggleDetails, ToggleSidebar, show,
     },
     sidebar::{Sidebar, order},
@@ -60,6 +61,13 @@ impl MainView {
                 cx.notify();
             }),
             cx.observe_window_activation(window, Self::see),
+            // What had the focus went, as a thread's box does behind a page,
+            // and the shortcuts are to work all the same.
+            cx.on_focus_lost(window, |this, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    window.focus(&this.focus, cx);
+                }
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 theme::set(window.appearance(), cx);
             }),
@@ -270,6 +278,14 @@ impl Render for MainView {
         root.key_context("Multibot")
             .track_focus(&self.focus)
             .on_action(|_: &NewThread, _, cx| nav::new_thread(cx))
+            .on_action(|_: &Search, window, cx| search::toggle(window, cx))
+            .on_action(cx.listener(|this, _: &Find, window, cx| {
+                if let Some((_, view)) = &this.conversation
+                    && !window.has_active_dialog(cx)
+                {
+                    view.update(cx, |view, cx| view.find(window, cx));
+                }
+            }))
             .on_action(cx.listener(|_, _: &ToggleSidebar, _, cx| {
                 keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
                 cx.notify();

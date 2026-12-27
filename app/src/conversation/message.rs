@@ -25,6 +25,7 @@ use serde_json::json;
 use super::Conversation;
 use crate::{
     files,
+    library::{copy_picture, with_cards},
     nav::open_message,
     sending::{is_pending, sending},
     store::{self, Key},
@@ -139,6 +140,10 @@ impl Acts {
         } else {
             &message.files
         };
+        let picture = match files.as_slice() {
+            [file] if file.kind.starts_with("image/") => Some(file.clone()),
+            _ => None,
+        };
         let words = copied(message).to_owned();
         menu.min_w(px(176.))
             .item(
@@ -157,6 +162,14 @@ impl Acts {
                     })
                     .icon(icon(IconName::Download))
                     .on_click(move |_, _, cx| files::save(&thread, paths.clone(), cx)),
+                )
+            })
+            .when_some(picture, |menu, picture| {
+                let thread = self.talk.id.clone();
+                menu.item(
+                    PopupMenuItem::new("Copy image")
+                        .icon(icon(IconName::Copy))
+                        .on_click(move |_, _, cx| copy_picture(&thread, &picture, cx)),
                 )
             })
             .when(!words.is_empty(), |menu| {
@@ -243,7 +256,37 @@ impl Conversation {
             .or_insert_with(|| cx.new(|cx| TextViewState::markdown(&message.text, cx)))
             .clone();
         state.update(cx, |state, cx| state.set_text(&message.text, cx));
-        TextView::new(&state).selectable(true)
+        if let Some((finder, _)) = &self.finder {
+            finder.update(cx, |finder, cx| finder.light(&message.id, &state, cx));
+        }
+        let this = cx.entity().downgrade();
+        with_cards(TextView::new(&state))
+            .selectable(true)
+            .on_reveal(move |line, _, cx| {
+                this.update(cx, |this, cx| this.bring(line, cx)).ok();
+            })
+    }
+
+    /// The user's words, with those the finder finds in them lit.
+    fn own_words(&self, id: &str, words: String, cx: &mut Context<Self>) -> SelectableText {
+        let found = self.finder.as_ref().map(|(finder, _)| {
+            let (marks, seek) = finder.read(cx).marks(id, &words, cx);
+            (finder.clone(), marks, seek)
+        });
+        let text = SelectableText::new(SharedString::from(format!("{id}-text")), words)
+            .selection_color(white().opacity(0.3));
+        let Some((finder, marks, seek)) = found else {
+            return text;
+        };
+        let text = text.highlights(marks);
+        let Some(seek) = seek else {
+            return text;
+        };
+        let this = cx.entity().downgrade();
+        text.reveal_range(seek).on_reveal(move |line, _, cx| {
+            finder.update(cx, |finder, _| finder.sought());
+            this.update(cx, |this, cx| this.bring(line, cx)).ok();
+        })
     }
 
     fn quote(&self, quote: &Quote, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -310,13 +353,7 @@ impl Conversation {
                                 bubble.child(self.quote(quote, cx))
                             })
                             .when(!words.is_empty(), |bubble| {
-                                bubble.child(
-                                    SelectableText::new(
-                                        SharedString::from(format!("{}-text", message.id)),
-                                        words,
-                                    )
-                                    .selection_color(white().opacity(0.3)),
-                                )
+                                bubble.child(self.own_words(&message.id, words, cx))
                             })
                             .children(message.comments.iter().map(|comment| {
                                 set_in(comment.on.clone(), div().child(comment.text.clone()))

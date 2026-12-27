@@ -14,6 +14,8 @@ actions!(
     multibot,
     [
         NewThread,
+        Search,
+        Find,
         ToggleSidebar,
         FocusComposer,
         PreviousThread,
@@ -69,10 +71,18 @@ const NTH: [&str; 9] = [
 ];
 
 /// Every one, as the list has them.
-const SHORTCUTS: [Shortcut; 18] = [
+const SHORTCUTS: [Shortcut; 20] = [
     Shortcut {
         label: "New thread",
         keys: &["secondary-n"],
+    },
+    Shortcut {
+        label: "Search",
+        keys: &["secondary-k"],
+    },
+    Shortcut {
+        label: "Find in this thread",
+        keys: &["secondary-f"],
     },
     Shortcut {
         label: "Hide or show the sidebar",
@@ -147,6 +157,8 @@ const SHORTCUTS: [Shortcut; 18] = [
 pub fn init(cx: &mut App) {
     let bindings: Vec<(&str, Box<dyn Action>)> = vec![
         ("secondary-n", Box::new(NewThread)),
+        ("secondary-k", Box::new(Search)),
+        ("secondary-f", Box::new(Find)),
         ("secondary-b", Box::new(ToggleSidebar)),
         ("secondary-i", Box::new(FocusComposer)),
         ("secondary-enter", Box::new(SendMessage)),

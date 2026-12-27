@@ -5,7 +5,7 @@
 mod adding;
 mod composio;
 pub mod connectors;
-mod logos;
+pub mod logos;
 
 use std::{collections::HashMap, time::Duration};
 

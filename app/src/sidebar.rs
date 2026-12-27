@@ -24,6 +24,7 @@ use crate::{
     attention::{mark_unread, unread, waits},
     details::{join, new_team},
     nav::{self, Pane, nav, open_details, open_pane, open_thread},
+    search,
     settings::parts::feature_hold,
     shortcuts,
     store::{self, Key},
@@ -583,6 +584,14 @@ impl Render for Sidebar {
                     .px_2()
                     .gap(px(6.))
                     .justify_end()
+                    .child(
+                        round(icon_button(
+                            "search",
+                            IconName::Search,
+                            format!("Search  {}", shortcuts::label("secondary-k", cx)),
+                        ))
+                        .on_click(|_, window, cx| search::toggle(window, cx)),
+                    )
                     .child(
                         round(icon_button("new-thread", IconName::SquarePen, "New thread"))
                             .on_click(|_, _, cx| nav::new_thread(cx)),

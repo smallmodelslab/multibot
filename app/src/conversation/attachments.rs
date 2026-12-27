@@ -1,17 +1,28 @@
 //! The files a message carries: pictures as they are, any other as a tile with
 //! its name.
 
+use std::collections::HashSet;
+
 use gpui::{
     AnyElement, App, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled as _, StyledImage as _, div, img, px,
 };
-use gpui_component::{h_flex, v_flex};
+use gpui_component::{
+    h_flex,
+    menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem},
+    v_flex,
+};
 use multibot_client::protocol::{Attachment, Message};
 
 use super::Conversation;
 use crate::{
     files::{self, Copy},
+    library::{
+        self,
+        kinds::{icon_of, is_media},
+    },
     sending::is_pending,
+    store,
     theme::{ActivePalette as _, MEDIUM},
     ui::{IconName, icon},
     words::bytes,
@@ -30,6 +41,42 @@ fn picture_size(file: &Attachment) -> (f32, f32) {
         fits
     };
     ((width * scale).max(48.), (height * scale).max(48.))
+}
+
+/// The pictures and videos of a conversation, each once.
+fn media(thread: &SharedString, cx: &mut App) -> Vec<Attachment> {
+    let Some(detail) = store::thread(thread, cx) else {
+        return Vec::new();
+    };
+    let mut seen = HashSet::new();
+    detail
+        .messages
+        .iter()
+        .flat_map(|message| {
+            if message.files.is_empty() {
+                &message.attachments
+            } else {
+                &message.files
+            }
+        })
+        .filter(|file| is_media(&file.name, &file.kind) && seen.insert(file.path.clone()))
+        .cloned()
+        .collect()
+}
+
+fn picture_menu(menu: PopupMenu, thread: &SharedString, file: &Attachment) -> PopupMenu {
+    let (from, copied) = (thread.clone(), file.clone());
+    let (thread, path) = (thread.clone(), file.path.clone());
+    menu.item(
+        PopupMenuItem::new("Copy image")
+            .icon(icon(IconName::Copy))
+            .on_click(move |_, _, cx| library::copy_picture(&from, &copied, cx)),
+    )
+    .item(
+        PopupMenuItem::new("Save image…")
+            .icon(icon(IconName::Download))
+            .on_click(move |_, _, cx| files::save(&thread, vec![path.clone()], cx)),
+    )
 }
 
 impl Conversation {
@@ -61,9 +108,14 @@ impl Conversation {
         };
         let open = {
             let thread = self.talk.id.clone();
-            let path = file.path.clone();
-            move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
-                files::open_with_system(&thread, &path, cx);
+            let (file, waits) = (file.clone(), is_pending(message));
+            move |_: &gpui::ClickEvent, window: &mut gpui::Window, cx: &mut App| {
+                if waits {
+                    library::open_here(&file, window, cx);
+                } else {
+                    let media = media(&thread, cx);
+                    library::open_file(&thread, &file, &media, window, cx);
+                }
             }
         };
         let colors = cx.palette();
@@ -78,7 +130,7 @@ impl Conversation {
                 .bg(colors.bubble)
                 .cursor_pointer()
                 .on_click(open);
-            return match copy {
+            let frame = match copy {
                 Copy::Here(path) => frame.child(
                     img(path)
                         .size_full()
@@ -86,8 +138,15 @@ impl Conversation {
                         .object_fit(ObjectFit::Cover),
                 ),
                 _ => frame,
+            };
+            if is_pending(message) {
+                return frame.into_any_element();
             }
-            .into_any_element();
+            // In place of what the message's own menu does.
+            let (thread, file) = (self.talk.id.clone(), file.clone());
+            return frame
+                .context_menu(move |menu, _, _| picture_menu(menu, &thread, &file))
+                .into_any_element();
         }
         h_flex()
             .id(id)
@@ -103,7 +162,7 @@ impl Conversation {
             .child(
                 div()
                     .text_color(colors.text_secondary)
-                    .child(icon(IconName::File).size_5()),
+                    .child(icon(icon_of(&file.name, &file.kind)).size_5()),
             )
             .child(
                 v_flex()
