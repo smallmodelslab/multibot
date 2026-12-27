@@ -1,20 +1,204 @@
-use gpui::{App, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _, Window, WindowOptions, div};
-use gpui_component::{Root, button::Button};
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-struct Hello;
-impl Render for Hello {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().size_full().child("Multibot").child(Button::new("go").label("Go"))
+mod attention;
+mod avatar;
+#[cfg(feature = "capture")]
+mod capture;
+mod cards;
+mod composer;
+mod conversation;
+mod details;
+mod files;
+mod flags;
+mod kept;
+mod library;
+mod links;
+mod nav;
+mod notifications;
+mod plugins;
+mod sending;
+mod settings;
+mod shortcuts;
+mod sidebar;
+mod starting;
+mod store;
+mod talk;
+mod team;
+mod theme;
+mod time;
+mod toast;
+mod ui;
+mod updates;
+mod window;
+mod words;
+
+use std::borrow::Cow;
+
+use futures::{StreamExt as _, channel::mpsc, stream::select};
+use gpui::{
+    App, AppContext as _, AssetSource, Bounds, SharedString, Task, WindowBounds, WindowHandle,
+    WindowOptions, point, px, size,
+};
+use gpui_component::{Root, TitleBar};
+use gpui_kit_assets::AllAssets;
+use multibot_client::{
+    connect::data_folder,
+    io,
+    single::{Claim, claim},
+};
+use serde_json::json;
+
+use crate::{kept::kept, shortcuts::Quit, toast::MainWindow, window::MainView};
+
+/// Where the user tells of a problem.
+pub const REPORT: &str = "https://logs.wrkrsh.com/report/multibots";
+
+/// The icons, and what else the window draws.
+struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        AllAssets.load(path)
+    }
+
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        AllAssets.list(path)
+    }
+}
+
+/// Opens the window; one that isn't `shown` is only drawn for a picture.
+fn open_window(shown: bool, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Root>>> {
+    let bounds = kept(cx)
+        .window
+        .map(|[x, y, width, height]| Bounds::new(point(px(x), px(y)), size(px(width), px(height))));
+    let bounds = bounds.unwrap_or_else(|| Bounds::centered(None, size(px(1320.), px(860.)), cx));
+    let mut titlebar = TitleBar::title_bar_options();
+    titlebar.title = Some("Multibot".into());
+    titlebar.traffic_light_position = Some(point(px(16.), px(17.)));
+    let opening = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(900.), px(560.))),
+            app_id: Some("com.multibots".into()),
+            titlebar: Some(titlebar),
+            show: shown,
+            focus: shown,
+            ..TitleBar::window_options()
+        },
+        |window, cx| {
+            theme::set(window.appearance(), cx);
+            let view = cx.new(|cx| MainView::new(window, cx));
+            cx.new(|cx| Root::new(view, window, cx))
+        },
+    );
+    cx.spawn(async move |cx| {
+        let window = opening.await?;
+        cx.update(|cx| cx.set_global(MainWindow(Some(window))));
+        Ok(window)
+    })
+}
+
+#[cfg(feature = "capture")]
+fn open_hidden(cx: &mut App) -> Task<anyhow::Result<WindowHandle<Root>>> {
+    open_window(false, cx)
+}
+
+pub fn open(cx: &mut App) {
+    cx.set_global(MainWindow(None));
+    let opening = open_window(true, cx);
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| match opened {
+            Ok(_) => cx.activate(true),
+            Err(error) => {
+                client_log::critical(
+                    "window",
+                    "The window couldn't open.",
+                    json!({ "error": format!("{error:#}") }),
+                );
+                client_log::flush();
+                cx.quit();
+            }
+        });
+    })
+    .detach();
+}
+
+/// What later starts of the app are opened with, or none when another is this
+/// data folder's window, which was told what this one was opened with.
+fn only(link: Option<&str>) -> Option<mpsc::UnboundedReceiver<String>> {
+    match io().block_on(claim(&data_folder(), link.unwrap_or_default())) {
+        Ok(Claim::First(heard)) => Some(heard),
+        Ok(Claim::Told) => None,
+        // Two windows are better than none.
+        Err(_) => Some(mpsc::unbounded().1),
     }
 }
 
 fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(feature = "capture")]
+    let pictures = args.first().is_some_and(|arg| arg == "capture");
+    #[cfg(not(feature = "capture"))]
+    let pictures = false;
+    let link = args.iter().find(|arg| links::is_link(arg)).cloned();
+    let heard = if pictures {
+        mpsc::unbounded().1
+    } else if let Some(heard) = only(link.as_deref()) {
+        heard
+    } else {
+        return;
+    };
+    client_log::init(client_log::Options {
+        product: "multibots",
+        version: updates::VERSION,
+        process: "app",
+        directory: client_log::directory("Multibots"),
+        file: "multibots.jsonl",
+        export: &["*.jsonl"],
+        startup: client_log::Fields::new(),
+    });
+    let app = gpui_platform::application().with_assets(Assets);
+    let (opened, opening) = mpsc::unbounded();
+    app.on_open_urls(move |links| {
+        for link in links {
+            opened.unbounded_send(link).ok();
+        }
+    });
+    app.on_reopen(links::show);
+    app.run(move |cx: &mut App| {
         gpui_component::init(cx);
-        cx.open_window(WindowOptions::default(), |window, cx| {
-            let view = cx.new(|_| Hello);
-            cx.new(|cx| Root::new(view, window, cx))
+        theme::load(cx);
+        theme::set(cx.window_appearance(), cx);
+        kept::init(cx);
+        store::init(cx);
+        files::init(cx);
+        sending::init(cx);
+        nav::init(cx);
+        shortcuts::init(cx);
+        links::init(cx);
+        cx.on_action(|_: &Quit, cx| cx.quit());
+        #[cfg(feature = "capture")]
+        if pictures {
+            capture::run(&args[1..], cx);
+            return;
+        }
+        cx.set_app_identity("com.multibots", "Multibot");
+        notifications::init(cx);
+        links::register(cx);
+        open(cx);
+        let mut asked = select(heard, opening);
+        cx.spawn(async move |cx| {
+            while let Some(link) = asked.next().await {
+                cx.update(|cx| {
+                    links::show(cx);
+                    links::open(&link, cx);
+                });
+            }
         })
-        .unwrap();
+        .detach();
+        if let Some(link) = link {
+            links::open(&link, cx);
+        }
     });
 }

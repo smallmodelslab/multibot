@@ -57,14 +57,19 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A named pipe of a data folder's own.
+pub(crate) fn pipe_name(of: &str, home: &Path) -> String {
+    let name = home.to_string_lossy().to_lowercase();
+    let hash = hex(&Sha256::digest(name.as_bytes()));
+    format!(r"\\.\pipe\{of}-{}", &hash[..16])
+}
+
 /// Where the runtime of a data folder listens: a Unix socket in it, which only
 /// the user reaches, or on Windows a named pipe, which others may open only to
 /// read.
 fn socket_path(home: &Path) -> PathBuf {
     if cfg!(windows) {
-        let name = home.to_string_lossy().to_lowercase();
-        let hash = hex(&Sha256::digest(name.as_bytes()));
-        format!(r"\\.\pipe\multibots-{}", &hash[..16]).into()
+        pipe_name("multibots", home).into()
     } else {
         home.join("runtime.sock")
     }

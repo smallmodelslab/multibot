@@ -1,7 +1,7 @@
 //! What the app and the runtime say to each other
 //! (`packages/multibots-runtime/src/protocol.ts`), as far as the app shows it.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -375,7 +375,7 @@ pub struct Webhook {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct ThreadDetail {
     pub thread: Thread,
-    pub messages: Vec<Message>,
+    pub messages: Vec<Arc<Message>>,
     /// What the bot wrote last of what it has in progress.
     pub recap: Option<String>,
     pub routines: Vec<Routine>,

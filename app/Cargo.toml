@@ -11,15 +11,18 @@ publish = false
 
 [workspace.dependencies]
 anyhow = "1"
+base64 = "0.22"
 futures = "0.3"
 gpui = "0.3.0"
+gpui-base = "1.1.0"
 gpui-component = "1.1.0"
 # Linux draws on Wayland alone: X11 also needs libxkbcommon-x11, which the CI
 # runners do not carry.
 gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland"] }
-serde = { version = "1", features = ["derive"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 ureq = { version = "3", features = ["json"] }
+windows-sys = "0.61"
 
 [package]
 name = "multibot"
@@ -32,14 +35,31 @@ description = "Multibot for the desktop, in GPUI"
 
 [dependencies]
 anyhow.workspace = true
+base64.workspace = true
+chrono = "0.4"
+client-log = { path = "../packages/client-log-rust" }
+dirs = "6"
+futures.workspace = true
 gpui.workspace = true
+gpui-base.workspace = true
 gpui-component.workspace = true
+gpui-kit-assets = "1.1.0"
 gpui_platform.workspace = true
+mime_guess = "2"
 multibot-client = { path = "crates/client" }
-multibot-office = { path = "crates/office" }
-multibot-whiteboard = { path = "crates/whiteboard" }
+regex = "1"
 serde.workspace = true
 serde_json.workspace = true
+sys-locale = "0.3"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
+windows-sys = { workspace = true, features = [
+    "Win32_System_SystemInformation",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
 
 [features]
 capture = ["gpui/test-support", "gpui_platform/test-support"]

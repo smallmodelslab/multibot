@@ -1,0 +1,393 @@
+//! The window: the threads down the left, the chosen one's conversation, and
+//! its details beside it, each a column running the window's height, told
+//! apart by their backgrounds.
+
+use gpui::{
+    AnyView, App, AppContext as _, Context, CursorStyle, Entity, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent, ParentElement as _, Render,
+    SharedString, Styled as _, Subscription, Window, div, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{TitleBar, WindowExt as _};
+
+use crate::{
+    attention::mark_read,
+    conversation::Conversation,
+    details::{self, Details},
+    kept::{keep, kept},
+    library::Library,
+    nav::{self, Nav, Pane, Tab, nav, open_pane, open_thread, revisit, toggle_details},
+    plugins::Plugins,
+    settings::Settings,
+    shortcuts::{
+        Back, CycleThreads, CycleThreadsBack, FocusComposer, Forward, FullScreen, NewThread,
+        NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, SendMessage,
+        ShowShortcuts, ThreadSettings, ToggleDetails, ToggleSidebar, show,
+    },
+    sidebar::{Sidebar, order},
+    starting,
+    store::{self, Status},
+    talk::{self, Talk},
+    theme::{self, ActivePalette as _},
+    ui::{IconName, icon_button, moving},
+};
+
+const NARROWEST: f32 = 200.;
+const WIDEST: f32 = 420.;
+/// Dragged narrower than this, the sidebar goes.
+const GOES: f32 = 142.;
+
+pub struct MainView {
+    focus: FocusHandle,
+    sidebar: Entity<Sidebar>,
+    conversation: Option<(SharedString, Entity<Conversation>)>,
+    details: Option<(SharedString, Entity<Details>)>,
+    pane: Option<(Pane, AnyView)>,
+    resizing: bool,
+    /// The thread last seen, and its newest message then.
+    seen: Option<(SharedString, Option<String>)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl MainView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let subscriptions = vec![
+            cx.observe_in(&store::store(cx), window, |this, _, window, cx| {
+                this.see(window, cx);
+                cx.notify();
+            }),
+            cx.observe_in(&nav(cx), window, |this, _, window, cx| {
+                this.see(window, cx);
+                cx.notify();
+            }),
+            cx.observe_window_activation(window, Self::see),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                theme::set(window.appearance(), cx);
+            }),
+            cx.observe_window_bounds(window, |_, window, cx| {
+                let bounds = window.window_bounds().get_bounds();
+                let (at, size) = (bounds.origin, bounds.size);
+                keep(cx, |kept| {
+                    kept.window = Some([at.x, at.y, size.width, size.height].map(f32::from));
+                });
+            }),
+        ];
+        Self {
+            focus: cx.focus_handle(),
+            sidebar: cx.new(Sidebar::new),
+            conversation: None,
+            details: None,
+            pane: None,
+            resizing: false,
+            seen: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// A conversation on screen, while the window has the user's attention,
+    /// means its newest message is seen: as each comes, and on coming to it, so
+    /// marking it unread meanwhile holds.
+    fn see(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_window_active() || nav(cx).read(cx).pane.is_some() {
+            return;
+        }
+        let Some(talk) = talk::current(cx) else {
+            return;
+        };
+        let newest = talk.thread.last.as_ref().map(|last| last.id.clone());
+        let place = Some((talk.id.clone(), newest));
+        if self.seen == place {
+            return;
+        }
+        self.seen = place;
+        if mark_read(&talk.thread, cx) {
+            self.sidebar.update(cx, |_, cx| cx.notify());
+        }
+    }
+
+    /// The conversation of a thread, kept while it is the one open.
+    fn conversation(
+        &mut self,
+        talk: &Talk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Conversation> {
+        match &self.conversation {
+            Some((id, view)) if *id == talk.id => view.clone(),
+            _ => {
+                let view = cx.new(|cx| Conversation::new(talk.clone(), window, cx));
+                self.conversation = Some((talk.id.clone(), view.clone()));
+                view
+            }
+        }
+    }
+
+    fn page(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) -> AnyView {
+        match &self.pane {
+            Some((open, view)) if *open == pane => view.clone(),
+            _ => {
+                let view: AnyView = match pane {
+                    Pane::Settings => cx.new(|cx| Settings::new(window, cx)).into(),
+                    Pane::Plugins => cx.new(|cx| Plugins::new(window, cx)).into(),
+                    Pane::Library => cx.new(|cx| Library::new(window, cx)).into(),
+                };
+                self.pane = Some((pane, view.clone()));
+                view
+            }
+        }
+    }
+
+    /// The thread after the one shown, or before it, in the order the sidebar
+    /// has them: past its end to the other when they go `round`.
+    fn beside(step: isize, round: bool, cx: &mut App) {
+        let order = order(cx);
+        let count = order.len().cast_signed();
+        if count == 0 {
+            return;
+        }
+        let now = talk::current(cx).and_then(|talk| order.iter().position(|id| *id == talk.id));
+        let next = match now {
+            None if step > 0 => 0,
+            None => count - 1,
+            Some(now) if round => (now.cast_signed() + step).rem_euclid(count),
+            Some(now) => now.cast_signed() + step,
+        };
+        if let Some(id) = usize::try_from(next).ok().and_then(|next| order.get(next)) {
+            open_thread(id.clone(), cx);
+        }
+    }
+
+    fn resizer(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .id("sidebar-resizer")
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(width - 3.))
+            .w(px(6.))
+            .cursor(CursorStyle::ResizeColumn)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.resizing = true;
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+    }
+
+    fn drag(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.resizing {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.resizing = false;
+            cx.notify();
+            return;
+        }
+        let at = f32::from(event.position.x);
+        keep(cx, |kept| {
+            kept.sidebar_hidden = at < GOES;
+            if !kept.sidebar_hidden {
+                kept.sidebar_width = at.clamp(NARROWEST, WIDEST);
+            }
+        });
+        cx.notify();
+    }
+}
+
+impl Focusable for MainView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for MainView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = store::status(cx);
+        let root = div()
+            .size_full()
+            .relative()
+            .bg(cx.palette().background_0)
+            .text_color(cx.palette().text)
+            .text_size(px(13.));
+        // Until the runtime first answers; after, what the window showed stays
+        // as the connection comes and goes.
+        if store::state(cx).is_none() {
+            return root
+                .child(starting::screen(&status, cx))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .child(TitleBar::new()),
+                )
+                .into_any_element();
+        }
+        let Nav { pane, details, .. } = *nav(cx).read(cx);
+        let talk = talk::current(cx);
+        let hidden = kept(cx).sidebar_hidden;
+        let width = kept(cx).sidebar_width;
+        let pace = if self.resizing { 1 } else { 280 };
+        let sidebar = moving("sidebar", if hidden { 0. } else { width }, pace, window, cx);
+        let shows = details && pane.is_none() && talk.is_some();
+        let beside = moving(
+            "details",
+            if shows { details::WIDTH } else { 0. },
+            280,
+            window,
+            cx,
+        );
+        let page = match (pane, &talk) {
+            (Some(pane), _) => {
+                self.conversation = None;
+                Some(self.page(pane, window, cx))
+            }
+            (None, Some(talk)) => {
+                self.pane = None;
+                Some(self.conversation(talk, window, cx).into())
+            }
+            _ => None,
+        };
+        let aside = match &talk {
+            Some(talk) if beside > 0.5 => {
+                if self.details.as_ref().is_none_or(|(id, _)| *id != talk.id) {
+                    let view = cx.new(|cx| Details::new(talk.clone(), window, cx));
+                    self.details = Some((talk.id.clone(), view));
+                }
+                self.details.as_ref().map(|(_, view)| view.clone())
+            }
+            _ => {
+                self.details = None;
+                None
+            }
+        };
+        let composer = self
+            .conversation
+            .as_ref()
+            .map(|(_, view)| view.read(cx).composer().clone());
+        root.key_context("Multibot")
+            .track_focus(&self.focus)
+            .on_action(|_: &NewThread, _, cx| nav::new_thread(cx))
+            .on_action(cx.listener(|_, _: &ToggleSidebar, _, cx| {
+                keep(cx, |kept| kept.sidebar_hidden = !kept.sidebar_hidden);
+                cx.notify();
+            }))
+            .on_action({
+                let composer = composer.clone();
+                move |_: &FocusComposer, window, cx| {
+                    if let Some(composer) = &composer {
+                        composer.update(cx, |composer, cx| {
+                            composer
+                                .field
+                                .update(cx, |field, cx| field.focus(window, cx));
+                        });
+                    }
+                }
+            })
+            .on_action(move |_: &SendMessage, window, cx| {
+                if let Some(composer) = &composer {
+                    composer.update(cx, |composer, cx| composer.send(window, cx));
+                }
+            })
+            .on_action(|_: &PreviousThread, _, cx| Self::beside(-1, false, cx))
+            .on_action(|_: &NextThread, _, cx| Self::beside(1, false, cx))
+            .on_action(|_: &CycleThreads, _, cx| Self::beside(1, true, cx))
+            .on_action(|_: &CycleThreadsBack, _, cx| Self::beside(-1, true, cx))
+            .on_action(|_: &Back, _, cx| {
+                let known = order(cx);
+                revisit(true, |id| known.iter().any(|each| **each == *id), cx);
+            })
+            .on_action(|_: &Forward, _, cx| {
+                let known = order(cx);
+                revisit(false, |id| known.iter().any(|each| **each == *id), cx);
+            })
+            .on_action(|OpenNth(place): &OpenNth, _, cx| {
+                if let Some(id) = order(cx).get(*place) {
+                    open_thread(id.clone(), cx);
+                }
+            })
+            .on_action(|_: &OpenLibrary, _, cx| open_pane(Pane::Library, cx))
+            .on_action(|_: &OpenPlugins, _, cx| open_pane(Pane::Plugins, cx))
+            .on_action(|_: &OpenSettings, _, cx| open_pane(Pane::Settings, cx))
+            .on_action(|_: &ToggleDetails, _, cx| toggle_details(None, cx))
+            .on_action(|_: &ThreadSettings, _, cx| toggle_details(Some(Tab::Details), cx))
+            .on_action(|_: &ShowShortcuts, window, cx| {
+                if !window.has_active_dialog(cx) {
+                    show(window, cx);
+                }
+            })
+            .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_mouse_move(cx.listener(Self::drag))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.resizing = false;
+                    cx.notify();
+                }),
+            )
+            .when(self.resizing, |root| root.cursor(CursorStyle::ResizeColumn))
+            .child(
+                div()
+                    .size_full()
+                    .flex()
+                    // The sidebar keeps its width as its column closes over it.
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .w(px(sidebar))
+                            .overflow_hidden()
+                            .when(sidebar > 0.5, |slot| {
+                                slot.child(div().h_full().w(px(width)).child(self.sidebar.clone()))
+                            }),
+                    )
+                    .child(div().relative().h_full().flex_1().min_w_0().children(page))
+                    .child(
+                        div()
+                            .h_full()
+                            .flex_shrink_0()
+                            .w(px(beside))
+                            .overflow_hidden()
+                            .children(aside.map(|view| {
+                                div()
+                                    .h_full()
+                                    .w(px(details::WIDTH))
+                                    .when(!cfg!(target_os = "macos"), |column| column.pt(px(34.)))
+                                    .bg(cx.palette().background_1)
+                                    .child(view)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(sidebar))
+                    .right_0()
+                    .child(TitleBar::new()),
+            )
+            .when(hidden, |root| {
+                root.child(
+                    div()
+                        .absolute()
+                        .top(px(9.))
+                        .left(px(if cfg!(target_os = "macos") { 84. } else { 10. }))
+                        .child(
+                            icon_button("show-sidebar", IconName::PanelLeft, "Show the sidebar")
+                                .size(px(30.))
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    keep(cx, |kept| kept.sidebar_hidden = false);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .when(!hidden, |root| root.child(self.resizer(sidebar, cx)))
+            .when(status != Status::Connected, |root| {
+                root.children(starting::notice(&status, cx))
+            })
+            .into_any_element()
+    }
+}

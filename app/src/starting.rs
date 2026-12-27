@@ -1,0 +1,117 @@
+//! What the window shows until the runtime first answers, and over what it
+//! has shown while it connects again.
+
+use gpui::{
+    AnyElement, App, IntoElement, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px, relative,
+};
+use gpui_component::{h_flex, spinner::Spinner, v_flex};
+use multibot_client::install::Progress;
+
+use crate::{
+    store::{self, Status},
+    theme::{ActivePalette as _, DISPLAY},
+    ui::{Floating as _, failure, muted, strong},
+};
+
+fn doing(progress: &Progress, again: bool) -> &'static str {
+    match progress {
+        Progress::Downloading { .. } | Progress::Installing => "Installing Multibot…",
+        Progress::Updating => "Updating Multibot…",
+        _ if again => "Reconnecting to Multibot…",
+        _ => "Starting Multibot…",
+    }
+}
+
+/// What is under way, or what failed and how to try again. The first time,
+/// Multibot installs the runtime that keeps the bot running with the window
+/// closed.
+pub fn screen(status: &Status, cx: &App) -> AnyElement {
+    let title = |text: &'static str| div().font_family(DISPLAY).text_size(px(22.)).child(text);
+    let screen = v_flex()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_6()
+        .bg(cx.palette().background_0);
+    match status {
+        Status::Failed(error) => screen.child(title("Multibot couldn't start")).child(
+            v_flex()
+                .max_w(px(460.))
+                .items_center()
+                .text_center()
+                .child(failure("start-retry", error.clone(), |_, cx| store::retry(cx), cx).items_center()),
+        ),
+        Status::Doing(progress) => {
+            let part = match progress {
+                Progress::Downloading { received, total } => {
+                    Some(*received as f32 / (*total).max(1) as f32)
+                }
+                _ => None,
+            };
+            let colors = cx.palette();
+            screen
+                .child(title(doing(progress, false)))
+                .map(|screen| match part {
+                    Some(part) => screen.child(
+                        div()
+                            .w(px(220.))
+                            .h(px(4.))
+                            .rounded_full()
+                            .bg(colors.active)
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(relative(part.clamp(0., 1.)))
+                                    .rounded_full()
+                                    .bg(colors.accent),
+                            ),
+                    ),
+                    None => screen.child(Spinner::new().color(colors.text_muted)),
+                })
+                .when(
+                    matches!(progress, Progress::Downloading { .. } | Progress::Installing),
+                    |screen| {
+                        screen.child(muted(
+                            "Your bot keeps running in the background, even with this window closed.",
+                            cx,
+                        ))
+                    },
+                )
+        }
+        // It connected, and its state is on its way.
+        Status::Connected => screen,
+    }
+    .into_any_element()
+}
+
+/// The connection's status, floating over what the window has already shown.
+pub fn notice(status: &Status, cx: &App) -> Option<AnyElement> {
+    let content = match status {
+        Status::Connected => return None,
+        Status::Doing(progress) => h_flex()
+            .gap_2()
+            .child(Spinner::new().color(cx.palette().text_muted))
+            .child(doing(progress, true)),
+        Status::Failed(error) => v_flex()
+            .gap_1()
+            .child(strong("Multibot couldn't reconnect"))
+            .child(failure(
+                "connect-retry",
+                error.clone(),
+                |_, cx| store::retry(cx),
+                cx,
+            )),
+    };
+    Some(
+        h_flex()
+            .absolute()
+            .bottom(px(84.))
+            .left_0()
+            .right_0()
+            .justify_center()
+            .child(content.max_w(px(420.)).px_3().py_2().floating(px(12.), cx))
+            .into_any_element(),
+    )
+}

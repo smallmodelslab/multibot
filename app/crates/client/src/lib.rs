@@ -5,6 +5,7 @@
 pub mod connect;
 pub mod install;
 pub mod protocol;
+pub mod single;
 
 use std::sync::OnceLock;
 

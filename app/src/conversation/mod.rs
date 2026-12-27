@@ -1,0 +1,565 @@
+//! A thread's conversation: who it is with floating over its top, opening its
+//! details, what was said, and the composer.
+
+mod attachments;
+mod message;
+
+use std::{collections::HashMap, rc::Rc, sync::Arc, time::Instant};
+
+use gpui::{
+    AppContext as _, Context, Entity, ExternalPaths, FollowMode, InteractiveElement as _,
+    IntoElement, ListAlignment, ListOffset, ListState, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, linear_color_stop,
+    linear_gradient, list, prelude::FluentBuilder as _, px,
+};
+use gpui_component::{h_flex, text::TextViewState, tooltip::Tooltip, v_flex};
+use multibot_client::protocol::{Message, Role, command};
+use serde_json::{Value, json};
+
+use crate::{
+    composer::{Composer, ComposerEvent},
+    nav::{go, nav, open_details},
+    sending::{self, sending},
+    store::{self, Key},
+    talk::{self, Talk},
+    theme::{ActivePalette as _, DISPLAY},
+    toast,
+    ui::{Floating as _, IconName, icon, icon_button, moving, muted, quiet_button},
+};
+
+/// A gap this long between messages starts a new stretch, headed by its time.
+const STRETCH_MS: f64 = 30. * 60_000.;
+/// Messages of one sender this close together join.
+const JOINS_MS: f64 = 5. * 60_000.;
+/// What floats over the conversation's top needs this much room above it.
+const HEAD_ROOM: f32 = 104.;
+
+/// What the list holds, one below the other.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Message {
+        message: Arc<Message>,
+        /// It starts a stretch, headed by its time.
+        stamp: bool,
+        /// It joins the one before, or the one after.
+        before: bool,
+        after: bool,
+        first: bool,
+    },
+    /// The bot is at work.
+    Working(SharedString),
+    /// What the bot wrote last of what it has in progress.
+    Recap(SharedString),
+}
+
+pub struct Conversation {
+    talk: Talk,
+    composer: Entity<Composer>,
+    list: ListState,
+    rows: Rc<Vec<Row>>,
+    /// The bot's words, parsed once.
+    texts: HashMap<String, Entity<TextViewState>>,
+    /// The message under the pointer, and the bar of actions under it.
+    hovered: Option<String>,
+    hovered_bar: Option<String>,
+    /// The message whose menu is open.
+    menu: Option<String>,
+    /// The one just gone to, which is lit for a moment.
+    lit: Option<(SharedString, Instant)>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Conversation {
+    pub fn new(talk: Talk, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let composer = cx.new(|cx| Composer::new(talk.id.clone(), talk.name.clone(), window, cx));
+        let subscriptions = vec![
+            cx.observe_in(&store::store(cx), window, |this, _, window, cx| {
+                this.sync(window, cx);
+            }),
+            cx.observe_in(&sending(cx), window, |this, _, window, cx| {
+                this.composer
+                    .update(cx, |composer, cx| composer.take_back(window, cx));
+                this.sync(window, cx);
+            }),
+            cx.observe_in(&nav(cx), window, |this, _, window, cx| {
+                this.reveal(window, cx);
+            }),
+            cx.subscribe_in(&composer, window, Self::on_composer),
+        ];
+        let list = ListState::new(0, ListAlignment::Top, px(600.));
+        list.set_follow_mode(FollowMode::Tail);
+        list.set_scroll_handler({
+            let this = cx.entity().downgrade();
+            move |_, _, cx| {
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
+        });
+        let mut this = Self {
+            talk,
+            composer,
+            list,
+            rows: Rc::default(),
+            texts: HashMap::new(),
+            hovered: None,
+            hovered_bar: None,
+            menu: None,
+            lit: None,
+            _subscriptions: subscriptions,
+        };
+        this.sync(window, cx);
+        this
+    }
+
+    pub fn composer(&self) -> &Entity<Composer> {
+        &self.composer
+    }
+
+    /// Takes on what the servers say of the thread now.
+    fn sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(talk) = talk::talk(&self.talk.id, cx) {
+            self.talk = talk;
+        }
+        let talk = &self.talk;
+        self.composer.update(cx, |composer, cx| {
+            composer.set_name(talk.name.clone(), window, cx);
+            composer.hue = talk.hue;
+            composer.working = talk.thread.working.is_some();
+            composer.hold = talk.hold();
+            cx.notify();
+        });
+        let rows = self.collect(cx);
+        let (old, new) = (&self.rows, &rows);
+        let start = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+        let left = old.len().min(new.len()) - start;
+        let end = old
+            .iter()
+            .rev()
+            .zip(new.iter().rev())
+            .take(left)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let (was, is) = (old.len() - start - end, new.len() - start - end);
+        if was == is {
+            // The same places, of another height.
+            self.list.remeasure_items(start..start + is);
+        } else {
+            self.list.splice(start..start + was, is);
+        }
+        if old.is_empty() {
+            self.list.scroll_to_end();
+        }
+        self.rows = Rc::new(rows);
+        self.reveal(window, cx);
+        cx.notify();
+    }
+
+    fn collect(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
+        let detail = store::thread(&self.talk.id, cx);
+        let mut messages: Vec<Arc<Message>> = detail
+            .iter()
+            .flat_map(|detail| detail.messages.iter().cloned())
+            .collect();
+        messages.extend(sending(cx).read(cx).waiting(&self.talk.id));
+        // What another bot sent, or was sent, stands apart from what this one
+        // and the user say to each other.
+        let sender = |message: &Message| match (&message.from, &message.to) {
+            (Some(from), _) => format!("from {}", from.name),
+            (_, Some(to)) => format!("to {}", to.name),
+            _ if message.role == Role::User => "user".into(),
+            _ => "bot".into(),
+        };
+        let joins = |a: Option<&Arc<Message>>, b: Option<&Arc<Message>>| {
+            let (Some(a), Some(b)) = (a, b) else {
+                return false;
+            };
+            b.at >= a.at && b.at - a.at < JOINS_MS && sender(a) == sender(b)
+        };
+        let mut rows: Vec<Row> = messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| {
+                let previous = index.checked_sub(1).map(|index| &messages[index]);
+                Row::Message {
+                    message: message.clone(),
+                    stamp: message.at - previous.map_or(0., |previous| previous.at) > STRETCH_MS,
+                    before: joins(previous, Some(message)),
+                    after: joins(Some(message), messages.get(index + 1)),
+                    first: index == 0,
+                }
+            })
+            .collect();
+        if let Some(working) = &self.talk.thread.working {
+            rows.push(Row::Working(working.clone().into()));
+        }
+        if let Some(recap) = detail.as_ref().and_then(|detail| detail.recap.clone()) {
+            rows.push(Row::Recap(recap.into()));
+        }
+        rows
+    }
+
+    /// Goes to the message something else in the window opened, once it is
+    /// here.
+    fn reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let nav = nav(cx);
+        if nav
+            .read(cx)
+            .thread
+            .as_ref()
+            .is_some_and(|id| *id != self.talk.id)
+        {
+            return;
+        }
+        if let Some(words) = nav.read(cx).words.clone() {
+            self.composer
+                .update(cx, |composer, cx| composer.write(words, window, cx));
+            cx.defer(|cx| go(cx, |nav| nav.words = None));
+        }
+        let Some(asked) = nav.read(cx).message.clone() else {
+            return;
+        };
+        let found = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, Row::Message { message, .. } if message.id == *asked));
+        let Some(index) = found else {
+            return;
+        };
+        // With what came before it in sight.
+        self.list.scroll_to(ListOffset {
+            item_ix: index,
+            offset_in_item: px(-HEAD_ROOM),
+        });
+        self.lit = Some((asked, Instant::now()));
+        cx.defer(|cx| go(cx, |nav| nav.message = None));
+        cx.notify();
+    }
+
+    fn on_composer(
+        &mut self,
+        _: &Entity<Composer>,
+        event: &ComposerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ComposerEvent::Send(outgoing) => {
+                self.list.scroll_to_end();
+                sending::send(self.talk.id.clone(), self.talk.starts, outgoing.clone(), cx);
+            }
+            ComposerEvent::Edit { message, text } => {
+                self.edit(message.clone(), text.clone(), window, cx);
+            }
+            ComposerEvent::Stop => store::send(
+                command("thread.stop", json!({ "threadId": &*self.talk.id })),
+                None,
+                cx,
+            ),
+            ComposerEvent::Changed => cx.notify(),
+        }
+    }
+
+    fn edit(
+        &mut self,
+        message: Arc<Message>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let edited = store::call::<Value>(
+            command(
+                "message.edit",
+                json!({ "threadId": &*self.talk.id, "messageId": message.id, "text": text }),
+            ),
+            cx,
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let Err(error) = edited.await else {
+                return;
+            };
+            this.update_in(cx, |this, window, cx| {
+                toast::error(&error, cx);
+                // Back to editing it, unless they have written something since.
+                this.composer.update(cx, |composer, cx| {
+                    if !composer.busy(cx) && composer.draft.is_none() {
+                        composer.edit(message, &text, window, cx);
+                    }
+                });
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn head(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let colors = cx.palette();
+        let label = format!("{}'s details", self.talk.title);
+        let listening = self.composer.read(cx).busy(cx);
+        let hovered = window.use_keyed_state("head-hovered", cx, |_, _| false);
+        let light = moving(
+            "head-light",
+            f32::from(u8::from(*hovered.read(cx))),
+            160,
+            window,
+            cx,
+        );
+        v_flex()
+            .id("chat-head")
+            .occlude()
+            .items_center()
+            .gap(px(2.))
+            .cursor_pointer()
+            .child(
+                self.talk
+                    .avatar("chat-head-avatar", 40.)
+                    .listening(listening),
+            )
+            .child(
+                h_flex()
+                    .gap(px(2.))
+                    .pl(px(10.))
+                    .pr(px(6.))
+                    .h(px(24.))
+                    .floating(px(12.), cx)
+                    .bg(colors.float.blend(colors.tint(0.06 * light)))
+                    .shadow_sm()
+                    .child(
+                        div()
+                            .max_w(px(260.))
+                            .truncate()
+                            .font_family(DISPLAY)
+                            .text_size(px(13.))
+                            .child(self.talk.title.clone()),
+                    )
+                    .child(
+                        icon(IconName::ChevronRight)
+                            .size_3()
+                            .text_color(colors.text_muted),
+                    ),
+            )
+            .on_hover(move |over, _, cx| {
+                hovered.update(cx, |hovered, cx| {
+                    *hovered = *over;
+                    cx.notify();
+                });
+            })
+            .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+            .on_click(|_, _, cx| open_details(None, cx))
+    }
+
+    fn row(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return div().into_any_element();
+        };
+        let colors = cx.palette();
+        let (content, top) = match row {
+            Row::Message {
+                message,
+                stamp,
+                before,
+                after,
+                first,
+            } => {
+                let top = match (first, stamp, before) {
+                    (true, ..) => HEAD_ROOM,
+                    (_, true, _) => 0.,
+                    (.., true) => 4.,
+                    _ => 10.,
+                };
+                (
+                    v_flex()
+                        .when(stamp, |row| {
+                            row.child(
+                                h_flex()
+                                    .justify_center()
+                                    .pt(px(20.))
+                                    .pb(px(12.))
+                                    .text_size(px(12.))
+                                    .text_color(colors.text_muted)
+                                    .child(crate::time::moment(message.at)),
+                            )
+                        })
+                        .child(self.message(message, before, after, window, cx))
+                        .into_any_element(),
+                    top,
+                )
+            }
+            Row::Working(doing) => (self.working(doing, cx).into_any_element(), 10.),
+            Row::Recap(recap) => (
+                div()
+                    .text_size(px(12.5))
+                    .text_color(colors.text_muted)
+                    .child(recap)
+                    .into_any_element(),
+                14.,
+            ),
+        };
+        let last = index + 1 == self.rows.len();
+        h_flex()
+            .w_full()
+            .justify_center()
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(760.))
+                    .px_6()
+                    .pt(px(top))
+                    .when(last, |row| row.pb_6())
+                    .child(content),
+            )
+            .into_any_element()
+    }
+
+    /// Why the bot can't answer.
+    fn notice(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let line = |cx: &Context<Self>| {
+            h_flex()
+                .justify_center()
+                .gap_2()
+                .px_6()
+                .pb_2()
+                .text_color(cx.palette().text_secondary)
+        };
+        if let Some(hold) = self.talk.hold() {
+            return Some(line(cx).child(hold).into_any_element());
+        }
+        let state = store::state(cx)?;
+        let host = self.talk.without_model(&state)?;
+        let name = &self.talk.name;
+        Some(if host.this {
+            line(cx)
+                .child(format!("Sign in to ChatGPT or Grok so {name} can answer."))
+                .child(
+                    quiet_button("model-settings", "Settings")
+                        .on_click(|_, _, cx| crate::nav::open_pane(crate::nav::Pane::Settings, cx)),
+                )
+                .into_any_element()
+        } else {
+            line(cx)
+                .child(format!(
+                    "Sign in to ChatGPT or Grok on {} so {name} can answer.",
+                    host.name
+                ))
+                .into_any_element()
+        })
+    }
+
+    fn to_newest(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let away = !self.list.is_following_tail() && self.list.is_scrolled_to_end() == Some(false);
+        let shown = moving("to-newest", f32::from(u8::from(away)), 200, window, cx);
+        (shown > 0.01).then(|| {
+            div()
+                .absolute()
+                .bottom(px(8. + 6. * shown))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .opacity(shown)
+                .child(
+                    icon_button("to-newest-button", IconName::ArrowDown, "Newest messages")
+                        .size(px(30.))
+                        .floating(px(15.), cx)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.list.set_follow_mode(FollowMode::Tail);
+                            this.list.scroll_to_end();
+                            cx.notify();
+                        })),
+                )
+                .into_any_element()
+        })
+    }
+}
+
+impl Render for Conversation {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let failure = store::failure(&Key::Thread(self.talk.id.clone()), cx)
+            .filter(|_| self.rows.is_empty() && !self.talk.starts);
+        let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
+        let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
+        let page = cx.palette().background_0;
+        v_flex()
+            .id("conversation")
+            .size_full()
+            .relative()
+            .bg(page)
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
+                this.composer
+                    .update(cx, |composer, cx| composer.drop_paths(paths, cx));
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        list(
+                            self.list.clone(),
+                            cx.processor(|this, index: usize, window, cx| {
+                                this.row(index, window, cx)
+                            }),
+                        )
+                        .size_full(),
+                    )
+                    .when(empty && self.talk.main, |scroll| {
+                        scroll.child(
+                            div()
+                                .absolute()
+                                .top(px(HEAD_ROOM + 80.))
+                                .left_0()
+                                .right_0()
+                                .text_center()
+                                .child(muted(format!("Say hello to {}.", self.talk.name), cx)),
+                        )
+                    })
+                    .when_some(failure, |scroll, failure| {
+                        let key = Key::Thread(self.talk.id.clone());
+                        scroll.child(
+                            v_flex()
+                                .absolute()
+                                .top(px(HEAD_ROOM + 40.))
+                                .left_0()
+                                .right_0()
+                                .items_center()
+                                .child(crate::ui::failure(
+                                    "thread-retry",
+                                    failure,
+                                    move |_, cx| store::refresh(&key, cx),
+                                    cx,
+                                )),
+                        )
+                    })
+                    // What goes by under the head fades out before the
+                    // window's top.
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left_0()
+                            .right(px(12.))
+                            .h(px(92.))
+                            .bg(linear_gradient(
+                                180.,
+                                linear_color_stop(page, 0.25),
+                                linear_color_stop(page.opacity(0.), 1.),
+                            )),
+                    )
+                    .children(self.to_newest(window, cx)),
+            )
+            .child(
+                h_flex()
+                    .absolute()
+                    .top(px(10.))
+                    .left_0()
+                    .right_0()
+                    .justify_center()
+                    .child(self.head(window, cx)),
+            )
+            .children(self.notice(cx))
+            .child(self.composer.clone())
+    }
+}
