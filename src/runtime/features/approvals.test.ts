@@ -37,6 +37,11 @@ const ran = () => {
 };
 const run = (command: string) => ({ input: { command }, tool: "shell" });
 const says = (verdict: object): Said => JSON.stringify(verdict);
+// The default review skips ls only on Unix.
+const listFiles = () =>
+  process.platform === "win32"
+    ? [run("ls"), says({ verdict: "allow" })]
+    : [run("ls")];
 const asks = {
   action: "Delete the March folder",
   allow: "Delete folders in Invoices",
@@ -351,7 +356,7 @@ test("a run goes on where it asked, though the bot runs elsewhere meanwhile", as
   const busy = new Promise<void>((done) => (free = done));
   const said: Said[][] = [
     [run("rm -r March"), says(asks), "Gone."],
-    [run("ls"), "Here."],
+    [...listFiles(), "Here."],
   ];
   const { one, close, all } = await pair((hostId, index) => ({
     says: said[index]!,
@@ -554,12 +559,12 @@ test("a run that waited still answers the routine it began for", async () => {
 test("a computer's own setting comes before the review, and stands without it", async () => {
   const dir = await folder();
   const { commands, shell } = ran();
-  const said: Said[] = [run("ls")];
+  const said: Said[] = listFiles();
   const one = await started(server({ dir, says: said, shell }));
   try {
     const { id: threadId } = await one.threads.handle(thread("Ada"));
     const { card, decide, say } = at(one, threadId);
-    // Plainly harmless, it runs with no review.
+    // With the default setting, the listing runs.
     await say("What is there?");
     await rested(one, threadId, 1);
     assert.deepEqual(commands, ["ls"]);

@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer, type Server as HttpServer } from "node:http";
@@ -159,9 +159,11 @@ export const startRelay = async () => {
     // Nothing answers in a machine: its commands fail.
     E2B_SANDBOX_URL: linux,
   };
+  const url = `http://${address}`;
   let said = "";
+  let running: ChildProcess | undefined;
   const start = async () => {
-    const running = spawn(
+    const started = spawn(
       join(import.meta.dirname, "../node_modules/.bin/wrangler"),
       [
         "dev",
@@ -184,35 +186,63 @@ export const startRelay = async () => {
         stdio: ["ignore", "pipe", "pipe"],
       },
     );
-    for (const stream of [running.stdout, running.stderr])
+    running = started;
+    for (const stream of [started.stdout, started.stderr])
       stream.on("data", (chunk) => {
         said += String(chunk);
       });
     for (const until = Date.now() + 60_000; ;) {
-      if ((await fetch(`${url}/join`).catch(() => null))?.ok) return running;
-      if (running.exitCode !== null || Date.now() > until)
+      if ((await fetch(`${url}/join`).catch(() => null))?.ok) return;
+      if (started.exitCode !== null || Date.now() > until)
         throw new Error(`wrangler dev didn't start.\n${said}`);
       await new Promise((wait) => setTimeout(wait, 200));
     }
   };
-  const stop = async () => {
-    running.kill("SIGTERM");
-    if (running.exitCode === null) await once(running, "exit");
+  const halt = async () => {
+    // Without a pid it never launched.
+    if (
+      !running?.pid ||
+      running.exitCode !== null ||
+      running.signalCode !== null
+    )
+      return;
+    const exited = once(running, "exit");
+    // On Windows the launcher leaves the worker holding the database.
+    if (process.platform === "win32")
+      execFileSync("taskkill", ["/PID", String(running.pid), "/T", "/F"], {
+        windowsHide: true,
+      });
+    else running.kill("SIGTERM");
+    await exited;
   };
-  const url = `http://${address}`;
-  let running = await start();
+  const stop = async () => {
+    anthropic.close();
+    e2b.close();
+    await halt();
+    // Windows can take a moment to release the database after taskkill.
+    for (let tries = 0; ; tries++) {
+      try {
+        return await rm(kept, { force: true, recursive: true });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EBUSY" || tries >= 10)
+          throw error;
+        await new Promise((wait) => setTimeout(wait, 100));
+      }
+    }
+  };
+  try {
+    await start();
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   return {
     // Stops it and starts it again with what it kept.
     restart: async () => {
-      await stop();
-      running = await start();
+      await halt();
+      await start();
     },
-    stop: async () => {
-      anthropic.close();
-      e2b.close();
-      await stop();
-      await rm(kept, { force: true, recursive: true });
-    },
+    stop,
     url,
   };
 };

@@ -79,19 +79,23 @@ export const Composer = ({
 }) => {
   const [text, setText] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [attaching, setAttaching] = useState(false);
   const [sending, setSending] = useState(false);
   const [unsent, setUnsent] = useState<
     { text: string; uploads: Upload[]; replyTo: Message | null }[]
   >([]);
   const hasDraft = Boolean(text.trim() || uploads.length);
-  const ready = hasDraft && !sending && !hold;
+  const ready = hasDraft && !attaching && !sending && !hold;
+  const room = uploadLimits.count - uploads.length;
+  const loading = attaching ? "Your files are still being attached." : null;
 
   const attach = () =>
     ActionSheetIOS.showActionSheetWithOptions(
       { cancelButtonIndex: 2, options: ["Photos", "Files", "Cancel"] },
       (index) => {
         if (index > 1) return;
-        const room = uploadLimits.count - uploads.length;
+        // What they pick belongs to this draft, so it waits to be sent.
+        setAttaching(true);
         (index === 0 ? pickPhotos(room) : pickFiles())
           .then((picked) => {
             if (picked.length > room)
@@ -104,7 +108,8 @@ export const Composer = ({
               [...current, ...picked].slice(0, uploadLimits.count),
             );
           })
-          .catch(showError);
+          .catch(showError)
+          .finally(() => setAttaching(false));
       },
     );
 
@@ -151,7 +156,17 @@ export const Composer = ({
         paddingTop: 8,
       }}
     >
-      <GlassButton icon="plus" label="Attach" onPress={attach} />
+      <GlassButton
+        hold={
+          loading ??
+          (room <= 0
+            ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
+            : null)
+        }
+        icon="plus"
+        label="Attach"
+        onPress={attach}
+      />
       <Glass
         style={{
           borderCurve: "continuous",
@@ -162,7 +177,9 @@ export const Composer = ({
       >
         {unsent.length ? (
           <Pressable
+            accessibilityHint={loading ?? undefined}
             accessibilityRole="button"
+            disabled={attaching}
             onPress={() => {
               const draft = unsent[0]!;
               const next = unsent.slice(1);
@@ -175,7 +192,12 @@ export const Composer = ({
             }}
             style={{ paddingHorizontal: 16, paddingTop: 10 }}
           >
-            <Text style={{ color: colors.blue, fontSize: 15 }}>
+            <Text
+              style={{
+                color: attaching ? colors.tertiary : colors.blue,
+                fontSize: 15,
+              }}
+            >
               Restore unsent message
             </Text>
           </Pressable>
@@ -244,7 +266,7 @@ export const Composer = ({
           />
           {hasDraft ? (
             <Pressable
-              accessibilityHint={hold ?? undefined}
+              accessibilityHint={hold ?? loading ?? undefined}
               accessibilityLabel="Send"
               disabled={!ready}
               onPress={send}

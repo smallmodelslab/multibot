@@ -53,10 +53,10 @@ export const messageOf = (error: unknown) =>
 
 // The body as text, or null once it passes the limit, read no further.
 export const readBody = async (request: Request, largest = bodyLimit) => {
+  if (!request.body) return "";
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let size = 0;
-  for await (const chunk of (request.body ??
-    new ReadableStream()) as ReadableStream<Uint8Array<ArrayBuffer>>) {
+  for await (const chunk of request.body) {
     size += chunk.byteLength;
     if (size > largest) return null;
     chunks.push(chunk);
