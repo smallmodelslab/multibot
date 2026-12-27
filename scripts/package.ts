@@ -12,7 +12,7 @@ import { join } from "node:path";
 // Packages the app for this computer's platform into dist, as releases have
 // it: builds app/, lays out what an install has, and has electron-builder
 // wrap that (../electron-builder.config.mjs). `--sign` signs it, and has
-// Apple notarize a Mac's; .github/workflows/multibots-release.yml in the
+// Apple notarize a Mac's; .github/workflows/multibot-release.yml in the
 // monorepo sets what that needs. MULTIBOT_VERSION stamps the version, 0.0.0
 // without.
 

@@ -30,7 +30,7 @@ It shares the desktop's protocol, schedules, voices, hearing and avatars from
 Use Node 24, Bun 1.4.4 and Xcode with an iOS 26 simulator.
 
 ```sh
-cd multibots/mobile
+cd multibot/mobile
 bun install
 bun run ios
 ```
@@ -48,7 +48,7 @@ Checks: `bun run format:check`, `bun run lint` and `bun run typecheck`.
 
 ## Releases
 
-The monorepo's `multibots-mobile-release.yml` releases the app through EAS
+The monorepo's `multibot-mobile-release.yml` releases the app through EAS
 (`.eas/workflows/release.yml`). Nightly takes main and stable a nightly's tag.
 When the native fingerprint matches the channel's build, the channel gets an
 OTA update; otherwise a new build goes to TestFlight, and a stable one is then

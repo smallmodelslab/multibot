@@ -22,8 +22,8 @@
           ],
           "fill": "none",
           "hidden": false,
-          "image-name": "multibots.svg",
-          "name": "multibots light outline",
+          "image-name": "multibot.svg",
+          "name": "multibot light outline",
           "position": {
             "scale": 5.43,
             "translation-in-points": [0, 0]
@@ -60,8 +60,8 @@
           ],
           "fill": "none",
           "hidden": false,
-          "image-name": "multibots-dark.svg",
-          "name": "multibots dark outline",
+          "image-name": "multibot-dark.svg",
+          "name": "multibot dark outline",
           "position": {
             "scale": 5.43,
             "translation-in-points": [0, 0]

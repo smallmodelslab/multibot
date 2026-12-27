@@ -44,7 +44,7 @@ const LONGEST_NAME: usize = 64;
 /// What would pass for us or for someone answering for the domain, as a whole
 /// name or a part of one.
 static RESERVED: LazyLock<HashSet<&str>> = LazyLock::new(|| {
-    "abuse account accounts admin administrator anthropic billing contact help helpdesk hostmaster info legal mailer mod moderator mold multibots multifactory multiwork noreply official openai openbots owner payments postmaster press privacy relay root sales security smallmodelslab staff support system team unsubscribe verify webmaster wrkrsh"
+    "abuse account accounts admin administrator anthropic billing contact help helpdesk hostmaster info legal mailer mod moderator mold multibot multibots multifactory multiwork noreply official openai openbots owner payments postmaster press privacy relay root sales security smallmodelslab staff support system team unsubscribe verify webmaster wrkrsh"
         .split(' ')
         .collect()
 });
