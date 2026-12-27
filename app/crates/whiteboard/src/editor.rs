@@ -121,15 +121,20 @@ impl View {
         self.scroll = sub(scale(self.size, 0.5 / self.zoom), at);
     }
 
-    /// Shows all of some bounds, no larger than they are.
-    pub fn show(&mut self, bounds: Bounds) {
+    /// Fit between the floating tools and prompt without changing the
+    /// canvas size or the coordinates used for drawing.
+    pub fn show(&mut self, bounds: Bounds, bottom: f64) {
         if bounds.is_none() {
             return;
         }
-        let fits = (self.size[0] / bounds.width()).min(self.size[1] / bounds.height());
+        let top = 64.;
+        let width = (self.size[0] - 48.).max(1.);
+        let height = (self.size[1] - top - bottom).max(1.);
+        let fits = (width / bounds.width()).min(height / bounds.height());
         let steps = ((fits * 10.).floor() / 10.).clamp(LEAST_ZOOM, 1.);
         self.zoom = steps;
         self.center_on(bounds.center());
+        self.scroll[1] += (top - bottom) / (2. * self.zoom);
     }
 }
 
@@ -314,19 +319,6 @@ impl Editor {
         editor.measure(&ids);
         editor.board.take_before();
         editor
-    }
-
-    /// Shows the whole board, for when it opens.
-    pub fn show_all(&mut self) {
-        let bounds = self.board.bounds_of(self.board.live());
-        if !bounds.is_none() {
-            // Keep the page clear of the floating tools, even when zoomed out.
-            let [width, height] = self.view.size;
-            self.view.size = [(width - 48.).max(1.), (height - 128.).max(1.)];
-            self.view.show(bounds);
-            self.view.size = [width, height];
-            self.view.center_on(bounds.center());
-        }
     }
 
     // What others do.
@@ -2452,19 +2444,23 @@ impl Editor {
 
     /// What Escape does: ends the line or the text, then the points, then the
     /// selection, then the tool.
-    pub fn escape(&mut self) {
+    /// An idle board lets the containing window handle the key.
+    pub fn escape(&mut self) -> bool {
         if self.writing.is_some() {
             self.stop_writing(true);
         } else if self.laying.is_some() {
             self.finish();
         } else if self.line.is_some() {
             self.stop_line();
-        } else {
+        } else if self.is_dragging() || !self.selected.is_empty() || self.tool != Tool::Select {
             self.release_all();
             self.select_none();
             self.image = None;
             self.tool = Tool::Select;
+        } else {
+            return false;
         }
+        true
     }
 
     /// What Enter does: ends the line, or writes in what is selected.
@@ -2954,13 +2950,13 @@ impl Editor {
     }
 
     /// Shows everything, or all that is selected.
-    pub fn zoom_to_fit(&mut self, selected: bool) {
+    pub fn zoom_to_fit(&mut self, selected: bool, bottom: f64) {
         let bounds = if selected && !self.selected.is_empty() {
             self.board.bounds_of(self.selection())
         } else {
             self.board.bounds_of(self.board.live())
         };
-        self.view.show(bounds);
+        self.view.show(bounds, bottom);
     }
 
     /// Whether nothing of the board is in view though there is something.

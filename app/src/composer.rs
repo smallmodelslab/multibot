@@ -747,12 +747,13 @@ impl Render for Composer {
                 }
             }))
             .w_full()
-            .max_w(px(760.))
+            .when(self.board, |field| field.max_w(px(712.)))
+            .when(!self.board, |field| field.max_w(px(760.)).px(px(24.)))
             .mx_auto()
-            .px(px(24.))
             .pb(px(10.))
             .child(
                 v_flex()
+                    .when(self.board, |field| field.occlude())
                     .p(px(6.))
                     .gap(px(8.))
                     .rounded(px(22.))

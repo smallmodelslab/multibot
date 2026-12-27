@@ -17,7 +17,7 @@ use anyhow::Result;
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{
     App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, SharedString,
-    Styled as _, Subscription, Window, div, px,
+    Styled as _, Subscription, Window, canvas,
 };
 use gpui_component::v_flex;
 use multibot_client::protocol::command;
@@ -27,7 +27,6 @@ use serde_json::json;
 
 use crate::{
     store::{self, Key},
-    theme::ActivePalette as _,
     ui,
 };
 
@@ -169,7 +168,10 @@ impl Stage {
             outbox::save(&thread, elements, files, cx);
             drawn.update(cx, |_, cx| cx.notify());
         };
-        let view = cx.new(|cx| Whiteboard::new(elements, files, changed, window, cx));
+        let view = cx.new(|cx| {
+            Whiteboard::new(elements, files, changed, window, cx)
+                .with_title_bar(crate::window::STRIP)
+        });
         outbox::follow(&view, cx);
         let documents = cx.subscribe_in(&view, window, |_, view, opened, window, cx| {
             document::edit(view.clone(), opened, window, cx);
@@ -190,6 +192,18 @@ impl Stage {
     pub fn flush(&self, cx: &mut App) {
         self.view.update(cx, |view, cx| view.finish(cx));
     }
+
+    pub fn measure_prompt(&self) -> impl IntoElement + use<> {
+        let view = self.view.clone();
+        canvas(
+            move |bounds, _, cx| {
+                view.update(cx, |view, cx| view.set_bottom_inset(bounds.size.height, cx));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
 }
 
 impl Render for Stage {
@@ -208,15 +222,7 @@ impl Render for Stage {
                 None => page.child(ui::muted("Opening board…", cx)),
             };
         }
-        page.child(
-            div()
-                .size_full()
-                .overflow_hidden()
-                .border_1()
-                .border_color(cx.palette().border)
-                .rounded(px(12.))
-                .child(self.view.clone()),
-        )
+        page.child(self.view.clone())
     }
 }
 

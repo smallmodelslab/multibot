@@ -281,8 +281,9 @@ detail:
   Multiwork), its images' files in `whiteboard/`. The app draws them itself, in
   Excalidraw's hand-drawn look (`app/crates/whiteboard`), and what the user
   changed goes through the thread's server, which merges what each window
-  changed element by element. Switch from Chat to Board to put the bot's
-  answer on the canvas. Its words stream in blue over the input. The
+  changed element by element. Board opens full screen. The bot puts its
+  answer on the canvas and streams its words in blue above the prompt.
+  Click Chat or press Escape when done editing to return to the thread. The
   `whiteboard` JavaScript REPL keeps variables for one turn. The bot can
   inspect the scene, write notes, draw and revise what is there. With the
   desktop app on the computer running the thread, it can also check a
