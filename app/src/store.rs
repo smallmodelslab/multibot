@@ -6,7 +6,10 @@
 use std::{any::Any, collections::HashMap, rc::Rc, sync::Arc, time::Duration};
 
 use anyhow::{Result, anyhow};
-use futures::{StreamExt as _, channel::mpsc};
+use futures::{
+    StreamExt as _,
+    channel::{mpsc, oneshot},
+};
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task};
 use multibot_client::{
     connect::{Connection, Event},
@@ -120,6 +123,8 @@ struct Entry {
     stale: bool,
     parse: Parse,
     loading: Option<Task<()>>,
+    /// Who waits for it to be up to date.
+    waiting: Vec<oneshot::Sender<()>>,
 }
 
 /// How the app is getting the runtime going.
@@ -185,6 +190,7 @@ pub fn read<T: DeserializeOwned + Send + Sync + 'static>(
             stale: true,
             parse: |value| Ok(Arc::new(serde_json::from_value::<T>(value)?)),
             loading: None,
+            waiting: Vec::new(),
         });
         if entry.stale && entry.loading.is_none() && store.connection.is_some() {
             store.load(key.clone(), cx);
@@ -252,6 +258,22 @@ pub fn refresh(key: &Key, cx: &mut App) {
     });
 }
 
+/// Has an entry loaded again, and settles once what it holds is what the servers
+/// have, or that failed.
+pub fn reload(key: &Key, cx: &mut App) -> oneshot::Receiver<()> {
+    let (loaded, wait) = oneshot::channel();
+    refresh(key, cx);
+    store(cx).update(cx, |store, cx| {
+        if let Some(entry) = store.entries.get_mut(key) {
+            entry.waiting.push(loaded);
+            if entry.loading.is_none() {
+                store.load(key.clone(), cx);
+            }
+        }
+    });
+    wait
+}
+
 /// Asks the runtime one of its methods, with its arguments as a JSON array.
 pub fn ask<T: DeserializeOwned + Send + 'static>(
     method: &'static str,
@@ -317,6 +339,9 @@ impl Store {
                     return;
                 };
                 entry.loading = None;
+                if !entry.stale {
+                    entry.waiting.clear();
+                }
                 match loaded {
                     Ok(value) => {
                         entry.value = Some(value);

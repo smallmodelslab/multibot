@@ -24,7 +24,7 @@ use serde_json::json;
 
 use super::Conversation;
 use crate::{
-    cards, files,
+    files,
     nav::open_message,
     sending::{is_pending, sending},
     store::{self, Key},
@@ -338,15 +338,17 @@ impl Conversation {
         }
         let bubble = round(v_flex()).max_w_full().gap(px(6.)).bg(fill);
         if !message.cards.is_empty() {
-            let talk = self.talk.clone();
             return bubble
                 .children(
                     message
                         .cards
                         .iter()
-                        .map(|card| cards::card(&talk, message, card, window, cx)),
+                        .map(|card| self.cards.card(&self.talk, message, card, window, cx)),
                 )
                 .into_any_element();
+        }
+        if let Some(draft) = self.cards.draft(&self.talk, message, window, cx) {
+            return bubble.child(draft).into_any_element();
         }
         // What another bot of the user's said or was told, while they had
         // several.

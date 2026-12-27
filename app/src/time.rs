@@ -80,3 +80,13 @@ pub fn moment(at: f64) -> String {
         format!("{} at {time}", local(at).format("%b %-d"))
     }
 }
+
+/// A day of this year or near it.
+pub fn day_month(at: f64) -> String {
+    local(at).format("%b %-d").to_string()
+}
+
+/// A moment to come, which may be any day.
+pub fn day_time(at: f64) -> String {
+    format!("{}, {}", local(at).format("%a, %b %-d"), time_of(at))
+}

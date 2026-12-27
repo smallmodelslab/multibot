@@ -17,6 +17,7 @@ use multibot_client::protocol::{Message, Role, command};
 use serde_json::{Value, json};
 
 use crate::{
+    cards::Cards,
     composer::{Composer, ComposerEvent},
     nav::{go, nav, open_details},
     sending::{self, sending},
@@ -59,6 +60,7 @@ pub struct Conversation {
     rows: Rc<Vec<Row>>,
     /// The bot's words, parsed once.
     texts: HashMap<String, Entity<TextViewState>>,
+    cards: Cards,
     /// The message under the pointer, and the bar of actions under it.
     hovered: Option<String>,
     hovered_bar: Option<String>,
@@ -100,6 +102,7 @@ impl Conversation {
             list,
             rows: Rc::default(),
             texts: HashMap::new(),
+            cards: Cards::default(),
             hovered: None,
             hovered_bar: None,
             menu: None,

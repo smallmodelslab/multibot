@@ -1,16 +1,38 @@
 //! What a message shows for the user to decide or look at, in a bubble of the
-//! bot's.
+//! bot's: each kind in a file of its feature's.
+
+mod approvals;
+mod checkins;
+mod connect;
+mod drafts;
+mod email;
+mod imessage;
+mod pages;
+mod results;
+mod takeover;
+mod vault;
+mod voice;
+
+use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, IntoElement, ParentElement, RenderOnce, SharedString, Styled as _, Window,
-    div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, prelude::FluentBuilder as _, px,
 };
-use gpui_component::{h_flex, v_flex};
-use multibot_client::protocol::{Card, Message};
+use gpui_component::{
+    Disableable as _, button::Button, h_flex, text::TextView, tooltip::Tooltip, v_flex,
+};
+use multibot_client::protocol::{Card, CardState, Host, Message, command};
+use serde::{Deserialize as _, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 use crate::{
+    store::{self, Key},
     talk::Talk,
     theme::{ActivePalette as _, SEMIBOLD},
+    toast,
+    ui::{Held as _, main_button, quiet_button},
 };
 
 /// How every kind of card is laid out: what it is about, over what it says,
@@ -18,9 +40,14 @@ use crate::{
 #[derive(IntoElement)]
 pub struct Frame {
     head: Option<AnyElement>,
+    /// What hovering its head shows.
+    hint: Option<SharedString>,
     children: Vec<AnyElement>,
     error: Option<SharedString>,
+    /// An answer apart from the others, at their other end.
+    aside: Option<AnyElement>,
     actions: Vec<AnyElement>,
+    width: Option<f32>,
     /// It came to nothing.
     muted: bool,
 }
@@ -28,9 +55,12 @@ pub struct Frame {
 pub fn frame() -> Frame {
     Frame {
         head: None,
+        hint: None,
         children: Vec::new(),
         error: None,
+        aside: None,
         actions: Vec::new(),
+        width: None,
         muted: false,
     }
 }
@@ -38,6 +68,11 @@ pub fn frame() -> Frame {
 impl Frame {
     pub fn head(mut self, head: impl IntoElement) -> Self {
         self.head = Some(head.into_any_element());
+        self
+    }
+
+    pub fn hint(mut self, hint: Option<impl Into<SharedString>>) -> Self {
+        self.hint = hint.map(Into::into);
         self
     }
 
@@ -49,6 +84,17 @@ impl Frame {
     /// One of its answers, the one that does something last.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    pub fn aside(mut self, action: impl IntoElement) -> Self {
+        self.aside = Some(action.into_any_element());
+        self
+    }
+
+    /// As wide as this where there is room, however little it says.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -69,13 +115,19 @@ impl RenderOnce for Frame {
         let colors = cx.palette();
         v_flex()
             .min_w(px(220.))
+            .max_w_full()
+            .when_some(self.width, |frame, width| frame.w(px(width)))
             .gap(px(4.))
             .children(self.head.map(|head| {
                 div()
+                    .id("card-head")
                     .text_size(px(12.))
                     .font_weight(SEMIBOLD)
                     .text_color(colors.text_secondary)
                     .child(head)
+                    .when_some(self.hint, |head, hint| {
+                        head.tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    })
             }))
             .child(
                 v_flex()
@@ -89,20 +141,321 @@ impl RenderOnce for Frame {
                     .text_color(colors.red)
                     .child(error)
             }))
-            .when(!self.actions.is_empty(), |frame| {
-                frame.child(h_flex().justify_end().gap_2().pt_1().children(self.actions))
+            .when(!self.actions.is_empty() || self.aside.is_some(), |frame| {
+                frame.child(
+                    h_flex()
+                        .gap_2()
+                        .pt_1()
+                        .children(self.aside)
+                        .child(div().flex_1())
+                        .children(self.actions),
+                )
             })
     }
 }
 
-/// A card as its kind draws it; one of a kind this app doesn't know says it in
-/// plain words.
-pub fn card(
-    _talk: &Talk,
-    _message: &Message,
-    card: &Card,
-    _window: &mut Window,
-    _cx: &mut App,
-) -> AnyElement {
-    frame().child(card.text.clone()).into_any_element()
+/// How one kind of card looks, with what the window keeps of it meanwhile.
+trait Look: Sized + 'static {
+    /// The feature that takes its answers.
+    const FEATURE: &'static str;
+    type Data: DeserializeOwned;
+
+    fn new(
+        data: &Self::Data,
+        of: &Place,
+        window: &mut Window,
+        cx: &mut Context<CardView<Self>>,
+    ) -> Self;
+
+    /// The card became another, as once the user answered it.
+    fn changed(
+        _this: &mut CardView<Self>,
+        _window: &mut Window,
+        _cx: &mut Context<CardView<Self>>,
+    ) {
+    }
+
+    fn draw(
+        this: &mut CardView<Self>,
+        window: &mut Window,
+        cx: &mut Context<CardView<Self>>,
+    ) -> AnyElement;
+}
+
+/// A card in its conversation.
+struct Place {
+    talk: Talk,
+    message: SharedString,
+    card: Card,
+}
+
+struct CardView<L: Look> {
+    of: Place,
+    data: L::Data,
+    look: L,
+    /// The answer on its way to the card's server.
+    deciding: Option<&'static str>,
+}
+
+impl<L: Look> CardView<L> {
+    fn waiting(&self) -> bool {
+        self.of.card.state == CardState::Waiting
+    }
+
+    fn chose(&self, choice: &str) -> bool {
+        self.of.card.choice.as_deref() == Some(choice)
+    }
+
+    fn name(&self) -> &SharedString {
+        &self.of.talk.name
+    }
+
+    fn thread(&self) -> &SharedString {
+        &self.of.talk.id
+    }
+
+    /// Why it can't be answered here now.
+    fn hold(&self, cx: &App) -> Option<SharedString> {
+        hold(L::FEATURE, &self.of.talk, &hosts(cx))
+    }
+
+    /// Gives its server the user's answer. The card says what they chose only
+    /// once that server has it.
+    fn decide(&mut self, choice: &'static str, input: Option<Value>, cx: &mut Context<Self>) {
+        if self.deciding.is_some() {
+            return;
+        }
+        self.deciding = Some(choice);
+        let mut args = json!({
+            "threadId": &**self.thread(),
+            "messageId": &*self.of.message,
+            "cardId": self.of.card.id,
+            "choice": choice,
+        });
+        if let Some(input) = input {
+            args["input"] = input;
+        }
+        let decided = store::call::<Value>(command("card.decide", args), cx);
+        let key = Key::Thread(self.thread().clone());
+        cx.spawn(async move |this, cx| {
+            let decided = decided.await;
+            let loaded = cx.update(|cx| {
+                if let Err(error) = &decided {
+                    toast::error(error, cx);
+                }
+                store::reload(&key, cx)
+            });
+            loaded.await.ok();
+            this.update(cx, |this, cx| {
+                this.deciding = None;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// One of its buttons, which waits while an answer is on its way.
+    fn button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Button {
+        quiet_button(id, label)
+            .disabled(self.deciding.is_some())
+            .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+    }
+
+    /// The one that does what the card is for.
+    fn main_button(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+        run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Button {
+        main_button(id, label)
+            .disabled(self.deciding.is_some())
+            .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
+    }
+
+    /// An answer that leaves things as they are, held only by its server.
+    fn declines(
+        &self,
+        choice: &'static str,
+        label: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        self.button(choice, label, cx, move |this, _, cx| {
+            this.decide(choice, None, cx);
+        })
+        .held(self.hold(cx))
+    }
+}
+
+impl<L: Look> Render for CardView<L> {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        L::draw(self, window, cx)
+    }
+}
+
+pub fn hosts(cx: &App) -> Vec<Host> {
+    store::state(cx).map_or_else(Vec::new, |state| state.hosts.clone())
+}
+
+/// Why what a feature of a thread's shows can't be used: its server can't be
+/// reached, or its release is from before the feature.
+pub fn hold(feature: &str, talk: &Talk, hosts: &[Host]) -> Option<SharedString> {
+    let Some(writer) = hosts.iter().find(|host| host.id == talk.thread.server) else {
+        return Some("The computer running this thread can't be reached.".into());
+    };
+    (!writer.can(feature)).then(|| format!("Update Multibot on {} first.", writer.name).into())
+}
+
+/// A card that is there, to draw and to keep up with what its server says.
+trait Shown {
+    /// Takes it on as it is now; false where it can no longer be read.
+    fn set(&self, talk: &Talk, card: &Card, window: &mut Window, cx: &mut App) -> bool;
+    fn draw(&self) -> AnyElement;
+}
+
+impl<L: Look> Shown for Entity<CardView<L>> {
+    fn set(&self, talk: &Talk, card: &Card, window: &mut Window, cx: &mut App) -> bool {
+        self.update(cx, |this, cx| {
+            if this.of.talk != *talk {
+                this.of.talk = talk.clone();
+            }
+            if this.of.card == *card {
+                return true;
+            }
+            let Ok(data) = L::Data::deserialize(&card.data) else {
+                return false;
+            };
+            this.data = data;
+            this.of.card = card.clone();
+            L::changed(this, window, cx);
+            true
+        })
+    }
+
+    fn draw(&self) -> AnyElement {
+        self.clone().into_any_element()
+    }
+}
+
+/// The cards of a conversation, which keep what the user does with them while
+/// it is open.
+#[derive(Default)]
+pub struct Cards(HashMap<String, Box<dyn Shown>>);
+
+impl Cards {
+    pub fn card(
+        &mut self,
+        talk: &Talk,
+        message: &Message,
+        card: &Card,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        if let Some(shown) = self.0.get(&card.id)
+            && shown.set(talk, card, window, cx)
+        {
+            return shown.draw();
+        }
+        let of = Place {
+            talk: talk.clone(),
+            message: message.id.clone().into(),
+            card: card.clone(),
+        };
+        let shown = open(of, window, cx);
+        let drawn = shown.draw();
+        self.0.insert(card.id.clone(), shown);
+        drawn
+    }
+
+    pub fn draft(
+        &mut self,
+        talk: &Talk,
+        message: &Message,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        // As a card of its own, it goes by its message.
+        let card = Card {
+            id: message.id.clone(),
+            kind: "imessage".into(),
+            at: message.draft.as_ref()?.at,
+            data: serde_json::to_value(message.draft.as_ref()?).ok()?,
+            ..Card::default()
+        };
+        Some(self.card(talk, message, &card, window, cx))
+    }
+}
+
+fn open(of: Place, window: &mut Window, cx: &mut App) -> Box<dyn Shown> {
+    match of.card.kind.as_str() {
+        "approval" => show::<approvals::Approving>(of, window, cx),
+        "suggested-routine" => show::<checkins::Suggested>(of, window, cx),
+        "signed-out" => show::<checkins::SignedOut>(of, window, cx),
+        "connect" => show::<connect::Connect>(of, window, cx),
+        "copyDraft" => show::<drafts::Copying>(of, window, cx),
+        "outgoing" => show::<drafts::Outgoing>(of, window, cx),
+        "emailClaim" => show::<email::Claim>(of, window, cx),
+        "imessage" => show::<imessage::Texting>(of, window, cx),
+        "takeover" => show::<takeover::Taking>(of, window, cx),
+        "form" => show::<vault::Form>(of, window, cx),
+        "secret" => show::<vault::Secret>(of, window, cx),
+        "memo" => show::<voice::Memo>(of, window, cx),
+        "voiceChat" => show::<voice::VoiceChat>(of, window, cx),
+        "page" => show::<pages::Page>(of, window, cx),
+        "result" => show::<results::Found>(of, window, cx),
+        _ => show::<Plain>(of, window, cx),
+    }
+}
+
+fn show<L: Look>(of: Place, window: &mut Window, cx: &mut App) -> Box<dyn Shown> {
+    let Ok(data) = L::Data::deserialize(&of.card.data) else {
+        return show::<Plain>(of, window, cx);
+    };
+    Box::new(cx.new(|cx| CardView {
+        look: L::new(&data, &of, window, cx),
+        of,
+        data,
+        deciding: None,
+    }))
+}
+
+/// A card of a kind this app doesn't know, in plain words.
+struct Plain;
+
+impl Look for Plain {
+    const FEATURE: &'static str = "";
+    type Data = Value;
+
+    fn new(_: &Value, _: &Place, _: &mut Window, _: &mut Context<CardView<Self>>) -> Self {
+        Self
+    }
+
+    fn draw(
+        this: &mut CardView<Self>,
+        _: &mut Window,
+        _: &mut Context<CardView<Self>>,
+    ) -> AnyElement {
+        let text = this.of.card.text.clone();
+        if !this.waiting() {
+            return TextView::markdown("text", text)
+                .selectable(true)
+                .into_any_element();
+        }
+        frame()
+            .child(text)
+            .action(
+                main_button("answer", "Answer")
+                    .held(Some("Update Multibot on this computer to answer this.")),
+            )
+            .into_any_element()
+    }
 }
