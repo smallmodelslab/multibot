@@ -89,7 +89,10 @@ impl Stage {
         )
         .await?;
         if first != last {
-            self.send(moved(*last, Some(button)), cx).await?;
+            // The first starts a drag, the second moves it.
+            for _ in 0..2 {
+                self.send(moved(*last, Some(button)), cx).await?;
+            }
         }
         self.send(
             PlatformInput::MouseUp(MouseUpEvent {
