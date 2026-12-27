@@ -197,7 +197,6 @@ fn failed(thread: SharedString, error: &anyhow::Error, cx: &mut App) {
 struct Board {
     thread: SharedString,
     kept: Option<Arc<Kept>>,
-    elements: Vec<Element>,
     /// Its images' files being read.
     reading: HashSet<String>,
     _subscription: Subscription,
@@ -208,7 +207,6 @@ impl Board {
         let mut this = Self {
             thread,
             kept: None,
-            elements: Vec::new(),
             reading: HashSet::new(),
             _subscription: cx.observe(&store::store(cx), |this, _, cx| this.take(cx)),
         };
@@ -227,10 +225,6 @@ impl Board {
         {
             return;
         }
-        let boards = cx.default_global::<Boards>();
-        let unsent = boards.outboxes.get(&self.thread);
-        let unsent = unsent.map(|outbox| outbox.elements.values().cloned());
-        self.elements = merge_elements(&kept.elements, unsent.into_iter().flatten());
         for id in &kept.files {
             let known = (self.thread.clone(), id.clone());
             if cx.default_global::<Boards>().files.contains_key(&known)
@@ -260,15 +254,20 @@ impl Board {
         cx.notify();
     }
 
-    /// Its images' files read so far.
-    fn files(&self, cx: &App) -> Vec<BoardFile> {
+    /// It as this window last had it, and its images' files read so far.
+    fn shown(&self, cx: &App) -> (Vec<Element>, Vec<BoardFile>) {
+        let kept = self.kept.as_ref().map_or(&[][..], |kept| &kept.elements);
         let Some(boards) = cx.try_global::<Boards>() else {
-            return Vec::new();
+            return (kept.to_vec(), Vec::new());
         };
-        files_used(&self.elements)
+        let unsent = boards.outboxes.get(&self.thread);
+        let unsent = unsent.map(|outbox| outbox.elements.values().cloned());
+        let elements = merge_elements(kept, unsent.into_iter().flatten());
+        let files = files_used(&elements)
             .into_iter()
             .filter_map(|id| boards.files.get(&(self.thread.clone(), id)).cloned())
-            .collect()
+            .collect();
+        (elements, files)
     }
 }
 
@@ -306,13 +305,12 @@ impl Preview {
 
     fn draw(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let board = self.board.read(cx);
-        if board.elements.iter().all(|element| element.is_deleted) {
+        let (elements, files) = self.board.read(cx).shown(cx);
+        if elements.iter().all(|element| element.is_deleted) {
             self.picture = None;
             self.drawing = None;
             return;
         }
-        let (elements, files) = (board.elements.clone(), board.files(cx));
         let wait = self.picture.as_ref().map_or(Duration::ZERO, |_| REDRAW);
         self.drawing = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -386,16 +384,14 @@ struct Stage {
 
 fn open(board: Entity<Board>, window: &mut Window, cx: &mut App) {
     let stage = cx.new(|cx| {
-        let shown = board.read(cx);
-        let (elements, files) = (shown.elements.clone(), shown.files(cx));
-        let thread = shown.thread.clone();
+        let (elements, files) = board.read(cx).shown(cx);
+        let thread = board.read(cx).thread.clone();
         let changed = move |elements: Vec<Element>, files: Vec<BoardFile>, cx: &mut App| {
             save(&thread, elements, files, cx);
         };
         let view = cx.new(|cx| Whiteboard::new(elements, files, changed, window, cx));
         let following = cx.observe(&board, |this: &mut Stage, board, cx| {
-            let board = board.read(cx);
-            let (elements, files) = (board.elements.clone(), board.files(cx));
+            let (elements, files) = board.read(cx).shown(cx);
             this.view
                 .update(cx, |view, cx| view.receive(elements, files, cx));
         });

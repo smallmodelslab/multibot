@@ -89,6 +89,32 @@ fn square(id: impl Into<ElementId>) -> Button {
     Button::new(id).ghost().size(px(SIDE)).p_0().rounded(px(7.))
 }
 
+const EMPTY: &str = "There is nothing on the board";
+
+/// An entry of a menu, whose hint says why where it can't be used.
+fn entry(
+    name: &'static str,
+    icon: Option<IconName>,
+    command: Command,
+    why: Option<&'static str>,
+) -> PopupMenuItem {
+    let entry = match why {
+        None => PopupMenuItem::new(name).action(Box::new(Do(command))),
+        Some(why) => PopupMenuItem::element(move |_, _| {
+            div()
+                .id(name)
+                .w_full()
+                .child(name)
+                .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+        })
+        .disabled(true),
+    };
+    match icon {
+        Some(icon) => entry.icon(icon),
+        None => entry,
+    }
+}
+
 /// A button something keeps from being used stays where it is, and its hint
 /// says why.
 fn held(button: Button, why: Option<&'static str>) -> Button {
@@ -259,24 +285,14 @@ impl Whiteboard {
 
     fn main_menu(&self, cx: &Context<Self>) -> impl IntoElement {
         let focus = self.focus.clone();
-        let is_empty = self.editor.board.live().next().is_none();
+        let why = self.editor.board.live().next().is_none().then_some(EMPTY);
         floating(cx).child(button("menu", glyph(IconName::Menu), "Menu").dropdown_menu(
             move |menu: PopupMenu, _, _| {
-                let item = |name: &'static str, icon: IconName, command: Command| {
-                    PopupMenuItem::new(name)
-                        .icon(icon)
-                        .action(Box::new(Do(command)))
-                };
+                let save = Some(IconName::Download);
+                let clear = Some(IconName::Trash);
                 menu.action_context(focus.clone())
-                    .item(
-                        item("Save as image…", IconName::Download, Command::SaveImage)
-                            .disabled(is_empty),
-                    )
-                    .item(
-                        item("Clear the board…", IconName::Trash, Command::Clear)
-                            .danger()
-                            .disabled(is_empty),
-                    )
+                    .item(entry("Save as image…", save, Command::SaveImage, why))
+                    .item(entry("Clear the board…", clear, Command::Clear, why).danger())
             },
         ))
     }
@@ -1037,20 +1053,18 @@ impl Whiteboard {
     /// What a right click offers, for the selection or the empty board.
     pub(crate) fn menu_of(&self, menu: PopupMenu, has_any: bool) -> PopupMenu {
         let editor = &self.editor;
-        let item = |name: &'static str, command: Command| {
-            PopupMenuItem::new(name).action(Box::new(Do(command)))
-        };
+        let item = |name: &'static str, command: Command| entry(name, None, command, None);
         // All of it shows where the window has room, not the half of it menus
         // stay within on their own.
         let menu = menu.action_context(self.focus.clone()).max_h(px(560.));
         if !has_any {
-            let is_empty = editor.board.live().next().is_none();
+            let why = editor.board.live().next().is_none().then_some(EMPTY);
             let has_locked = editor.board.live().any(|element| element.locked);
             return menu
                 .item(item("Paste", Command::Paste))
-                .item(item("Copy as image", Command::CopyImage).disabled(is_empty))
+                .item(entry("Copy as image", None, Command::CopyImage, why))
                 .separator()
-                .item(item("Select everything", Command::SelectAll).disabled(is_empty))
+                .item(entry("Select everything", None, Command::SelectAll, why))
                 .when(has_locked, |menu| {
                     menu.item(item("Unlock everything", Command::UnlockAll))
                 });
@@ -1088,7 +1102,12 @@ impl Whiteboard {
             })
             .separator()
             .item(item("Copy style", Command::CopyStyle))
-            .item(item("Paste style", Command::PasteStyle).disabled(!editor.can_paste_style()))
+            .item(entry(
+                "Paste style",
+                None,
+                Command::PasteStyle,
+                (!editor.can_paste_style()).then_some("Copy a style first"),
+            ))
             .separator()
             .item(item("Bring to front", Command::Order(Order::Front)))
             .item(item("Bring forward", Command::Order(Order::Forward)))

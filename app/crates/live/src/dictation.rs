@@ -35,13 +35,15 @@ pub struct Dictation {
     runtime: Arc<dyn Runtime>,
     thread: SharedString,
     listening: Option<Listening>,
+    /// How many times it started.
+    starts: usize,
     /// It failed since it started, and said so.
     failed: bool,
     level: f32,
     /// How many things the user said are still being written down.
     unwritten: usize,
-    /// What was said, in order, on its way to words.
-    write: UnboundedSender<Task<Result<String>>>,
+    /// What was said, in order, on its way to words, by when it started.
+    write: UnboundedSender<(usize, Task<Result<String>>)>,
     _writing: Task<()>,
 }
 
@@ -62,16 +64,20 @@ impl Dictation {
         thread: impl Into<SharedString>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (write, mut written) = mpsc::unbounded::<Task<Result<String>>>();
+        let (write, mut written) = mpsc::unbounded::<(usize, Task<Result<String>>)>();
         let writing = cx.spawn(async move |this: WeakEntity<Self>, cx| {
-            while let Some(words) = written.next().await {
+            while let Some((start, words)) = written.next().await {
                 let words = words.await;
                 let told = this.update(cx, |this, cx| {
                     this.unwritten -= 1;
                     match words {
                         Ok(words) if words.trim().is_empty() => {}
                         Ok(words) => cx.emit(DictationEvent::Words(words.trim().into())),
-                        Err(error) => this.fail(error.to_string(), cx),
+                        Err(error) if start == this.starts => this.fail(error.to_string(), cx),
+                        // The user is dictating anew, which goes on.
+                        Err(error) => {
+                            cx.emit(DictationEvent::Problem(error.to_string().into()));
+                        }
                     }
                     cx.notify();
                 });
@@ -84,6 +90,7 @@ impl Dictation {
             runtime,
             thread: thread.into(),
             listening: None,
+            starts: 0,
             failed: false,
             level: 0.,
             unwritten: 0,
@@ -132,6 +139,7 @@ impl Dictation {
             // Unplugged, say: it ended by itself.
             let _ = this.update(cx, |this, cx| this.stop(cx));
         });
+        self.starts += 1;
         self.failed = false;
         self.listening = Some(Listening {
             began: Instant::now(),
@@ -182,7 +190,7 @@ impl Dictation {
             ask_voice(&runtime, &thread, "transcribe", input).await
         });
         self.unwritten += 1;
-        let _ = self.write.unbounded_send(words);
+        let _ = self.write.unbounded_send((self.starts, words));
     }
 
     /// Says what went wrong, once, and stops.

@@ -252,9 +252,10 @@ impl Session {
         }
     }
 
-    /// Leaves the pointer out of the video, for the app to draw its own.
+    /// Leaves the pointer out of the video, for the app to draw its own. Not on
+    /// Linux, where the one of this computer can't be hidden.
     pub fn own_cursor(&mut self) {
-        self.own_cursor = true;
+        self.own_cursor = cfg!(not(target_os = "linux"));
         self.set_quality();
     }
 

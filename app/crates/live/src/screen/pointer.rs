@@ -4,7 +4,7 @@
 pub struct Hidden(());
 
 impl Hidden {
-    /// Nothing on Linux, where the pointer stays an arrow.
+    /// Nothing on Linux, where it stays an arrow over the one in the picture.
     pub fn begin() -> Option<Self> {
         show(false).then_some(Self(()))
     }

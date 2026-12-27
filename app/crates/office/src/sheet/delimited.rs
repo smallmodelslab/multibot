@@ -58,28 +58,57 @@ fn put(book: &mut Book, row: usize, column: usize, cell: &mut String) {
     book.put(row, column, text, is_number);
 }
 
-/// The sign there are most of at the start, its first row at least, outside of
-/// quotes.
+/// The sign that parts most of the first rows alike, outside of quotes. Of two,
+/// it is the comma that numbers and words have too.
 fn likely_sign(text: &str) -> char {
-    let mut counts = [('|', 0), (';', 0), ('\t', 0), (',', 0)];
+    const SIGNS: [char; 4] = [',', ';', '|', '\t'];
+    let mut rows = Vec::new();
+    let mut row = [0; SIGNS.len()];
     let mut is_quoted = false;
-    let mut is_past_row = false;
-    for (index, character) in text.chars().enumerate() {
-        if index >= 1_024 && is_past_row {
-            break;
-        }
+    for character in text.chars().take(100_000) {
         if character == '"' {
             is_quoted = !is_quoted;
-        } else if !is_quoted && matches!(character, '\n' | '\r') {
-            is_past_row = true;
-        } else if !is_quoted
-            && let Some((_, count)) = counts.iter_mut().find(|(sign, _)| *sign == character)
-        {
-            *count += 1;
+        } else if is_quoted {
+        } else if matches!(character, '\n' | '\r') {
+            rows.push(std::mem::take(&mut row));
+            if rows.len() == 20 {
+                break;
+            }
+        } else if let Some(sign) = SIGNS.iter().position(|sign| *sign == character) {
+            row[sign] += 1;
         }
     }
-    counts
-        .into_iter()
-        .max_by_key(|(_, count)| *count)
-        .map_or(',', |(sign, _)| sign)
+    rows.push(row);
+    let alike = |sign: usize| {
+        let same = |row: &[usize; SIGNS.len()]| {
+            let count = row[sign];
+            rows.iter()
+                .filter(|other| count > 0 && other[sign] == count)
+                .count()
+        };
+        rows.iter().map(same).max()
+    };
+    (0..SIGNS.len())
+        .max_by_key(|sign| alike(*sign))
+        .map_or(',', |sign| SIGNS[sign])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::likely_sign;
+
+    #[test]
+    fn a_sign_is_told_from_what_cells_say() {
+        for (text, sign) in [
+            ("id,notes\n1,a; b; c; d\n2,e; f\n", ','),
+            ("price;change\r\n1,50;0,25\r\n2,10;0,05\r\n", ';'),
+            (
+                "Sales; first quarter\nmonth,sum\nJanuary,10\nMarch,12\n",
+                ',',
+            ),
+            ("name\tnotes\nAda\tred, green, blue\nBob\tred, blue\n", '\t'),
+        ] {
+            assert_eq!(likely_sign(text), sign, "{text}");
+        }
+    }
 }
