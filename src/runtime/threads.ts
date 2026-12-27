@@ -224,6 +224,12 @@ export type Server = {
   can: string[];
 };
 
+// Multiwork withholds the tools while two computers disagree about the link.
+const conflictingLinks = (servers: Server[]) =>
+  new Set(
+    servers.map(({ multiworkAccount }) => multiworkAccount).filter(Boolean),
+  ).size > 1;
+
 const files = {
   conversation: "messages.json",
   multiwork: "multiwork.sealed",
@@ -2279,6 +2285,39 @@ export class Threads {
     return thread;
   }
 
+  private waitingFor(thread: Record, next?: string) {
+    const pin = thread.saved.runsOn;
+    const wake = this.wakeFor(thread, next);
+    if (!wake)
+      return `Waiting for ${pin?.name ?? this.options.awaited() ?? "a server with a model"}`;
+    const servers = this.options.servers();
+    if (conflictingLinks(servers))
+      return "Link your computers to the same Multiwork account to resume";
+    const target = thread.call
+      ? { id: this.options.hostId, name: this.options.hostName }
+      : pin;
+    const candidates = target
+      ? servers.filter(({ id }) => id === target.id)
+      : servers;
+    if (target && !candidates.length)
+      return `Waiting for ${target.name} to come online`;
+    const inbox = inboxName(wake.account);
+    const linked = candidates.filter(({ can }) => can.includes(inbox));
+    if (!linked.length) {
+      const older = candidates.find(
+        ({ can }) =>
+          can.includes(linkedName) &&
+          !can.some((name) => name.startsWith(`${linkedName}:`)),
+      );
+      if (older)
+        return `Update Multibot on ${older.name} to check its Multiwork account`;
+      return `Link ${target?.name ?? "a computer"} to the Multiwork account that sent this request`;
+    }
+    return linked.some((server) => server.ready)
+      ? "Waiting for this thread to sync"
+      : `Waiting for a model on ${target?.name ?? "a computer linked to this Multiwork account"}`;
+  }
+
   // What the bot is doing: here, or as the server writing it says.
   private status(threadId: string, thread: Record): Status {
     const writer = this.writer(threadId);
@@ -2286,13 +2325,7 @@ export class Threads {
       const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
       const working =
         thread.working ??
-        (this.waits(threadId, thread)
-          ? this.wakeFor(thread, next)
-            ? thread.saved.runsOn
-              ? `Waiting for Multiwork and a model on ${thread.saved.runsOn.name}`
-              : "Waiting for a computer with Multiwork linked and a model"
-            : `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
-          : null);
+        (this.waits(threadId, thread) ? this.waitingFor(thread, next) : null);
       const board = thread.board;
       return {
         call: thread.call?.id ?? null,
@@ -4048,11 +4081,7 @@ export class Threads {
   ) {
     const wake = this.wakeFor(thread, next);
     if (!wake) return servers;
-    // Multiwork withholds the tools while two links disagree.
-    const accounts = servers
-      .map(({ multiworkAccount }) => multiworkAccount)
-      .filter(Boolean);
-    if (new Set(accounts).size > 1) return [];
+    if (conflictingLinks(servers)) return [];
     const inbox = inboxName(wake.account);
     return servers.filter(
       ({ id, ready, can }) =>

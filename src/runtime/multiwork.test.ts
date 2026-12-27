@@ -77,6 +77,14 @@ test("a new link can take its own requests while the previous account waits", as
     await one.threads.wakeFromMultiwork(id, "b", linked, "Next request");
     await idle(one);
     assert.deepEqual(sent, ["b second Reply to B"]);
+    const waiting = await one.threads.handle({
+      type: "thread.get",
+      threadId: id,
+    });
+    assert.match(
+      waiting!.thread.working!,
+      /Multiwork account that sent this request/,
+    );
     link("original");
     one.threads.tick();
     await one.threads.exclusive(id, async () => {});
@@ -141,10 +149,7 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
     await idle(one);
     assert.equal(asked.length, 0);
     const waiting = await one.threads.handle({ type: "thread.get", threadId });
-    assert.match(
-      waiting!.thread.working!,
-      /Waiting for Multiwork and a model on One/,
-    );
+    assert.match(waiting!.thread.working!, /Waiting for a model on One/);
     assert.deepEqual(waiting!.messages, []);
     unlink();
     await one.threads.handle({
