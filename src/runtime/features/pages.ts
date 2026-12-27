@@ -1,9 +1,8 @@
 import { tool } from "ai";
 import { randomBytes, randomUUID } from "node:crypto";
-import { resolve, sep } from "node:path";
+import { extname, resolve, sep } from "node:path";
 import { z } from "zod";
 
-import { fileType } from "@wrkrsh/multibots-runtime";
 import { hookId } from "../webhook";
 import type {
   PageCard,
@@ -104,6 +103,15 @@ const unshared = () => ({
 
 const titled = (title: string) => title.trim().slice(0, 100) || "Page";
 
+const imageTypes: { [extension: string]: string } = {
+  ".avif": "image/avif",
+  ".gif": "image/gif",
+  ".jpeg": "image/jpeg",
+  ".jpg": "image/jpeg",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".webp": "image/webp",
+};
 const image = /(<img\b[^>]*?\ssrc\s*=\s*)(["'])(.*?)\2/gi;
 
 // A page's HTML with the images of the bot's folder it shows in it, as it
@@ -122,8 +130,8 @@ const withImages = async (
     if (!path || path.startsWith("data:") || found.has(path)) continue;
     found.set(path, "data:,");
     try {
-      const type = fileType(path);
-      if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(path) || !type.startsWith("image/"))
+      const type = imageTypes[extname(path).toLowerCase()];
+      if (/^[a-z][a-z0-9+.-]*:|^\/\//i.test(path) || !type)
         throw new Error("is not an image file in your folder");
       const file = resolve(root, decodeURI(path));
       if (!file.startsWith(root + sep))
