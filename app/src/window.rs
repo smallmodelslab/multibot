@@ -3,10 +3,10 @@
 //! apart by their backgrounds.
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
-    ParentElement as _, Pixels, Render, SharedString, Styled as _, Subscription, Window, deferred,
-    div, prelude::FluentBuilder as _, px, transparent_black,
+    AnyView, App, AppContext as _, Context, CursorStyle, Decorations, Entity, ExternalPaths,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseMoveEvent,
+    ParentElement as _, Pixels, PlatformInput, Render, SharedString, Styled as _, Subscription,
+    Window, deferred, div, prelude::FluentBuilder as _, px, transparent_black,
 };
 use gpui_component::{TitleBar, WindowExt as _};
 
@@ -247,7 +247,17 @@ impl Render for MainView {
             .size_full()
             .relative()
             .bg(cx.palette().background_0)
-            .text_color(cx.palette().text);
+            .text_color(cx.palette().text)
+            // Nothing takes a drop while the keyboard was used last, and a file
+            // dragged in from another app isn't counted as the mouse.
+            .on_drag_move::<ExternalPaths>(|drag, window, cx| {
+                if window.last_input_was_keyboard() {
+                    let moved = PlatformInput::MouseMove(drag.event.clone());
+                    window.defer(cx, |window, cx| {
+                        window.dispatch_event(moved, cx);
+                    });
+                }
+            });
         // Until the runtime first answers; after, what the window showed stays
         // as the connection comes and goes.
         if store::state(cx).is_none() {
