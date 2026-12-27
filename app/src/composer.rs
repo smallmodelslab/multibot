@@ -307,7 +307,7 @@ impl Composer {
                 toast::failed(why.clone(), cx);
             } else if self.writing_down(cx) {
                 toast::failed(WRITING_DOWN, cx);
-            } else {
+            } else if self.can_send(cx) {
                 self.send(window, cx);
             }
         }
@@ -633,7 +633,10 @@ impl Composer {
             comments: comments::change(&self.thread, cx, std::mem::take),
             replied: self.replied.take(),
         };
-        self.set_target(None, cx);
+        // Chat uses this field too, but only a board prompt consumes the pin.
+        if outgoing.board_at.is_some() {
+            self.set_target(None, cx);
+        }
         self.write("", window, cx);
         cx.emit(ComposerEvent::Send(outgoing));
         self.take_back(window, cx);
@@ -797,7 +800,11 @@ impl Composer {
                 icon_button(
                     "place-prompt",
                     IconName::MapPin,
-                    "Pick a spot or drag a draft onto the board to send it",
+                    if self.can_send(cx) {
+                        "Pick a spot or drag this draft onto the board to send it"
+                    } else {
+                        "Pick a spot or drag the pin onto the board to write there"
+                    },
                 )
                 .size(px(30.))
                 .rounded_full()

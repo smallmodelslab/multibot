@@ -284,7 +284,8 @@ detail:
   changed element by element. Board opens full screen. The bot puts its
   answer on the canvas and streams its words in blue above the prompt.
   Click the pin and pick a spot, or right-click and choose **Ask here**.
-  Drag the pin from a written prompt onto the board to send it there.
+  Drag the pin onto the board to write there. If you've already written a
+  prompt, dropping it sends it. Its address in chat returns you to that spot.
   Everyone sees the same cells through a pan or zoom. For example, D2
   starts at (600, 200) and D2 +27, +42 is the point (627, 242). Escape
   unpins a draft. Click Chat or press Escape when done editing to return
