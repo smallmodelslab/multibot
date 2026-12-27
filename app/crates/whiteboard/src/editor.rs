@@ -290,7 +290,7 @@ impl Editor {
         let mut editor = Self {
             board,
             view: View {
-                scroll: [0., 0.],
+                scroll: [32., 72.],
                 zoom: 1.,
                 size: [0., 0.],
             },

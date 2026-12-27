@@ -8,7 +8,7 @@ import type {
   FeatureCommands,
   ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
-import { boardName, type HostInfo } from "../shared/peer";
+import { boardGridName, boardName, type HostInfo } from "../shared/peer";
 import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
@@ -213,6 +213,7 @@ export const server = ({
   const can = [
     ...(features ?? everyFeature).map(({ name }) => name),
     boardName,
+    boardGridName,
   ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();

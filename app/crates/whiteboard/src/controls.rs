@@ -216,7 +216,7 @@ impl Whiteboard {
             )
             .children(self.hint().map(|hint| {
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(13.))
                     .text_color(cx.theme().muted_foreground)
                     .child(hint)
             }))
@@ -227,7 +227,7 @@ impl Whiteboard {
                         .h(px(SIDE))
                         .rounded(px(7.))
                         .label("Back to the drawing")
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .on_click(self.does(Command::Fit { selected: false }, cx)),
                 )
             }));
@@ -390,6 +390,9 @@ impl Whiteboard {
 
     /// What can be done now that cannot be seen.
     fn hint(&self) -> Option<&'static str> {
+        if self.placing {
+            return Some("Click to place a prompt, Escape to cancel");
+        }
         let editor = &self.editor;
         if editor.is_laying() {
             return Some("Click to add a point, or the last point to finish");

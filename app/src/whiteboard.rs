@@ -34,6 +34,7 @@ use crate::{
 const RETRY: Duration = Duration::from_secs(5);
 
 pub const REPL: &str = "whiteboard:repl";
+pub const GRID: &str = "whiteboard:grid";
 
 /// A board as its server keeps it, with the ids of its images' files.
 #[derive(Deserialize)]
@@ -155,15 +156,21 @@ impl Board {
 /// Keep the viewport and undo history when switching back to chat.
 pub struct Stage {
     board: Entity<Board>,
-    view: Entity<Whiteboard>,
-    _subscriptions: [Subscription; 2],
+    pub view: Entity<Whiteboard>,
+    _subscriptions: [Subscription; 3],
 }
 
 impl Stage {
-    pub fn new(thread: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        thread: SharedString,
+        composer: Entity<crate::composer::Composer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let board = cx.new(|cx| Board::new(thread.clone(), cx));
         let (elements, files) = board.update(cx, |board, cx| board.shown(cx));
         let drawn = board.clone();
+        let owner = thread.clone();
         let changed = move |elements: Vec<Element>, files: Vec<BoardFile>, cx: &mut App| {
             outbox::save(&thread, elements, files, cx);
             drawn.update(cx, |_, cx| cx.notify());
@@ -171,11 +178,19 @@ impl Stage {
         let view = cx.new(|cx| {
             Whiteboard::new(elements, files, changed, window, cx)
                 .with_title_bar(crate::window::STRIP)
+                .with_prompts(owner)
         });
         outbox::follow(&view, cx);
         let documents = cx.subscribe_in(&view, window, |_, view, opened, window, cx| {
             document::edit(view.clone(), opened, window, cx);
         });
+        let prompts = cx.subscribe_in(
+            &view,
+            window,
+            move |_, _, prompt: &multibot_whiteboard::Prompt, window, cx| {
+                composer.update(cx, |composer, cx| composer.place_prompt(prompt, window, cx));
+            },
+        );
         let following = cx.observe(&board, |this: &mut Stage, board, cx| {
             let (elements, files) = board.update(cx, |board, cx| board.shown(cx));
             this.view
@@ -185,7 +200,7 @@ impl Stage {
         Self {
             board,
             view,
-            _subscriptions: [following, documents],
+            _subscriptions: [following, documents, prompts],
         }
     }
 

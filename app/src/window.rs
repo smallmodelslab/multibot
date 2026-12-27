@@ -466,7 +466,15 @@ impl Render for MainView {
                     && !event.keystroke.modifiers.modified()
                     && !window.has_active_dialog(cx)
                 {
-                    this.leave_board(window, cx);
+                    let unpinned = this.conversation.as_ref().is_some_and(|(_, view)| {
+                        view.read(cx)
+                            .composer()
+                            .clone()
+                            .update(cx, |composer, cx| composer.unpin(cx))
+                    });
+                    if !unpinned {
+                        this.leave_board(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))
@@ -508,7 +516,7 @@ impl Render for MainView {
                 self.beside = Some((place.0, place.1, view));
             }
         } else if shows
-            || beside < 0.5
+            || (!board && beside < 0.5)
             || talk.as_ref().map(|talk| &talk.id) != self.beside.as_ref().map(|(id, ..)| id)
         {
             self.beside = None;
@@ -528,13 +536,16 @@ impl Render for MainView {
             }
             _ => {
                 self.details = None;
-                let page = self.beside.as_ref();
+                let page = self.beside.as_ref().filter(|_| beside >= 0.5);
                 page.map(|(.., view)| AnyView::from(view.clone()))
             }
         };
         if let Some((.., page)) = &self.beside {
             let inset = px((own_buttons(window) + 8.).max(11.));
-            page.update(cx, |page, _| page.inset = inset);
+            page.update(cx, |page, cx| {
+                page.inset = inset;
+                page.suspend(board && beside < 0.5, window, cx);
+            });
         }
         let paged = self.beside.is_some();
         let aside_width = if paged { page_width } else { details::WIDTH };

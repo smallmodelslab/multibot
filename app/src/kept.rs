@@ -30,6 +30,8 @@ pub struct Kept {
     pub boards: HashSet<String>,
     /// What is written in a thread's composer, by the thread's id.
     pub written: HashMap<String, String>,
+    /// A draft pinned to a point, independent of zoom and pan.
+    pub board_points: HashMap<String, [f64; 2]>,
     /// How far each thread was seen, by its id.
     pub seen: HashMap<String, Seen>,
     pub flags: HashMap<String, bool>,
@@ -50,6 +52,7 @@ impl Default for Kept {
             details: false,
             boards: HashSet::new(),
             written: HashMap::new(),
+            board_points: HashMap::new(),
             seen: HashMap::new(),
             flags: HashMap::new(),
             channel: None,

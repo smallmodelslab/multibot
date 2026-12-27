@@ -143,7 +143,7 @@ export const library = defineFeature<LibraryCommands>({
       return { data: part.toString("base64"), size: file.size, modifiedAt };
     },
     send: async (
-      { board, comments, files, replyTo, text },
+      { board, boardAt, comments, files, replyTo, text },
       { threadId, host },
     ) => {
       if (files.length > sendLimits.count)
@@ -164,6 +164,7 @@ export const library = defineFeature<LibraryCommands>({
       return host.receive(threadId!, {
         attachments,
         board,
+        boardAt,
         comments,
         replyTo,
         text,

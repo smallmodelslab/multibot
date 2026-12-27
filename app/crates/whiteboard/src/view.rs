@@ -17,7 +17,7 @@ use gpui::{
     Subscription, Task, UTF16Selection, Window, canvas, div, point, px, size,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::menu::ContextMenuExt as _;
+use gpui_component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::slider::{SliderEvent, SliderState};
 use gpui_component::{ActiveTheme as _, GlobalState, WindowExt as _};
@@ -46,12 +46,26 @@ type Report = dyn Fn(Vec<Element>, Vec<BoardFile>, &mut App);
 
 impl gpui::EventEmitter<Document> for Whiteboard {}
 
+/// A composer drag can only send a draft from the same thread.
+#[derive(Clone)]
+pub struct DragPrompt(pub gpui::SharedString);
+
+pub struct Prompt {
+    pub at: Point,
+    pub send: bool,
+}
+impl gpui::EventEmitter<Prompt> for Whiteboard {}
+
 /// A board people draw on while it follows what others change.
 pub struct Whiteboard {
     pub(crate) editor: Editor,
     pub(crate) focus: FocusHandle,
     /// What is open beside the controls.
     pub(crate) picker: Option<Picker>,
+    thread: Option<gpui::SharedString>,
+    pub(crate) placing: bool,
+    dragging_prompt: bool,
+    over_canvas: bool,
     /// The colour typed in a picker.
     pub(crate) typed: Entity<InputState>,
     pub(crate) opacity: Entity<SliderState>,
@@ -154,6 +168,10 @@ impl Whiteboard {
             editor: Editor::new(elements),
             focus,
             picker: None,
+            thread: None,
+            placing: false,
+            dragging_prompt: false,
+            over_canvas: false,
             typed,
             opacity,
             painter: Painter::default(),
@@ -184,6 +202,39 @@ impl Whiteboard {
         self
     }
 
+    pub fn with_prompts(mut self, thread: gpui::SharedString) -> Self {
+        self.thread = Some(thread);
+        self
+    }
+
+    pub fn aim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor.finish();
+        self.editor.set_tool(Tool::Select);
+        self.editor.select_none();
+        self.picker = None;
+        self.placing = !self.placing;
+        self.focus.focus(window, cx);
+        self.touched(cx);
+    }
+
+    fn prompt(&mut self, at: Point, send: bool, cx: &mut Context<Self>) {
+        self.placing = false;
+        self.dragging_prompt = false;
+        self.picker = None;
+        self.editor.select_none();
+        let at = crate::grid::precise(at);
+        cx.emit(Prompt { at, send });
+        cx.notify();
+    }
+
+    pub fn on_screen(&self, at: Point) -> gpui::Point<Pixels> {
+        let [x, y] = self.editor.view.to_screen(at);
+        point(px(x as f32), px(y as f32))
+            + self
+                .bounds
+                .map_or_else(Default::default, |bounds| bounds.origin)
+    }
+
     /// Takes elements and images others changed or added, leaving alone what
     /// the person is in the middle of changing.
     pub fn receive(
@@ -212,6 +263,8 @@ impl Whiteboard {
 
     /// Finish an open line or text edit before the model reads the board.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
+        self.placing = false;
+        self.dragging_prompt = false;
         self.picker = None;
         self.editor.finish();
         self.flush(cx);
@@ -326,6 +379,10 @@ impl Whiteboard {
         GlobalState::suppress_text_selection(cx);
         match event.button {
             MouseButton::Left if self.space => self.editor.press_pan(self.pointer),
+            MouseButton::Left if self.placing => {
+                self.prompt(self.editor.view.to_board(self.pointer), false, cx);
+                return;
+            }
             MouseButton::Left => {
                 if event.click_count == 2
                     && self.editor.tool == Tool::Select
@@ -346,6 +403,13 @@ impl Whiteboard {
     fn mouse_move(&mut self, event: &MouseMoveEvent, over: bool, cx: &mut Context<Self>) {
         let last = self.pointer;
         self.follow(event.position, event.modifiers, cx);
+        self.over_canvas = over;
+        if self.placing || self.dragging_prompt {
+            cx.notify();
+            if !self.editor.is_dragging() {
+                return;
+            }
+        }
         if self.editor.is_dragging() {
             if event.pressed_button.is_none() {
                 // The button was let go of where it could not be heard.
@@ -412,6 +476,9 @@ impl Whiteboard {
         if self.space && !self.editor.is_dragging() {
             return CursorStyle::OpenHand;
         }
+        if self.placing || self.dragging_prompt {
+            return CursorStyle::Crosshair;
+        }
         match self.editor.pointer {
             Pointer::Plain => CursorStyle::Arrow,
             Pointer::Hand => CursorStyle::PointingHand,
@@ -464,6 +531,13 @@ impl Whiteboard {
     }
 
     pub(crate) fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.placing && matches!(command, Command::Escape | Command::Use(_) | Command::Typst) {
+            self.placing = false;
+            cx.notify();
+            if command == Command::Escape {
+                return;
+            }
+        }
         let zoom = self.editor.view.zoom;
         let editor = &mut self.editor;
         match command {
@@ -993,6 +1067,25 @@ impl Whiteboard {
             }))
             .on_scroll(cx.listener(|this, event, window, cx| this.scroll(event, window, cx)))
             .on_pinch(cx.listener(|this, event, _, cx| this.pinch(event, cx)))
+            .on_drag_move::<DragPrompt>(cx.listener(
+                |this, drag: &gpui::DragMoveEvent<DragPrompt>, _, cx| {
+                    if !this.dragging_prompt
+                        && drag
+                            .dragged_item()
+                            .downcast_ref::<DragPrompt>()
+                            .is_some_and(|source| this.thread.as_ref() == Some(&source.0))
+                    {
+                        this.dragging_prompt = true;
+                        cx.notify();
+                    }
+                },
+            ))
+            .on_drop(cx.listener(|this, drag: &DragPrompt, window, cx| {
+                if this.thread.as_ref() == Some(&drag.0) {
+                    let at = this.on_canvas(window.mouse_position());
+                    this.prompt(this.editor.view.to_board(at), true, cx);
+                }
+            }))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_files(paths, window, cx);
             }))
@@ -1002,6 +1095,16 @@ impl Whiteboard {
                     let at = board.on_canvas(window.mouse_position());
                     let has_any = board.editor.select_at(at);
                     board.touched(cx);
+                    let shown = if board.thread.is_some() {
+                        let place = board.editor.view.to_board(at);
+                        shown
+                            .item(PopupMenuItem::new("Ask here").on_click(
+                                cx.listener(move |board, _, _, cx| board.prompt(place, false, cx)),
+                            ))
+                            .separator()
+                    } else {
+                        shown
+                    };
                     board.menu_of(shown, has_any)
                 })
             })
@@ -1022,6 +1125,7 @@ impl Focusable for Whiteboard {
 
 impl Render for Whiteboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.dragging_prompt &= cx.has_active_drag();
         let background = gpui::rgb(if cx.theme().is_dark() {
             0x121212
         } else {
@@ -1036,7 +1140,12 @@ impl Render for Whiteboard {
             .text_size(px(13.))
             .text_color(cx.theme().foreground)
             .on_key_down(cx.listener(|this, event, window, cx| this.picker_key(event, window, cx)))
+            .child(crate::grid::surface(self.editor.view, cx.theme().is_dark()))
             .child(self.surface(cx))
+            .children(
+                ((self.placing || self.dragging_prompt) && self.over_canvas && !self.space)
+                    .then(|| crate::grid::aim(self.editor.view, self.pointer)),
+            )
             .children(
                 self.title_bar
                     .filter(|_| !window.is_fullscreen())

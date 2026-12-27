@@ -5,6 +5,9 @@
 // change it with the edit below, which makes whole Excalidraw elements
 // without Excalidraw or any other package, so any server can apply it.
 
+import { cellSize, gridAddress } from "./grid";
+export { cellSize, gridAddress, gridOrigin } from "./grid";
+
 // An image's file, kept apart from the image elements showing it, at a URL
 // (or a data URL) the board's app can fetch.
 export type BoardFile = { id: string; mimeType: string; url: string };
@@ -219,6 +222,7 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
       return JSON.stringify({
         id: element.id,
         type: element.type,
+        ...gridAddress(element.x, element.y),
         ...where,
         ...(typeof element.frameId === "string" && { frameId: element.frameId }),
         ...(element.angle && !Array.isArray(element.points)
@@ -234,7 +238,7 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
     });
   const bounds = boardBounds(shown)!;
   return [
-    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
+    `The whiteboard's elements, back to front. Each grid cell is ${cellSize} units square. A1 starts at (0,0). dx and dy go right and down from the cell's top left. Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
     ...(shown.some((element) => element.type === "frame")
       ? [
           "Moving a frame carries its members. Specify a member's position only to override where it lands, in board coordinates.",

@@ -249,6 +249,8 @@ export type Message = {
   at: number;
   // A whiteboard prompt or its error. Prompt edits go back to the board.
   board?: true;
+  // The precise board point under a dropped prompt, independent of the viewport.
+  boardAt?: [number, number];
   attachments?: Attachment[];
   // Files in the thread's folder the bot shows the user, such as an image it made.
   // `text` says which in plain words, for a GUI that doesn't draw them.
@@ -582,6 +584,7 @@ export type Commands = {
       text: string;
       uploads: Upload[];
       board?: true;
+      boardAt?: [number, number];
       // The id of the message of this conversation it replies to.
       replyTo?: string;
       forwarded?: Forwarded;
