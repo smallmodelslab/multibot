@@ -97,7 +97,7 @@ export const useVoiceCall = (
     const own = async (placed: { callId: string } | null) => {
       if (!(await requestRecordingPermissionsAsync()).granted)
         throw new Error(
-          "Multibots isn't allowed to use the microphone. Allow it in Settings.",
+          "Multibot isn't allowed to use the microphone. Allow it in Settings.",
         );
       const answer = placed ?? (await place(null));
       if (!answer) return;

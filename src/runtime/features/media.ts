@@ -182,7 +182,7 @@ export const media = defineFeature({
       videos: !host.makers("videos").length,
     };
     const settings =
-      "in Multibots' Settings, on a computer of theirs with server mode on";
+      "in Multibot's Settings, on a computer of theirs with server mode on";
     return [
       lacks.images &&
         `You can't make images: ${host.name} has no model that does. Asked for one, first say you can't, and that you could once the user signs in to ChatGPT or adds an image model under Your models ${settings}.`,

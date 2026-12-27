@@ -128,7 +128,7 @@ const page = (title: string, text: string) =>
 
 const base64url = (bytes: Buffer) => bytes.toString("base64url");
 
-// Multibots' own client, by the document that describes it, for the apps
+// Multibot's own client, by the document that describes it, for the apps
 // that read one rather than have each computer register. Only once it is
 // there: an app refuses one that isn't in the browser, where nothing can be
 // tried instead.
@@ -162,7 +162,7 @@ export type Asking = {
   scope?: string;
   // What the app lists this client as, when it registers.
   client: string;
-  // Whether it may go by Multibots' own document (`documentUrl`).
+  // Whether it may go by Multibot's own document (`documentUrl`).
   document?: boolean;
   // A client the user registered with the app.
   registered?: { id: string; secret?: string };

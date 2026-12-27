@@ -48,7 +48,7 @@ export const releaseTarget = () => {
     process.platform === "linux"
       ? `Linux on ${process.arch}`
       : `${process.platform} on ${process.arch}`;
-  throw new Error(`Multibots' runtime has no release for ${system} yet.`);
+  throw new Error(`Multibot's runtime has no release for ${system} yet.`);
 };
 export const executable =
   process.platform === "win32" ? "multibots.exe" : "multibots";
@@ -123,7 +123,7 @@ export type Options = {
 // throws with what the command said.
 const runtime = async (args: string[], file?: string) => {
   const found = file ?? (await commandTarget());
-  if (!found) throw new Error("Multibots' runtime isn't installed.");
+  if (!found) throw new Error("Multibot's runtime isn't installed.");
   return run(found, args, { timeout: 120_000, windowsHide: true }).catch(
     (error: Error & { stderr?: string }) => {
       throw new Error(error.stderr?.trim() || error.message);
@@ -171,7 +171,7 @@ const reach = async (home: string, client: string, ms: number) => {
       const older = error instanceof ProtocolMismatch && error.runtimeOlder;
       if (error instanceof ProtocolMismatch && !older) throw error;
       const failed = await failedSince(home, since);
-      if (failed) throw new Error(`Multibots' runtime didn't start: ${failed}`);
+      if (failed) throw new Error(`Multibot's runtime didn't start: ${failed}`);
       if (Date.now() > since + ms) throw error;
       await delay(250);
     }
@@ -222,7 +222,7 @@ export const ensureRuntime = async (options: Options) => {
       // A fetch that never reached the server says only that it failed.
       if (error instanceof TypeError)
         throw new Error(
-          `Multibots couldn't reach ${new URL(downloads()).host} to install its runtime. Check that this computer is online, then try again.`,
+          `Multibot couldn't reach ${new URL(downloads()).host} to install its runtime. Check that this computer is online, then try again.`,
         );
       throw error;
     });
@@ -258,7 +258,7 @@ const install = async (
   const asset = catalog.assets.find((each) => each.name === name);
   if (!asset)
     throw new Error(
-      `Multibots' runtime ${catalog.version} has no release for this computer.`,
+      `Multibot's runtime ${catalog.version} has no release for this computer.`,
     );
   const folder = await mkdtemp(join(tmpdir(), "multibots-runtime-"));
   try {
@@ -302,7 +302,7 @@ export const unpackRelease = async (
   version: string,
 ) => {
   const refuse = (why: string) =>
-    new Error(`Multibots' runtime ${version} can't be installed: ${why}`);
+    new Error(`Multibot's runtime ${version} can't be installed: ${why}`);
   const tar = gunzipSync(await readFile(archive));
   const entries: {
     path: string;
@@ -377,7 +377,7 @@ export const unpackRelease = async (
 
 // Checks a release unpacked in `dir` before it is used, whether it was just
 // unpacked or kept from before: only plain files and folders, the runtime,
-// a Mac's Multibots Messages and the Multidesktop client carrying our
+// a Mac's Multibot Messages and the Multidesktop client carrying our
 // signatures when `signed`, the client whole, and running here as
 // `version`. Releases of before either have none.
 export const verifyRelease = async (
@@ -389,7 +389,7 @@ export const verifyRelease = async (
     const found = await lstat(join(dir, name));
     if (!found.isDirectory() && !(found.isFile() && found.nlink === 1))
       throw new Error(
-        `Multibots' runtime ${version} holds ${name}, which is not a file.`,
+        `Multibot's runtime ${version} holds ${name}, which is not a file.`,
       );
   }
   const file = join(dir, executable);
@@ -410,7 +410,7 @@ export const verifyRelease = async (
   );
   if (reported !== `multibots ${version}`)
     throw new Error(
-      `Multibots' runtime ${version} cannot run here: ${reported}`,
+      `Multibot's runtime ${version} cannot run here: ${reported}`,
     );
 };
 
@@ -447,7 +447,7 @@ export const verifyClient = async (dir: string, signed: boolean) => {
   await Promise.all(code.map((name) => verifySignature(join(dir, name))));
 };
 
-// That an app is Multibots Messages, whole, as our Developer ID signed it.
+// That an app is Multibot Messages, whole, as our Developer ID signed it.
 export const verifyMessagesApp = async (app: string) => {
   await run("codesign", [
     "--verify",
@@ -455,17 +455,17 @@ export const verifyMessagesApp = async (app: string) => {
     '-R=anchor apple generic and identifier "com.multibots.messages" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "XXNRV4ZNU8"',
     app,
   ]).catch(() => {
-    throw new Error("Multibots Messages does not carry Multibots' signature.");
+    throw new Error("Multibot Messages does not carry Multibot's signature.");
   });
 };
 
 // Our Developer ID team on macOS; on Windows a valid, timestamped
 // Authenticode signature by the publisher that signed this program, the
-// Multibots app or the runtime, as electron-updater checks the app's own.
+// Multibot app or the runtime, as electron-updater checks the app's own.
 // Linux has only the catalog's checksum.
 export const verifySignature = async (file: string) => {
   const unsigned = new Error(
-    "The downloaded runtime does not carry Multibots' signature.",
+    "The downloaded runtime does not carry Multibot's signature.",
   );
   if (process.platform === "darwin")
     await run(

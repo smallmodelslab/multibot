@@ -51,7 +51,7 @@ const bunTarget = {
   "x86_64-unknown-linux-gnu": "bun-linux-x64",
 }[target];
 if (!bunTarget)
-  throw new Error(`Multibots' runtime has no release for ${target}.`);
+  throw new Error(`Multibot's runtime has no release for ${target}.`);
 
 // The Multidesktop client bots use the screen through
 // (src/runtime/computer.ts): the release named here, by each platform's
@@ -157,7 +157,7 @@ const fetchClient = async () => {
   return true;
 };
 
-// Multibots Messages (src/messages-app), signed only for this computer until
+// Multibot Messages (src/messages-app), signed only for this computer until
 // the workflow signs it.
 const messagesApp = async () => {
   const source = join(root, "src/messages-app");

@@ -116,7 +116,7 @@ export const sandboxShell = (
   };
   const wake = async (folder: string, key: string, timeoutMs: number) => {
     const apiKey = env.E2B_API_KEY;
-    if (!apiKey) throw new Error("Multibots Cloud has no shell yet.");
+    if (!apiKey) throw new Error("Multibot Cloud has no shell yet.");
     const id = await ctx.storage.get<string>(key);
     if (id)
       try {

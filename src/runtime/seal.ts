@@ -104,7 +104,7 @@ const keychains: Record<
           if (error.code === 1 && !error.said) {
             if (await lockedKey())
               throw new Error(
-                "Your keyring is locked, and Multibots' key is in it. Unlock it, as signing in to the desktop does, then start Multibots again.",
+                "Your keyring is locked, and Multibot's key is in it. Unlock it, as signing in to the desktop does, then start Multibot again.",
               );
             return null;
           }
@@ -116,7 +116,7 @@ const keychains: Record<
         "secret-tool",
         [
           "store",
-          "--label=Multibots runtime",
+          "--label=Multibot runtime",
           "application",
           "multibots",
           "folder",
@@ -128,7 +128,7 @@ const keychains: Record<
         (error: Failed) => {
           if (absent(error)) throw new NoKeychain();
           throw new Error(
-            `The keyring didn't keep Multibots' key: ${error.message}`,
+            `The keyring didn't keep Multibot's key: ${error.message}`,
           );
         },
       ),
@@ -222,19 +222,19 @@ const sealingKey = () =>
       const left = await keySealed();
       if (left.length)
         throw new Error(
-          `The system keychain has no Multibots key for ${left.join(", ")}, which were sealed with one. If it is locked, unlock it and start Multibots again; if it was reset, restore it from a backup.`,
+          `The system keychain has no Multibot key for ${left.join(", ")}, which were sealed with one. If it is locked, unlock it and start Multibot again; if it was reset, restore it from a backup.`,
         );
       const made = randomBytes(32).toString("hex");
       await keychain.set(made);
       if ((await keychain.get()) !== made)
-        throw new Error("The system keychain didn't keep Multibots' key.");
+        throw new Error("The system keychain didn't keep Multibot's key.");
       return Buffer.from(made, "hex");
     } catch (error) {
       if (!(error instanceof NoKeychain)) throw error;
       const left = await keySealed();
       if (left.length)
         throw new Error(
-          `${left.join(", ")} were sealed with your keyring, which isn't running. Start it (such as GNOME Keyring), then start Multibots again.`,
+          `${left.join(", ")} were sealed with your keyring, which isn't running. Start it (such as GNOME Keyring), then start Multibot again.`,
         );
       return null;
     }

@@ -1,6 +1,6 @@
 import { beat, beatMs, signRequest, silentMs, urlOf } from "../shared/peer";
 
-// A WebSocket to something of Multibots' on the internet at `address`, signed
+// A WebSocket to something of Multibot's on the internet at `address`, signed
 // as any request to it is (src/shared/peer.ts), and dropped once it closes or
 // goes quiet, as when this computer slept.
 export const signedSocket = (

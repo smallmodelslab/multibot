@@ -27,7 +27,7 @@ import {
   VERSION,
 } from "./release";
 
-// `multibots`, the Multibots runtime's command: `run` is what the login
+// `multibots`, the Multibot runtime's command: `run` is what the login
 // service `up` registers starts, and keeps the runtime itself (`serve`)
 // running; the rest install, update and look after it. Chrome runs it as
 // the extension's native messaging host (`browser-host`).
@@ -78,10 +78,10 @@ const main = async () => {
       if (await installed()) return supervise(log);
       const started = await serveHere(selfCommand());
       if (!started) {
-        console.log("Multibots' runtime is already running.");
+        console.log("Multibot's runtime is already running.");
         process.exit(0);
       }
-      console.log(`Multibots' runtime ${VERSION} is running.`);
+      console.log(`Multibot's runtime ${VERSION} is running.`);
       return;
     }
     case "serve": {
@@ -97,14 +97,14 @@ const main = async () => {
         throw error;
       }
       if (!started) {
-        console.log("Multibots' runtime is already running.");
+        console.log("Multibot's runtime is already running.");
         process.exit(0);
       }
-      console.log(`Multibots' runtime ${VERSION} is running.`);
+      console.log(`Multibot's runtime ${VERSION} is running.`);
       if (release)
         await settle().catch((error: unknown) =>
           console.error(
-            "Multibots' runtime could not tidy its releases:",
+            "Multibot's runtime could not tidy its releases:",
             (error as Error).message,
           ),
         );
@@ -117,11 +117,11 @@ const main = async () => {
       for (let tries = 0; tries < 120; tries++) {
         const failed = await failedSince(dataFolder(), since);
         if (failed)
-          throw new Error(`Multibots' runtime didn't start: ${failed}`);
+          throw new Error(`Multibot's runtime didn't start: ${failed}`);
         const connection = await running();
         if (connection) {
           console.log(
-            `Multibots' runtime ${connection.runtime.version} is running, and starts at login.`,
+            `Multibot's runtime ${connection.runtime.version} is running, and starts at login.`,
           );
           connection.close();
           return;
@@ -130,7 +130,7 @@ const main = async () => {
       }
       const { serviceLog } = await import("./service");
       throw new Error(
-        `Multibots' runtime didn't start. Its log: ${serviceLog()}`,
+        `Multibot's runtime didn't start. Its log: ${serviceLog()}`,
       );
     }
     case "down": {
@@ -142,19 +142,19 @@ const main = async () => {
         connection.close();
       }
       console.log(
-        "Multibots' runtime is stopped, and no longer starts at login.",
+        "Multibot's runtime is stopped, and no longer starts at login.",
       );
       return;
     }
     case "status": {
       const connection = await running();
       if (!connection) {
-        console.log("Multibots' runtime isn't running.");
+        console.log("Multibot's runtime isn't running.");
         process.exit(1);
       }
       const state = await connection.call("state").catch(() => null);
       console.log(
-        `Multibots' runtime ${connection.runtime.version} is running for ${dataFolder()}${state ? `, ${state.hosts[0]?.server ? "a server" : "showing another's threads"}` : ""}.`,
+        `Multibot's runtime ${connection.runtime.version} is running for ${dataFolder()}${state ? `, ${state.hosts[0]?.server ? "a server" : "showing another's threads"}` : ""}.`,
       );
       connection.close();
       return;
@@ -164,8 +164,8 @@ const main = async () => {
         const { latest, available } = await update(false);
         console.log(
           available
-            ? `Multibots' runtime ${latest} is available.`
-            : `Multibots' runtime ${VERSION} is the newest.`,
+            ? `Multibot's runtime ${latest} is available.`
+            : `Multibot's runtime ${VERSION} is the newest.`,
         );
         return;
       }
@@ -178,15 +178,15 @@ const main = async () => {
       connection?.close();
       console.log(
         available
-          ? `Multibots' runtime ${latest} is installed.`
-          : `Multibots' runtime ${VERSION} is the newest.`,
+          ? `Multibot's runtime ${latest} is installed.`
+          : `Multibot's runtime ${VERSION} is the newest.`,
       );
       return;
     }
     case "install": {
       if (!args[0]) throw new Error(usage);
       console.log(
-        `Multibots' runtime ${await installArchive(args[0])} is installed.`,
+        `Multibot's runtime ${await installArchive(args[0])} is installed.`,
       );
       return;
     }
@@ -234,7 +234,7 @@ const supervise = async (log: number | null) => {
     // once waits longer each time, up to a minute.
     failures = Date.now() - started > 60_000 ? 1 : failures + 1;
     console.error(
-      `Multibots' runtime ended with ${code ?? "an error"}; starting it again.`,
+      `Multibot's runtime ended with ${code ?? "an error"}; starting it again.`,
     );
     await delay(Math.min(60_000, 1000 * 2 ** failures));
   }

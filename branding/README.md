@@ -1,4 +1,4 @@
-# Multibots artwork
+# Multibot artwork
 
 The approved smooth, closed bot face is preserved in `multibots/reference.png`.
 Its black contours were traced at a 50% threshold with Potrace (turd size 4,

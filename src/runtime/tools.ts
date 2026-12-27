@@ -235,7 +235,7 @@ const tabLine = ({ tab, title, url }: BrowserTab) =>
 // bot's folder.
 const capturedTextLimit = 40_000;
 
-// The tabs a thread uses in the user's Chrome, through the Multibots extension.
+// The tabs a thread uses in the user's Chrome, through the Multibot extension.
 type BotBrowser = {
   thread: string;
   name: string;

@@ -15,7 +15,7 @@ import { Turns } from "./turns";
 
 // This server's screen, for the threads it runs and the windows that watch
 // them, through the Multidesktop client the runtime's release carries
-// (scripts/runtime.ts), on a Mac, Windows and Linux. Multibots runs it without
+// (scripts/runtime.ts), on a Mac, Windows and Linux. Multibot runs it without
 // a cloud (`multidesktop --local`) until the runtime ends: a desktop that
 // serves only this user's programs on a local socket. Its bridge is a process
 // of its own, and on a Mac the one macOS asks the user to allow, so what macOS

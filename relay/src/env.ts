@@ -29,7 +29,7 @@ export type Env = {
   MAIL_DOMAIN: string;
   MAIL_DAILY: string;
   RESEND_URL: string;
-  // Secrets, each missing until Multibots Cloud is set up: the invites, with
+  // Secrets, each missing until Multibot Cloud is set up: the invites, with
   // spaces or commas between; the key that seals what clouds and team bots
   // keep, 32 bytes in hex; and E2B's API key, whose sandboxes run their
   // shells.

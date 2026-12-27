@@ -1,6 +1,6 @@
 Your own bot, on your phone.
 
-Multibots runs a bot on your own computers, on your ChatGPT subscription or models you host. Talk with it in one main thread, and start others for what you want kept apart, each with its own conversation, files and routines that wake the bot on a schedule or when a webhook calls. This app is how you reach it when you're away from your desk.
+Multibot runs a bot on your own computers, on your ChatGPT subscription or models you host. Talk with it in one main thread, and start others for what you want kept apart, each with its own conversation, files and routines that wake the bot on a schedule or when a webhook calls. This app is how you reach it when you're away from your desk.
 
 Message it and send it photos and files. Call it and just say it. The team bots shared with you are here too.
 
@@ -8,6 +8,6 @@ Open a thread to watch its computer live, see its whiteboard and its files, and 
 
 No servers. No accounts. Your phone talks to your computers directly over Tailscale and keeps no threads of its own; your bot keeps working while it's away.
 
-To use it, you need Multibots running on a Mac or Linux computer, Tailscale on the same account on that computer and this phone, and the pairing code from Multibots' settings. Get Multibots for your computer at multibots.ca.
+To use it, you need Multibot running on a Mac or Linux computer, Tailscale on the same account on that computer and this phone, and the pairing code from Multibot's settings. Get Multibot for your computer at multibots.ca.
 
 Free and open source under the GNU AGPL.

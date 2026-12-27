@@ -103,7 +103,7 @@ test("the main thread checks in, only to offer", async (t) => {
     await threads.welcome();
     const bob = await threads.handle(thread("Travel"));
 
-    // None as soon as there is a bot: Multibots Cloud wakes for its first.
+    // None as soon as there is a bot: Multibot Cloud wakes for its first.
     await later(ada.id, 0, 0);
     assert.equal(await threads.next(now), morning + 4 * hour);
 

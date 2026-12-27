@@ -11,7 +11,7 @@ import {
 } from "../shared/peer";
 import { signedSocket } from "./signedSocket";
 
-// This computer's connection to the user's Multibots Cloud
+// This computer's connection to the user's Multibot Cloud
 // (src/shared/peer.ts), kept open until stopped, connecting again whenever it
 // drops, each time a little later, up to a minute.
 export const linkCloud = (

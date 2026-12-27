@@ -15,7 +15,7 @@ import type { CallableModel } from "./codex";
 import { streamed } from "./streamed";
 
 // Claude as a thread's model, on the user's own Anthropic API key: what threads
-// run on in Multibots Cloud. Fetch only.
+// run on in Multibot Cloud. Fetch only.
 
 const modelId = "claude-opus-5-5";
 const name = "Claude";
@@ -171,7 +171,7 @@ export const claudeModel = (
   baseUrl: string,
   timeZone: string,
   {
-    refused = "Anthropic turned down your API key. Give Multibots Cloud another in Settings.",
+    refused = "Anthropic turned down your API key. Give Multibot Cloud another in Settings.",
     whose = "the user's",
   } = {},
 ): CallableModel => {

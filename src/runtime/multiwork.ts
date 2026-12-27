@@ -405,7 +405,7 @@ export class Multiwork {
   // their browser, and keeps the key it gives: at the Multiwork an app
   // names, only as the account it is signed in as (its WorkOS user id; the
   // email is for messages); at the runtime's own Multiwork, as whoever
-  // allows it, when Multibots' own app asks. Linking again replaces the
+  // allows it, when Multibot's own app asks. Linking again replaces the
   // link before: its bots move to this one as it publishes them, and a
   // link to another account or Multiwork takes them off the old one.
   async link(target?: { url: string; userId: string; email: string } | null) {
@@ -436,10 +436,10 @@ export class Multiwork {
       signIn = await beginSignIn({
         // Multiwork refuses the link as another account than this.
         also: target ? { user: target.userId } : undefined,
-        client: `Multibots on ${this.options.computerName}`,
+        client: `Multibot on ${this.options.computerName}`,
         done: {
-          failed: "Multibots isn't linked",
-          signedIn: "Multibots is linked to Multiwork",
+          failed: "Multibot isn't linked",
+          signedIn: "Multibot is linked to Multiwork",
         },
         name: "Multiwork",
         refused: (code) =>
@@ -485,13 +485,13 @@ export class Multiwork {
       const stopped = stop.signal.aborted || attempt !== this.attempt;
       signIn?.end(
         false,
-        stopped ? "Go back to Multibots to try again." : failure(error),
+        stopped ? "Go back to Multibot to try again." : failure(error),
       );
       if (stopped) return;
       this.error = failure(error);
       throw error;
     } finally {
-      signIn?.end(false, "Go back to Multibots to try again.");
+      signIn?.end(false, "Go back to Multibot to try again.");
       if (this.linking?.attempt === attempt) this.linking = null;
       this.options.onChange();
     }

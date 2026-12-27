@@ -5,7 +5,7 @@ import { senders, type Sender } from "@wrkrsh/webhooks";
 import type { Webhook } from "@wrkrsh/multibots-runtime";
 import { relay } from "./relay";
 
-// Webhook routines' webhooks. Multibots has no server of its own on the
+// Webhook routines' webhooks. Multibot has no server of its own on the
 // internet, so they are at a relay (relay/, at hooks.wrkrsh.com) that holds
 // each request until the server writing the routine's bot takes it. Each
 // webhook is kept with its bot (src/runtime/threads.ts), sealed on every

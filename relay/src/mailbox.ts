@@ -545,7 +545,7 @@ export class Mailbox extends DurableObject<Env> {
       Number(this.env.MAIL_DAILY),
     ))
       ? null
-      : "Too many emails left Multibots today. Try again tomorrow.";
+      : "Too many emails left Multibot today. Try again tomorrow.";
   }
 
   // One message, to Resend, which sends one of a key once.

@@ -36,7 +36,7 @@ import { json, messageOf, signed, verify } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
 
-// Multibots Cloud: a Multibots server on the internet, one Durable Object for
+// Multibot Cloud: a Multibot server on the internet, one Durable Object for
 // each user's. It runs the runtime's own code, keeping a copy of every thread as
 // any of the user's servers does (src/runtime/replica.ts), and runs them on
 // Claude with the user's Anthropic API key. It is asked as a computer is, at
@@ -60,7 +60,7 @@ const canDo = features.map((feature) => feature.name);
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 
-const name = "Multibots Cloud";
+const name = "Multibot Cloud";
 
 type Link = { socket: WebSocket; info: HostInfo };
 type Attached = { hostId: string; since: number };
@@ -271,7 +271,7 @@ export class Cloud extends DurableObject<Env> {
     if (before && before.code !== setup.code)
       return {
         error:
-          "That invite is in use. Copy the pairing code from a computer that uses it, or turn Multibots Cloud off there first.",
+          "That invite is in use. Copy the pairing code from a computer that uses it, or turn Multibot Cloud off there first.",
       };
     try {
       await checkKey(setup.key, this.env.ANTHROPIC_URL);
@@ -359,7 +359,7 @@ export class Cloud extends DurableObject<Env> {
     if (path === "/code" || path === "/key")
       return this.inTurn(async () => {
         const { setup } = this.server ?? {};
-        if (!setup) throw new Error("Multibots Cloud was turned off.");
+        if (!setup) throw new Error("Multibot Cloud was turned off.");
         if (path === "/key") {
           const { key } = body as { key: string };
           await checkKey(key, this.env.ANTHROPIC_URL);
@@ -378,7 +378,7 @@ export class Cloud extends DurableObject<Env> {
       });
     if (path === "/off") return this.inTurn(() => this.turnOff());
     if (this.leaving && path === "/replicate")
-      throw new Error("Multibots Cloud is being turned off.");
+      throw new Error("Multibot Cloud is being turned off.");
     return server.answer(path, body);
   }
 
@@ -446,7 +446,7 @@ export class Cloud extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     for (const { socket } of this.links.values())
-      socket.close(1000, "Multibots Cloud was turned off.");
+      socket.close(1000, "Multibot Cloud was turned off.");
     this.links.clear();
     return null;
   }
@@ -507,7 +507,7 @@ export class Cloud extends DurableObject<Env> {
     message: string | ArrayBuffer,
   ) {
     const { server } = this;
-    if (!server) return socket.close(1000, "Multibots Cloud was turned off.");
+    if (!server) return socket.close(1000, "Multibot Cloud was turned off.");
     const said = JSON.parse(String(message)) as ToCloud;
     if ("answer" in said) {
       this.asked.get(said.answer)?.settle(said);

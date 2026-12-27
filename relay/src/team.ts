@@ -38,16 +38,16 @@ import { endSandbox, ownSandboxes, sandboxShell } from "./shell";
 // pairing code, so nothing asked of it reaches one, and its owner's Anthropic
 // API key, which only it has, pays for everyone.
 //
-// There are no accounts. Its owner makes it with an invite to Multibots
+// There are no accounts. Its owner makes it with an invite to Multibot
 // Cloud, and invites each member by a link of their own. A link is good once:
-// the member's Multibots trades its secret for a code it makes itself, which
+// the member's Multibot trades its secret for a code it makes itself, which
 // the owner never sees, and signs with that code from then on. So whoever
 // asks is someone in it by the code they hold, and what they may ask is what
 // `asks` lists for them.
 //
 // Each person has a chat with it of their own, which nobody else in it sees,
 // its owner included. To the runtime's own code, which runs them as it does
-// Multibots Cloud's (./cloud.ts), each chat is a thread of the one bot its owner
+// Multibot Cloud's (./cloud.ts), each chat is a thread of the one bot its owner
 // made: a conversation, routines, a whiteboard and a folder of its own. What someone asks names no chat: it is always
 // answered from their own. A chat's shell is a Linux machine of that chat's
 // alone, so a command one person has it run finds nothing of another's, and
@@ -127,7 +127,7 @@ const checked = <T>(type: z.ZodType<T>, given: unknown): T => {
       ? issue.message
       : issue?.code === "invalid_format"
         ? issue.message
-        : "A team bot can't take that. Update Multibots.",
+        : "A team bot can't take that. Update Multibot.",
   );
 };
 
@@ -334,7 +334,7 @@ export class Team extends DurableObject<Env> {
       disk,
       features,
       hostId: id,
-      hostName: "Multibots Cloud",
+      hostName: "Multibot Cloud",
       introduction: (chat, model) => this.introduction(chat, model),
       models: () => [
         {
@@ -362,7 +362,7 @@ export class Team extends DurableObject<Env> {
           can: features.map(({ name }) => name),
           cloud: true,
           id,
-          name: "Multibots Cloud",
+          name: "Multibot Cloud",
           ready: true,
           running: threads.running(),
         },
@@ -415,7 +415,7 @@ export class Team extends DurableObject<Env> {
     const its = person === owner;
     const instructions = bot.instructions.trim();
     return [
-      `You are ${bot.name}, a team bot in Multibots, which ${owner!.name} made and shares with other people. This chat is with ${its ? `${owner!.name}, your owner` : (person?.name ?? "someone in the team")}: they are the user here. Each person has a chat of their own with you, which nobody else sees${its ? ", you included: you can't read theirs from here" : `, ${owner!.name} included`}. You run in Multibots Cloud, on ${model}.`,
+      `You are ${bot.name}, a team bot in Multibot, which ${owner!.name} made and shares with other people. This chat is with ${its ? `${owner!.name}, your owner` : (person?.name ?? "someone in the team")}: they are the user here. Each person has a chat of their own with you, which nobody else sees${its ? ", you included: you can't read theirs from here" : `, ${owner!.name} included`}. You run in Multibot Cloud, on ${model}.`,
       instructions
         ? its
           ? `Their instructions for you:\n${instructions}`
@@ -853,7 +853,7 @@ const asMember = (
   name,
 });
 
-// Makes a team bot for someone with an invite to Multibots Cloud.
+// Makes a team bot for someone with an invite to Multibot Cloud.
 const make = async (request: Request, env: Env, host: string) => {
   const { invite, ...asked } = checked(
     newTeam,
@@ -887,7 +887,7 @@ const invitationPage = `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Multibots</title>
+<title>Multibot</title>
 <style>
   :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif }
   body { display: grid; margin: 0; min-height: 100vh; place-content: center }
@@ -897,8 +897,8 @@ const invitationPage = `<!doctype html>
 </style>
 <main>
   <h1>You’re invited to a team bot</h1>
-  <p>Copy this page’s address. In Multibots, click +, then Join a team bot, and paste it there.</p>
-  <p><a href="https://multibots.ca">Get Multibots</a></p>
+  <p>Copy this page’s address. In Multibot, click +, then Join a team bot, and paste it there.</p>
+  <p><a href="https://multibots.ca">Get Multibot</a></p>
 </main>
 </html>
 `;

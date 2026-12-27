@@ -84,7 +84,7 @@ import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
 import { localZone } from "./zone";
 
-// The Multibots runtime: keeps and runs this computer's copies of the threads
+// The Multibot runtime: keeps and runs this computer's copies of the threads
 // when it is a server, finds the user's other computers over Tailscale and
 // routes commands to them, and answers the GUIs on this computer over its
 // private socket (@wrkrsh/multibots-runtime). It starts at login and keeps
@@ -175,7 +175,7 @@ const computerId = async (home: string) => {
   return { id, first: true };
 };
 
-// Whether this computer is one of the user's Multibots servers, which keep and
+// Whether this computer is one of the user's Multibot servers, which keep and
 // run the threads: each is, until the user turns server mode off.
 const serverFile = (home: string) => join(home, "server.json");
 const readServerMode = (home: string) =>
@@ -320,13 +320,13 @@ export const serve = async (again: string[]) => {
   let methods: {
     [M in Method]?: (...args: never[]) => unknown;
   } = {};
-  // Any later Multibots app connects as `Multibots <version>`. While an app
+  // Any later Multibot app connects as `Multibot <version>`. While an app
   // holds the data folder, it is the one from before only if no such GUI has
   // connected within `grace` of the runtime starting, or since.
   const grace = 10_000;
   const since = Date.now();
   const appConnected = () =>
-    [...clients].some((client) => client.name.startsWith("Multibots "));
+    [...clients].some((client) => client.name.startsWith("Multibot "));
   let waiting = await lockedByApp(home);
   // Whether the app from before is open, rather than one that may yet turn out
   // to be a later one.
@@ -368,8 +368,8 @@ export const serve = async (again: string[]) => {
   if (!waiting) begin();
   const whyWaiting = () =>
     open
-      ? "Multibots hasn't started: an earlier Multibots app is open and runs your bot itself. Quit it."
-      : "Multibots is starting. Try again in a moment.";
+      ? "Multibot hasn't started: an earlier Multibots app is open and runs your bot itself. Quit it."
+      : "Multibot is starting. Try again in a moment.";
   let stopping: Promise<void> | null = null;
   // Waiting, there is only what GUIs asked to let end.
   let shutDown = async () => {
@@ -414,9 +414,9 @@ export const serve = async (again: string[]) => {
     try {
       if (client.limited && method !== "update")
         throw new Error(
-          "This app speaks another protocol than Multibots' runtime: it may only ask it to update.",
+          "This app speaks another protocol than Multibot's runtime: it may only ask it to update.",
         );
-      if (!admitting) throw new Error("Multibots' runtime is stopping.");
+      if (!admitting) throw new Error("Multibot's runtime is stopping.");
       if (method === "windowCan") {
         client.can = new Set(Array.isArray(args[0]) ? args[0] : []);
         send(client.socket, { id, result: null });
@@ -746,7 +746,7 @@ export const serve = async (again: string[]) => {
     );
     if (!command?.[0] || !existsSync(command[0]))
       throw new Error(
-        "There's no image of the board: no Multibots app is installed on this computer to draw it.",
+        "There's no image of the board: no Multibot app is installed on this computer to draw it.",
       );
     return new Promise<string>((done, fail) => {
       const child = execFile(
@@ -762,7 +762,7 @@ export const serve = async (again: string[]) => {
           error
             ? fail(
                 new Error(
-                  `There's no image of the board: Multibots couldn't draw it (${stderr.trim() || error.message}).`,
+                  `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
                 ),
               )
             : done(stdout.trim()),
@@ -864,7 +864,7 @@ export const serve = async (again: string[]) => {
       replica,
       servers,
       awaited: () =>
-        peers.cloudState() === "offline" ? "Multibots Cloud" : null,
+        peers.cloudState() === "offline" ? "Multibot Cloud" : null,
       webhooks,
       multiwork,
       ask: (command) => route(command),

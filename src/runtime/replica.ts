@@ -62,7 +62,7 @@ const scanned = ["files", "whiteboard"];
 const scans = (path: string) =>
   scanned.some((dir) => path.startsWith(`${dir}/`));
 const skipped = new Set(["node_modules"]);
-// The largest file a computer takes; Multibots Cloud takes less, and says so
+// The largest file a computer takes; Multibot Cloud takes less, and says so
 // (`HostInfo`). One larger than a server takes never goes there.
 export const largestFile = 200 * 1024 * 1024;
 

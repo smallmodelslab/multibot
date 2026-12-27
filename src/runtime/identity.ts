@@ -29,7 +29,7 @@ export const newIdentity = ({ createdAt, id }: Main): Identity => ({
   hue: 145,
   instructions: "",
   main: id,
-  name: "Multibots",
+  name: "Multibot",
   voice: defaultVoice,
 });
 

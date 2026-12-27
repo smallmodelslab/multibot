@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "@modelcontextprotocol/client";
 
-// The apps Multibots connects itself, as the Plugins page lists them. Each is
+// The apps Multibot connects itself, as the Plugins page lists them. Each is
 // an MCP server and what a thread needs to know to use it well, which its tools
 // don't say.
 export type CatalogEntry = {

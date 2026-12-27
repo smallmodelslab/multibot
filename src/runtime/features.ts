@@ -127,7 +127,7 @@ export type FeatureHost = {
     // Names one this server writes, in its turn.
     rename: (threadId: string, title: string) => Promise<void>;
   };
-  // Asks the relay, Multibots' place on the internet (relay/), at a path of
+  // Asks the relay, Multibot's place on the internet (relay/), at a path of
   // its.
   relay: (path: string, init?: RequestInit) => Promise<Response>;
   // What this server writes down of what the user says, and reads out in the
@@ -216,13 +216,13 @@ export type FeatureHost = {
   ) => Promise<void>;
   // Whether this server is the one that does what one alone should for them
   // all, such as keeping a connection: the same one to every server that sees
-  // the same servers with the feature, and Multibots Cloud only while no
+  // the same servers with the feature, and Multibot Cloud only while no
   // computer is online. It changes as servers come and go.
   leads: () => boolean;
-  // Whether this server sleeps between what wakes it, as Multibots Cloud
+  // Whether this server sleeps between what wakes it, as Multibot Cloud
   // does: it keeps no connection open, and looks when `next` says instead.
   sleeps: boolean;
-  // The headers that say to our relay which user asks, whom their Multibots
+  // The headers that say to our relay which user asks, whom their Multibot
   // Cloud stands for there, as there are no accounts; null without one.
   asUser: (request: {
     method: string;
@@ -532,7 +532,7 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // by what it answers as the server stops.
   start?: (host: FeatureHost) => () => void;
   // Looks at what is due, every 15 seconds and not again before the last look
-  // has ended; on a server that sleeps between, as Multibots Cloud does,
+  // has ended; on a server that sleeps between, as Multibot Cloud does,
   // whenever it wakes, which it does by when `next` says, if not null.
   tick?: (host: FeatureHost) => Promise<void> | void;
   next?: (
@@ -847,7 +847,7 @@ export const featureSet = (features: Feature[], base: Base) => {
           const sender = senders.get(message.by);
           if (!sender)
             throw new Error(
-              `${base.name} can't send by ${message.app}. Update Multibots there.`,
+              `${base.name} can't send by ${message.app}. Update Multibot there.`,
             );
           return sender.send(message, { threadId, host: host(sender.feature) });
         },
@@ -1011,7 +1011,7 @@ export const featureSet = (features: Feature[], base: Base) => {
       const commands = byName.get(name)?.commands;
       if (!commands || !Object.hasOwn(commands, command))
         throw new Error(
-          `${base.name} has no ${name} ${command}. Update Multibots there.`,
+          `${base.name} has no ${name} ${command}. Update Multibot there.`,
         );
       return commands[command]!(input, {
         threadId,

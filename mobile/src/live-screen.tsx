@@ -33,7 +33,7 @@ type Status = { type: "status"; width: number; quality?: { scale?: number } };
 
 // The screen of the computer a thread runs on, live, as the bot sees and uses
 // it: a session of that computer's Multidesktop, offered from here and answered
-// through its Multibots. It runs while `shown` and the app is in front, only
+// through its Multibot. It runs while `shown` and the app is in front, only
 // as sharp as it is shown.
 export const LiveScreen = ({
   hostId,

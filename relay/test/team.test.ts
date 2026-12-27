@@ -7,7 +7,7 @@ import type { Server } from "../../src/runtime/rig";
 import type { Team, TeamAsk, TeamAsks } from "../../src/shared/features/team";
 import { asked, invite, key, machines, startRelay } from "./rig";
 
-// Team bots (../src/team.ts) as their people's Multibots use them
+// Team bots (../src/team.ts) as their people's Multibot use them
 // (../../src/runtime/features/team.ts), each on a computer of their own.
 
 let relay: Awaited<ReturnType<typeof startRelay>>;

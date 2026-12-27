@@ -1,9 +1,9 @@
 import type { Sender } from "@wrkrsh/webhooks";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
-// What a Multibots GUI and the Multibots runtime say to each other: the
+// What a Multibot GUI and the Multibot runtime say to each other: the
 // runtime keeps the user's bot and runs its threads, finds the user's other
-// computers and routes commands to them; a GUI, such as Multibots' window or
+// computers and routes commands to them; a GUI, such as Multibot's window or
 // Multiwork's, shows them. They talk over a private local socket
 // (./connect.ts).
 
@@ -127,12 +127,12 @@ export type GrokRecipe = {
 };
 
 // Whether a host's threads can see and use its screen, through the Multidesktop
-// Multibots carries: they can, or the system has yet to allow it, or the host
+// Multibot carries: they can, or the system has yet to allow it, or the host
 // has no screen for them.
 export type Screen = "ready" | "blocked" | null;
 
-// A Multibots client: this computer, another of the user's on their tailnet,
-// or Multibots Cloud, a server of theirs that Multibots hosts. A server keeps
+// A Multibot client: this computer, another of the user's on their tailnet,
+// or Multibot Cloud, a server of theirs that Multibot hosts. A server keeps
 // a copy of every thread and runs them; a computer with server mode off only
 // shows them, as the phone does.
 export type Host = {
@@ -156,7 +156,7 @@ export type Host = {
   // The protocol its runtime speaks: one of another is no server to this one,
   // and is shown to be updated.
   protocol: number;
-  // It is Multibots Cloud.
+  // It is Multibot Cloud.
   cloud?: boolean;
   // What its runtime can do beyond its protocol, by name (`can`).
   can?: string[];
@@ -323,7 +323,7 @@ export const cardHold = (
     ? "The computer running this thread can't be reached."
     : can(writer, feature)
       ? null
-      : `Update Multibots on ${writer.name} first.`;
+      : `Update Multibot on ${writer.name} first.`;
 };
 
 // A text to send from the user's Messages, which leaves only once they press
@@ -800,7 +800,7 @@ export type MultidesktopState = {
 // Whether this computer's bot reads the user's Messages and writes texts for
 // them to send: it can't be had here (`none`), as on a computer that isn't a
 // Mac or isn't a server; the user hasn't allowed it (`off`); macOS has yet to
-// be told to let Multibots Messages read them (`needsDisk`, its Full Disk
+// be told to let Multibot Messages read them (`needsDisk`, its Full Disk
 // Access) or send from Messages (`needsMessages`); or they do (`ready`).
 export type ImessageState =
   | "none"
@@ -810,7 +810,7 @@ export type ImessageState =
   | "ready";
 
 // This computer's Chrome, in which its bot uses tabs of their own through
-// the Multibots extension: whether it was set up, and whether the extension
+// the Multibot extension: whether it was set up, and whether the extension
 // is connected.
 export type ChromeState = { setUp: boolean; connected: boolean };
 
@@ -833,7 +833,7 @@ export type PluginsState = {
 export type PairingState = {
   // This computer's pairing code, in groups.
   code: string;
-  // The user's computers whose Multibots holds another code, by their names
+  // The user's computers whose Multibot holds another code, by their names
   // on the tailnet.
   unpaired: string[];
 };
@@ -870,7 +870,7 @@ export type RuntimeState = {
   ownModels: OwnModelsState;
   plugins: PluginsState;
   pairing: PairingState;
-  // Multibots Cloud, turned on for the user's computers: `online` while this
+  // Multibot Cloud, turned on for the user's computers: `online` while this
   // one reaches it.
   cloud: "off" | "offline" | "online";
   tailscale: "running" | "stopped" | "missing";
@@ -879,7 +879,7 @@ export type RuntimeState = {
   imessage: ImessageState;
   multiwork: MultiworkState;
   // Why the runtime hasn't started, while it waits; null once it has. A
-  // Multibots app from before the runtime is open and runs the threads itself
+  // Multibot app from before the runtime is open and runs the threads itself
   // (`appOpen`), or, for a few seconds after the runtime starts, one is open that
   // may turn out to be a later one, which connects. Everything else is empty
   // meanwhile, and other commands are refused.
@@ -903,7 +903,7 @@ export type Runtime = {
   signOutGrok: () => void;
   // Takes another computer's pairing code, or makes a new one (null).
   pair: (code: string | null) => void;
-  // Turns Multibots Cloud on for the user's computers, with an invite and the
+  // Turns Multibot Cloud on for the user's computers, with an invite and the
   // Anthropic API key its threads run on, or gives it another key.
   turnOnCloud: (invite: string, key: string) => void;
   changeCloudKey: (key: string) => void;
@@ -956,7 +956,7 @@ export type Runtime = {
   // the browser (`open`), and settles once they allow it: a Multiwork app
   // names its origin and the account it is signed in as (its WorkOS user
   // id, and its email for messages), and the link is made, replacing the
-  // one before, only as that account; Multibots' own app names none, for
+  // one before, only as that account; Multibot's own app names none, for
   // the runtime's own Multiwork as whoever allows it. Or unlinks it, a link
   // being made included, which takes its bot off Multiwork.
   linkMultiwork: (to?: { url: string; userId: string; email: string }) => void;

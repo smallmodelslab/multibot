@@ -116,7 +116,7 @@ export const idsOf = (host: FeatureHost) =>
 export const mailOf = (host: FeatureHost, id: string) =>
   host.shared.read<Mail | null>(fileOf(id), null);
 
-const unreached = "Multibots' mail service can't be reached. Try again.";
+const unreached = "Multibot's mail service can't be reached. Try again.";
 const ask = (
   host: FeatureHost,
   path: string,
@@ -131,7 +131,7 @@ const ask = (
     ...init,
     headers: {
       ...(secret ? { authorization: `Bearer ${secret}` } : {}),
-      // Multibots Cloud has no address of its own to be told from others by.
+      // Multibot Cloud has no address of its own to be told from others by.
       ...(host.sleeps ? { "x-cloud": host.id } : {}),
       ...(asUser ? host.asUser({ method, path: `/mail${path}` }) : {}),
     },
@@ -149,7 +149,7 @@ const fieldsOf = async (got: Response): Promise<Record<string, unknown>> => {
 const refusal = (body: Record<string, unknown>, status: number) =>
   typeof body.error === "string"
     ? body.error
-    : `Multibots' mail service answered ${status}.`;
+    : `Multibot's mail service answered ${status}.`;
 // What the relay says, or why not.
 const said = async <T>(answer: Promise<Response>) => {
   const got = await answer.catch(() => {
@@ -161,7 +161,7 @@ const said = async <T>(answer: Promise<Response>) => {
 };
 
 // Where a new address would be, null until there is such a place, and why the
-// user can't claim one, or null: it is on for some of the users of Multibots
+// user can't claim one, or null: it is on for some of the users of Multibot
 // Cloud, which is what the relay knows a user by.
 export const opening = async (host: FeatureHost) => {
   const { allowed, domain } = await said<{
@@ -175,7 +175,7 @@ export const opening = async (host: FeatureHost) => {
         ? null
         : host.asUser({ method: "GET", path: "/mail" })
           ? "Email addresses are in private testing, and aren't on for you yet"
-          : "Email addresses are in private testing with Multibots Cloud: turn it on first",
+          : "Email addresses are in private testing with Multibot Cloud: turn it on first",
     domain,
   };
 };

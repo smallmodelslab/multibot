@@ -173,7 +173,7 @@ export const install = async (version: string, archive?: string) => {
     const release = join(versions, version);
     if (!existsSync(release)) {
       if (!archive)
-        throw new Error(`Multibots' runtime ${version} is not installed.`);
+        throw new Error(`Multibot's runtime ${version} is not installed.`);
       const partial = join(versions, `.${version}.partial`);
       await rm(partial, { force: true, recursive: true });
       try {
@@ -199,7 +199,7 @@ export const installArchive = async (path: string) => {
   ];
   if (!name.startsWith(prefix) || !name.endsWith(suffix))
     throw new Error(
-      `${name} is not named as a release of Multibots' runtime for this computer.`,
+      `${name} is not named as a release of Multibot's runtime for this computer.`,
     );
   const version = name.slice(prefix.length, -suffix.length);
   await install(version, path);
@@ -231,7 +231,7 @@ export const update = async (
   const available = newer(latest, VERSION) && !rejected(latest);
   if (!available && request && request.protocol > protocol)
     throw new Error(
-      `No release of Multibots' runtime on ${from} is newer than ${VERSION}, which is older than this app needs. Try again once one is out.`,
+      `No release of Multibot's runtime on ${from} is newer than ${VERSION}, which is older than this app needs. Try again once one is out.`,
     );
   if (!available || !apply) return { available, latest };
   if (existsSync(join(versions, latest))) {
@@ -240,7 +240,7 @@ export const update = async (
   }
   const name = `${product}-${latest}-${releaseTarget()}.tar.gz`;
   const asset = catalog.assets.find((each) => each.name === name);
-  if (!asset) throw new Error(`Multibots' runtime ${latest} has no ${name}.`);
+  if (!asset) throw new Error(`Multibot's runtime ${latest} has no ${name}.`);
   const folder = await mkdtemp(join(tmpdir(), "multibots-update-"));
   try {
     const archive = join(folder, name);
@@ -278,14 +278,14 @@ export const follow = async (
       if (Date.now() >= check) {
         check = Date.now() + 4 * 3_600_000;
         const { latest, available } = await update(true);
-        if (available) console.log(`Multibots' runtime installed ${latest}.`);
+        if (available) console.log(`Multibot's runtime installed ${latest}.`);
       }
       const next = await linked();
       if (!next || !newer(next, VERSION) || !movable()) continue;
       return move(next);
     } catch (error) {
       console.error(
-        "Multibots' runtime could not update:",
+        "Multibot's runtime could not update:",
         (error as Error).message,
       );
     }
@@ -326,6 +326,6 @@ export const back = async (from: string) => {
       await point(from);
   });
   console.error(
-    `Multibots' runtime ${VERSION} did not come up; back on ${from}.`,
+    `Multibot's runtime ${VERSION} did not come up; back on ${from}.`,
   );
 };

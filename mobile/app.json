@@ -1,12 +1,12 @@
 {
   "expo": {
-    "name": "Multibots",
+    "name": "Multibot",
     "slug": "multibots",
     "owner": "wrkrsh",
     "version": "0.1.0",
     "platforms": ["ios"],
     "orientation": "portrait",
-    "scheme": "multibots",
+    "scheme": "multibot",
     "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.multibots",
@@ -15,7 +15,7 @@
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
-        "NSCameraUsageDescription": "Multibots never uses the camera; the framework its calls and live screens use asks that it be declared.",
+        "NSCameraUsageDescription": "Multibot never uses the camera; the framework its calls and live screens use asks that it be declared.",
         "UIBackgroundModes": ["audio"]
       }
     },
@@ -24,19 +24,19 @@
       [
         "@config-plugins/react-native-webrtc",
         {
-          "microphonePermission": "Multibots uses the microphone when you call a bot."
+          "microphonePermission": "Multibot uses the microphone when you call your bot."
         }
       ],
       [
         "expo-audio",
         {
-          "microphonePermission": "Multibots uses the microphone when you call a bot."
+          "microphonePermission": "Multibot uses the microphone when you call your bot."
         }
       ],
       [
         "expo-image-picker",
         {
-          "photosPermission": "Multibots sends the photos you pick to your bots."
+          "photosPermission": "Multibot sends the photos you pick to your bot."
         }
       ]
     ],

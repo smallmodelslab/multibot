@@ -1,4 +1,4 @@
-# Multibots for iPhone
+# Multibot for iPhone
 
 The user's bot on their phone, in Messages' layout: the bot, which is its main
 thread, with its other threads under it, then the team bots they are in; each
@@ -11,7 +11,7 @@ waits in its conversation for Send or Don't send, as the desktop's card has it;
 the Mac it was written on sends it, not the phone.
 
 The phone is a client, as a computer with server mode off is: it keeps no
-threads and runs none. It reaches the user's computers running Multibots over
+threads and runs none. It reaches the user's computers running Multibot over
 their tailnet, as they reach each other, so the phone needs Tailscale on the
 same account and the pairing code the computers share. The user adds one
 computer by its Tailscale address and that code; the phone finds the others
@@ -38,7 +38,7 @@ bun run ios
 `react-native-webrtc` (the live screen and ChatGPT voice) needs a development
 build, not Expo Go.
 
-To try it against a computer of one's own without one's other Multibots, run a
+To try it against a computer of one's own without one's other Multibot, run a
 desktop client with its own `MULTIBOTS_HOME` and `MULTIBOTS_PORT` and a `tailscale`
 first on its `PATH` that prints
 `{"BackendState":"Running","Self":{"TailscaleIPs":["127.0.0.1"],"UserID":1}}`:

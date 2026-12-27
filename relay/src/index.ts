@@ -24,7 +24,7 @@ export { Page } from "./pages";
 export { Team } from "./team";
 export { Template } from "./template";
 
-// Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
+// Webhooks for Multibot, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
 // wakes takes it over a WebSocket, so none is lost while that computer
 // sleeps. There are no accounts. Each webhook is a Durable Object named by
@@ -52,7 +52,7 @@ export { Template } from "./template";
 // DELETE /<id>  Authorization: Bearer <secret>: 204, the webhook and what it
 //               held forgotten.
 //
-// POST /cloud   Turns a user's Multibots Cloud on (./cloud.ts), with {"code",
+// POST /cloud   Turns a user's Multibot Cloud on (./cloud.ts), with {"code",
 //               "invite", "key", "timeZone"}: 200 with {"address"}, where
 //               their computers reach it, or {"error"} to show them.
 //               Its address is /cloud/<32 hex digits of its invite's hash>,
@@ -61,7 +61,7 @@ export { Template } from "./template";
 //
 // /mail         The bot's email addresses (./mail.ts).
 //
-// /page/<id>    A page shared from Multibots (./pages.ts).
+// /page/<id>    A page shared from Multibot (./pages.ts).
 //
 // GET /templates/<id>     A bot its user shared as a copy (./template.ts), for
 //               anyone with its link: {"template", "avatar", "starts"}; 404

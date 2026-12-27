@@ -9,7 +9,7 @@ import {
   type Host,
 } from "@wrkrsh/multibots-runtime";
 
-// How a client reaches another's Multibots over the user's tailnet: another
+// How a client reaches another's Multibot over the user's tailnet: another
 // computer's (src/runtime/peers.ts), or the phone's (mobile/src/data.ts).
 //
 // The user's computers and phone share a pairing code. Every request is
@@ -41,7 +41,7 @@ export const normalizeCode = (typed: string) =>
 
 export const formatCode = (code: string) => code.match(/.{1,5}/g)?.join("-");
 
-// Multibots Cloud's address names its cloud in a path, and is reached over
+// Multibot Cloud's address names its cloud in a path, and is reached over
 // HTTPS; one on this computer, as while it is worked on, over HTTP.
 export const isCloud = (address: string) => address.includes("/");
 // The host's id of the cloud at an address.
@@ -99,7 +99,7 @@ export const userHeaders = (
   };
 };
 
-// What another Multibots knows this one by before either has asked for more: who
+// What another Multibot knows this one by before either has asked for more: who
 // it is, which others it reaches, and what changes there.
 const greetings = new Set(["", "/events", "/hello", "/link", "/peers"]);
 // Why one won't take a request from another whose release says things another
@@ -107,7 +107,7 @@ const greetings = new Set(["", "/events", "/hello", "/link", "/peers"]);
 export const apart = (path: string, spoken: string | null | undefined) =>
   greetings.has(path) || spoken === String(protocol)
     ? null
-    : "Update Multibots on all your computers and your phone.";
+    : "Update Multibot on all your computers and your phone.";
 
 // What the computer answering a signed request sends back with its answer.
 export const proofOf = (code: string, signature: string) =>
@@ -127,7 +127,7 @@ type Answer = {
   headers: { get: (name: string) => string | null };
 };
 
-// Asks the Multibots at `address`, and checks the answer comes from one that
+// Asks the Multibot at `address`, and checks the answer comes from one that
 // holds the same code. A phone passes its own fetch for a stream.
 export const ask = async <A extends Answer = Response>(
   address: string,
@@ -171,7 +171,7 @@ export const ask = async <A extends Answer = Response>(
   });
   if (answer.status === 401) throw new Unpaired();
   if (answer.headers.get("x-openbots-proof") !== proofOf(code, signature))
-    throw new Error("No Multibots of this user answered there.");
+    throw new Error("No Multibot of this user answered there.");
   return answer;
 };
 
@@ -181,7 +181,7 @@ export const ask = async <A extends Answer = Response>(
 export const hostedLargest = 10 * 1024 * 1024;
 
 // What a computer says of itself, with the largest file it takes when that is
-// not every computer's, and the address of the user's Multibots Cloud, which
+// not every computer's, and the address of the user's Multibot Cloud, which
 // their other computers then reach too.
 export type HostInfo = Omit<Host, "self" | "online"> & {
   largest?: number;
@@ -219,7 +219,7 @@ export const readEvents = async (
   }
 };
 
-// Asks the Multibots at `address` what it answers at `path`, with what a
+// Asks the Multibot at `address` what it answers at `path`, with what a
 // POST carries: a command a client asks the servers at "/call", or the
 // computers it reaches at "/peers".
 export const askAt = async <T = unknown>(
@@ -238,7 +238,7 @@ export const askAt = async <T = unknown>(
   return read.result as T;
 };
 
-// Multibots Cloud can't reach a computer, so each keeps a WebSocket open to it
+// Multibot Cloud can't reach a computer, so each keeps a WebSocket open to it
 // ("/link", signed as any request is). The cloud sends down it its events,
 // those of the user's other computers it reaches (`from`), and one of those
 // having gone; and asks the computer what it would ask at a path. The computer

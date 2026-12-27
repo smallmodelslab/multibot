@@ -379,7 +379,7 @@ test("a server of before a feature is asked nothing of it", async () => {
   const before = host("before", []);
   const knows = host("knows", ["notes"]);
 
-  await assert.rejects(route([before])(command), /Update Multibots on before/);
+  await assert.rejects(route([before])(command), /Update Multibot on before/);
   assert.equal(await route([before, knows])(command), "answered");
   assert.equal(await route([before])(card), "answered");
   assert.deepEqual(asked, ["knows", "before"]);

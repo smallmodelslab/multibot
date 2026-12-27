@@ -141,7 +141,7 @@ export default function Computers() {
             <Note color={colors.red}>{problem}</Note>
           ) : (
             <Note>
-              A computer running Multibots on this phone's Tailscale account,
+              A computer running Multibot on this phone's Tailscale account,
               and the pairing code in its Settings. Your other computers are
               found through it.
             </Note>

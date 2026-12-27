@@ -200,7 +200,7 @@ const conversationOf = (saved: Partial<Conversation> | Message[]) =>
     : { deleted: [], messages: [], recap: null, ...saved };
 
 // The servers online, this one too if it is one, with how many threads each
-// holds, whether it has a model to run them on, whether it is Multibots Cloud,
+// holds, whether it has a model to run them on, whether it is Multibot Cloud,
 // and what it can do by name, as a feature (`Host.can`).
 export type Server = {
   id: string;
@@ -294,12 +294,12 @@ export const mergeConversations = (older: string, newer: string) => {
 const draftText = ({ error, state, text, to }: Draft) =>
   `iMessage to ${to}, ${
     {
-      failed: `not sent (${error}) and waiting for you in Multibots on your computer`,
+      failed: `not sent (${error}) and waiting for you in Multibot on your computer`,
       notSent: "not sent",
       sending: "being sent",
       sent: "sent",
       unsure: "which may not have been sent: check Messages",
-      waiting: "waiting for you to send it in Multibots on your computer",
+      waiting: "waiting for you to send it in Multibot on your computer",
     }[state]
   }:\n\n${text}`;
 const withDraft = (message: Message, draft: Draft): Message => ({
@@ -352,7 +352,7 @@ const rendezvous = (threadId: string, servers: string[]) =>
     .sort((a, b) => (a.rank < b.rank ? 1 : -1))[0]?.id;
 
 // The one of these servers picked for something, such as a thread: one of the
-// user's computers while any is online, else Multibots Cloud.
+// user's computers while any is online, else Multibot Cloud.
 const picked = (what: string, servers: Server[]) => {
   const computers = servers.filter(({ cloud }) => !cloud);
   return rendezvous(
@@ -649,7 +649,7 @@ export class Threads {
       // The largest file this server keeps.
       largest: number;
       // Whether it looks at what is due now and then by itself, until it is
-      // closed. One that sleeps between, as Multibots Cloud does, calls
+      // closed. One that sleeps between, as Multibot Cloud does, calls
       // `tick` when it wakes, and sleeps until `next`.
       timers: boolean;
       // Whose servers these are, to our relay (`FeatureHost.asUser`).
@@ -658,7 +658,7 @@ export class Threads {
       replica: Replica;
       servers: () => Server[];
       // The server with a model the user turned on that isn't online now, as
-      // Multibots Cloud while its connection is down: a thread waits for it
+      // Multibot Cloud while its connection is down: a thread waits for it
       // when no other has one.
       awaited: () => string | null;
       // What a thread's run runs on, in the order they are tried.
@@ -1497,7 +1497,7 @@ export class Threads {
   ) {
     const recipient = await this.options.imessage.recipient(to);
     const told = (where: string) =>
-      `It waits for the user to send it to ${recipient.to}, ${where}in your conversation with them in Multibots.`;
+      `It waits for the user to send it to ${recipient.to}, ${where}in your conversation with them in Multibot.`;
     const underReply = "under your reply in Multiwork and ";
     let answer = "";
     const kept = await this.saveConversation(
@@ -1560,10 +1560,10 @@ export class Threads {
     return answer;
   }
 
-  // What this server says of something a newer release of Multibots has.
+  // What this server says of something a newer release of Multibot has.
   private unknown(what: string) {
     return new Error(
-      `${this.options.hostName} doesn't know ${what}. Update Multibots there.`,
+      `${this.options.hostName} doesn't know ${what}. Update Multibot there.`,
     );
   }
 
@@ -1792,7 +1792,7 @@ export class Threads {
 
   // The server that writes a thread now: the one holding it, else the one the
   // user has it run on, else one of the user's
-  // computers, Multibots Cloud writing it only while none is online.
+  // computers, Multibot Cloud writing it only while none is online.
   writer(threadId: string) {
     const servers = this.options.servers();
     const thread = this.threads.get(threadId);
@@ -2664,7 +2664,7 @@ export class Threads {
   }
 
   // The whiteboard as the bot sees it: its elements as text, and an image
-  // of it once something is drawn and a Multibots app here can draw it.
+  // of it once something is drawn and a Multibot app here can draw it.
   private async viewBoard(threadId: string, signal?: AbortSignal) {
     const { whiteboard } = this.thread(threadId);
     const text = describeBoard(whiteboard);
@@ -2677,7 +2677,7 @@ export class Threads {
         .filter((id) => kept.has(id))
         .map((id) => readBoardFile(dir, id, this.options.disk)),
     );
-    // Drawn by a Multibots app on this computer: without one, or when it
+    // Drawn by a Multibot app on this computer: without one, or when it
     // fails, the bot has the elements alone and is told why.
     try {
       return {
@@ -3575,7 +3575,7 @@ export class Threads {
 
   // A thread with something to read goes to the server the user has it run on,
   // else to the one holding the fewest of those with a model to run it on, the
-  // user's computers before Multibots Cloud, this one when it holds no more
+  // user's computers before Multibot Cloud, this one when it holds no more
   // than the rest, which runs it once it has the bot's run state saying it
   // holds it. Settles with whether every server online has that state.
   private async place(threadId: string, thread: Record) {
@@ -4454,7 +4454,7 @@ export class Threads {
     const { instructions, name, voice } = this.bot();
     const own = this.own(thread).instructions.trim();
     return [
-      `You are the voice of ${name}, the user's bot in Multibots, which runs on their own computers. To the user, you are ${name}. They talk with it in threads. ${this.where(thread)}`,
+      `You are the voice of ${name}, the user's bot in Multibot, which runs on their own computers. To the user, you are ${name}. They talk with it in threads. ${this.where(thread)}`,
       instructions.trim()
         ? `The user's instructions for ${name}:\n${instructions.trim()}`
         : "",
@@ -4491,8 +4491,8 @@ export class Threads {
       ...(this.options.introduction
         ? [this.options.introduction(threadId, model)]
         : [
-            `You are ${name}, the user's bot in Multibots. They talk with you in threads: a main one, and others for what they want kept apart, each with a conversation, routines, a whiteboard and a folder of its own. ${this.where(thread)}`,
-            `This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. This thread is the same on each.`,
+            `You are ${name}, the user's bot in Multibot. They talk with you in threads: a main one, and others for what they want kept apart, each with a conversation, routines, a whiteboard and a folder of its own. ${this.where(thread)}`,
+            `This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibot servers, on ${model}; another run may be on another. This thread is the same on each.`,
             instructions.trim()
               ? `The user's instructions for you:\n${instructions.trim()}`
               : "",

@@ -108,7 +108,7 @@ export type TeamEvent =
   | { whiteboard: true }
   | { gone: true };
 
-// What makes a team bot, at POST /team: an invite to Multibots Cloud and an
+// What makes a team bot, at POST /team: an invite to Multibot Cloud and an
 // Anthropic API key, its owner's name, the code they will sign with and their
 // time zone, and the bot. They pick its id and their own there, so what they
 // keep before asking reaches it though the answer never comes.

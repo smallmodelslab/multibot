@@ -1,8 +1,8 @@
-# Multibots runtime
+# Multibot runtime
 
-What a GUI needs to use the Multibots runtime, the background program that
+What a GUI needs to use the Multibot runtime, the background program that
 keeps and runs the user's bots (`multibots/src/runtime` in the monorepo): the
-Multibots app uses it, and Multiwork's web views read a bot's drafts with its
+Multibot app uses it, and Multiwork's web views read a bot's drafts with its
 types.
 
 - `@wrkrsh/multibots-runtime`: the protocol's types, what a GUI asks

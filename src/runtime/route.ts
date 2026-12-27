@@ -40,12 +40,12 @@ export const tooMuch = (name: string, largest: number) =>
   );
 
 const tooOld = (server: HostInfo) =>
-  new Error(`Update Multibots on ${server.name} first.`);
+  new Error(`Update Multibot on ${server.name} first.`);
 
 // What a window asks, here or elsewhere: a screen is its computer's own, and so
 // is sending from its Messages; a thread's command goes to the server writing
 // it, and anything else to a server, this one when it is one. The user's
-// computers go before their Multibots Cloud.
+// computers go before their Multibot Cloud.
 export const router =
   (options: {
     hostId: string;
@@ -113,7 +113,7 @@ export const router =
         .servers()
         .sort((a, b) => Number(a.cloud ?? false) - Number(b.cloud ?? false));
       if (!online.length)
-        throw new Error("None of your Multibots servers is online.");
+        throw new Error("None of your Multibot servers is online.");
       const server = online.find(takes);
       if (!server) throw tooOld(online[0]!);
       checkSize(server, command);
@@ -204,6 +204,6 @@ export const answerer =
       case "/replicate":
         return replica.apply(body as Copy);
       default:
-        throw new Error(`Multibots has no ${path}.`);
+        throw new Error(`Multibot has no ${path}.`);
     }
   };

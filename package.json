@@ -1,8 +1,8 @@
 {
   "name": "multibots",
-  "productName": "Multibots",
+  "productName": "Multibot",
   "version": "0.0.0",
-  "description": "Bots that run on your own computers, on your ChatGPT subscription or models you host",
+  "description": "One bot that runs on your own computers, on your ChatGPT subscription or models you host",
   "author": "smallmodelslab",
   "license": "AGPL-3.0-only",
   "private": true,

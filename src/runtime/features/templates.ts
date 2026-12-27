@@ -37,12 +37,12 @@ const takeDown = async (secret: string) => {
     method: "DELETE",
     signal: AbortSignal.timeout(timeoutMs),
   }).catch(() => null);
-  if (!answer) throw new Error("Multibots' sharing service can't be reached.");
+  if (!answer) throw new Error("Multibot's sharing service can't be reached.");
   if (!answer.ok)
     throw new Error(
       answer.status === 429
         ? "That was too often. Wait a minute, then try again."
-        : `Multibots' sharing service answered ${answer.status}.`,
+        : `Multibot's sharing service answered ${answer.status}.`,
     );
 };
 

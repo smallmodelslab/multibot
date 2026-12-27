@@ -775,8 +775,8 @@ export const vault = defineFeature<VaultCommands>({
           : `your ${listed(data.fields.map(({ label }) => label.toLowerCase()))}`;
         if (state === "waiting")
           return data.item
-            ? `Fill in ${asked} on ${data.where}? Answer in Multibots on your computer.`
-            : `${data.why} Type ${asked} for ${data.where} in Multibots on your computer.`;
+            ? `Fill in ${asked} on ${data.where}? Answer in Multibot on your computer.`
+            : `${data.why} Type ${asked} for ${data.where} in Multibot on your computer.`;
         if (choice !== "fill")
           return data.item
             ? `You didn't let ${asked} into ${data.where}.`
@@ -872,7 +872,7 @@ export const vault = defineFeature<VaultCommands>({
     secret: defineCard<SecretCard>({
       text: ({ choice, data, state }) =>
         state === "waiting"
-          ? `${data.why} Enter ${data.name} (${data.description}) in Multibots on your computer.`
+          ? `${data.why} Enter ${data.name} (${data.description}) in Multibot on your computer.`
           : choice === "save"
             ? `Saved ${data.name} in the vault. The bot isn't shown it.`
             : `You didn't save ${data.name}.`,

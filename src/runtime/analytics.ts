@@ -6,7 +6,7 @@ import { PostHog } from "posthog-node";
 
 import { channel, RELEASE, VERSION } from "./release";
 
-// Which features Multibots is used for and what fails, sent to the PostHog
+// Which features Multibot is used for and what fails, sent to the PostHog
 // project every wrkrsh product reports to (docs/analytics.md in the
 // monorepo), through multibots.ca, from released runtimes, unless the user turns
 // it off in Settings. Events name an action or an error and how it ended,
@@ -98,7 +98,7 @@ const framesOf = (error: unknown) => {
 };
 
 // What failed, as `msg` says, with the error's kind, code and where in
-// Multibots it was thrown, never its message: a provider's error can quote
+// Multibot it was thrown, never its message: a provider's error can quote
 // what the user sent, as a validation error quotes its input.
 export const captureError = (
   scope: string,

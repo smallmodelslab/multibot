@@ -558,7 +558,7 @@ export default function About() {
   const [picked, setPicked] = useState<Tab>("computer");
   const focused = useIsFocused();
   const { top } = useSafeAreaInsets();
-  // One running where the phone doesn't reach, as in Multibots Cloud, has no
+  // One running where the phone doesn't reach, as in Multibot Cloud, has no
   // computer to show.
   const shown = tabs.filter(([value]) => host || value !== "computer");
   const tab = shown.some(([value]) => value === picked) ? picked : shown[0]![0];

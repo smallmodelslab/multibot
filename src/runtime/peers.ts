@@ -42,7 +42,7 @@ import { linkCloud } from "./cloudLink";
 import { relay } from "./relay";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 
-// Multibots on the user's other computers, found and reached over their
+// Multibot on the user's other computers, found and reached over their
 // tailnet: nothing on the internet between them. Each client listens on its
 // own tailnet address and answers only the computers of the same Tailscale
 // user, whose addresses Tailscale vouches for. A tagged device keeps the ID
@@ -53,7 +53,7 @@ import { readSealed, removeSealed, writeSealed } from "./seal";
 // streams; the servers send each other their copies of the threads
 // (src/runtime/replica.ts), and what a thread one of them writes is doing.
 //
-// The user's Multibots Cloud, once they turn it on, is one more server, over
+// The user's Multibot Cloud, once they turn it on, is one more server, over
 // the internet, with the same code; and through it computers reach each other
 // where the tailnet doesn't.
 
@@ -144,7 +144,7 @@ export class Peers {
   // The user's computers the cloud reaches, asked through it while this one
   // doesn't reach them itself.
   private readonly through = new Map<string, Peer>();
-  // The user's Multibots Cloud.
+  // The user's Multibot Cloud.
   private cloud: {
     address: string;
     link: ReturnType<typeof linkCloud> | null;
@@ -153,7 +153,7 @@ export class Peers {
   } | null = null;
   private readonly subscribers = new Set<ServerResponse>();
   private readonly connecting = new Set<string>();
-  // The user's computers whose Multibots holds another code, by address.
+  // The user's computers whose Multibot holds another code, by address.
   private readonly unpaired = new Map<string, string>();
   // The user's tailnet addresses, this computer's included.
   private allowed = new Set<string>();
@@ -218,13 +218,13 @@ export class Peers {
       error?: string;
     } | null;
     if (!said?.address)
-      throw new Error(said?.error ?? "Multibots Cloud can't be reached.");
+      throw new Error(said?.error ?? "Multibot Cloud can't be reached.");
     await this.setCloud(said.address);
   }
 
   // Gives the cloud another key for its threads to run on.
   async changeCloudKey(key: string) {
-    if (!this.cloud) throw new Error("Multibots Cloud is off.");
+    if (!this.cloud) throw new Error("Multibot Cloud is off.");
     await askAt(this.cloud.address, this.code, "/key", { key });
   }
 
@@ -351,7 +351,7 @@ export class Peers {
         (error: unknown) => {
           if (error instanceof Unpaired) return;
           throw new Error(
-            "Multibots Cloud can't be reached to take the new code. Try again once it is online, or turn it off.",
+            "Multibot Cloud can't be reached to take the new code. Try again once it is online, or turn it off.",
           );
         },
       );
@@ -464,7 +464,7 @@ export class Peers {
       (request, response) => void this.serve(request, response),
     );
     this.server.on("error", (error) => {
-      console.error("Multibots could not listen on the tailnet:", error);
+      console.error("Multibot could not listen on the tailnet:", error);
       this.listening = null;
     });
     this.server.listen(this.options.port, ip);
@@ -573,7 +573,7 @@ export class Peers {
     }
   }
 
-  // `name` is the computer's on the tailnet, shown while its Multibots
+  // `name` is the computer's on the tailnet, shown while its Multibot
   // holds another code.
   private async connect(address: string, name = address) {
     if (

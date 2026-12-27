@@ -37,7 +37,7 @@ import {
   type ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
 
-// The user's computers running Multibots, reached over their tailnet as they
+// The user's computers running Multibot, reached over their tailnet as they
 // reach each other: the phone is one of the user's devices there, and holds
 // the pairing code they share, so their computers answer it. It asks the
 // servers among them about the bot's threads, keeps none of its own, and
@@ -77,11 +77,11 @@ let code: string = (() => {
 type Connection = { address: string; info: HostInfo; stop: AbortController };
 const connections = new Map<string, Connection>();
 const connecting = new Set<string>();
-// The addresses whose Multibots holds another code.
+// The addresses whose Multibot holds another code.
 const unpaired = new Set<string>();
 
 // What the screens show of the computers: those it reaches, the addresses
-// of those it cannot, the user's Multibots Cloud, which only their computers
+// of those it cannot, the user's Multibot Cloud, which only their computers
 // reach, and the phone's pairing code.
 type Computers = {
   cloud: Pick<Host, "id" | "name" | "online" | "server"> | null;
@@ -92,7 +92,7 @@ type Computers = {
 let computers: Computers = { cloud: null, code: "", hosts: [], offline: [] };
 const listeners = new Set<() => void>();
 
-// Why the phone can't use a computer's Multibots, whose release says things
+// Why the phone can't use a computer's Multibot, whose release says things
 // another way; null when it can.
 export const outdated = ({
   name,
@@ -101,8 +101,8 @@ export const outdated = ({
   spoken === protocol
     ? null
     : spoken > protocol
-      ? `Update this app to use Multibots on ${name}.`
-      : `Update Multibots on ${name} to use it from this phone.`;
+      ? `Update this app to use Multibot on ${name}.`
+      : `Update Multibot on ${name} to use it from this phone.`;
 
 // The servers it can ask, by id: the threads are read anew whenever they
 // change, such as when the first comes.
@@ -121,7 +121,7 @@ const publish = () => {
     cloud: cloudAddress
       ? {
           id: cloudId(cloudAddress),
-          name: "Multibots Cloud",
+          name: "Multibot Cloud",
           online: true,
           server: true,
         }
@@ -286,7 +286,7 @@ export const addComputer = async (typedAddress: string, typedCode: string) => {
       : `${typed}:${defaultPort}`;
   if (address && !(await get(address, "", next)))
     throw new Error(
-      "No Multibots answered there. Check the address, and that this phone is on the same Tailscale account.",
+      "No Multibot answered there. Check the address, and that this phone is on the same Tailscale account.",
     );
   if (next !== code) {
     code = next;
@@ -314,7 +314,7 @@ export const call = async <K extends CommandName>(
     throw new Error(
       hostId
         ? "That computer is offline."
-        : "None of your Multibots servers is online.",
+        : "None of your Multibot servers is online.",
     );
   const why = outdated(connection.info);
   if (why) throw new Error(why);

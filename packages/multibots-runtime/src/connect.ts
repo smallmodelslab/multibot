@@ -17,7 +17,7 @@ import {
   type RuntimeEvents,
 } from "./protocol";
 
-// The runtime's data folder: the profile Multibots kept before the runtime
+// The runtime's data folder: the profile Multibot kept before the runtime
 // (`OpenBots`), or `MULTIBOTS_HOME`, so more runtimes run beside the first.
 export const dataFolder = () =>
   process.env.MULTIBOTS_HOME ||
@@ -97,8 +97,8 @@ export class ProtocolMismatch extends Error {
   ) {
     super(
       runtime.protocol < protocol
-        ? `Multibots' runtime ${runtime.version} is older than this app needs.`
-        : `Multibots' runtime ${runtime.version} is newer than this app. Update the app.`,
+        ? `Multibot's runtime ${runtime.version} is older than this app needs.`
+        : `Multibot's runtime ${runtime.version} is newer than this app. Update the app.`,
     );
   }
   get runtimeOlder() {
@@ -151,7 +151,7 @@ export class Connection {
     socket.on("close", () => {
       this.closed = true;
       for (const waiter of this.pending.values())
-        waiter.reject(new Error("Multibots' runtime stopped."));
+        waiter.reject(new Error("Multibot's runtime stopped."));
       this.pending.clear();
       for (const closer of this.closers) closer();
     });
@@ -172,7 +172,7 @@ export class Connection {
     const hello = await new Promise<Hello>((resolve, reject) => {
       const timer = setTimeout(() => {
         socket.destroy();
-        reject(new Error("Multibots' runtime did not answer."));
+        reject(new Error("Multibot's runtime did not answer."));
       }, timeoutMs);
       const fail = (error: Error) => {
         clearTimeout(timer);
@@ -180,7 +180,7 @@ export class Connection {
       };
       socket.once("error", fail);
       socket.once("close", () =>
-        fail(new Error("Multibots' runtime closed the connection.")),
+        fail(new Error("Multibot's runtime closed the connection.")),
       );
       socket.once("connect", () =>
         send(socket, { challenge: ours, client, protocol }),
@@ -195,7 +195,7 @@ export class Connection {
           socket.destroy();
           return reject(
             new Error(
-              `Something other than Multibots' runtime answered at ${socketPath(home)}.`,
+              `Something other than Multibot's runtime answered at ${socketPath(home)}.`,
             ),
           );
         }
@@ -219,7 +219,7 @@ export class Connection {
 
   call<M extends Method>(method: M, ...args: Args<M>): Promise<Result<M>> {
     if (this.closed)
-      return Promise.reject(new Error("Multibots' runtime stopped."));
+      return Promise.reject(new Error("Multibot's runtime stopped."));
     const id = ++this.next;
     return new Promise((resolve, reject) => {
       this.pending.set(id, {

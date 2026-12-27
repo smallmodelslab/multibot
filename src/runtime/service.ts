@@ -170,7 +170,7 @@ const linux = {
     await write(
       linux.unit(),
       `[Unit]
-Description=Multibots runtime
+Description=Multibot runtime
 
 [Service]
 ExecStart=${quote(command())} run
@@ -286,7 +286,7 @@ const system =
 export const up = async () => {
   if (!existsSync(command()))
     throw new Error(
-      `Multibots' runtime isn't installed at ${command()}. Install it first.`,
+      `Multibot's runtime isn't installed at ${command()}. Install it first.`,
     );
   await system.up();
 };

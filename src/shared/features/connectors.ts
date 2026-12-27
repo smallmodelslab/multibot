@@ -1,13 +1,13 @@
 // Connectors: the apps the user's bot reaches directly, each an MCP server and
 // how it signs in (src/runtime/features/connectors.ts). First-party ones are in
-// Multibots' own catalog; the user adds others by their address or command.
+// Multibot's own catalog; the user adds others by their address or command.
 // They are the user's, so every thread and every server has them.
 
 export type Connector = {
   // Its name in the code threads write: small letters and digits.
   id: string;
   name: string;
-  // Whether it is one of Multibots' own catalog, listed before it is added.
+  // Whether it is one of Multibot's own catalog, listed before it is added.
   catalog: boolean;
   // What it is, for one the user added: its address or command.
   address: string | null;

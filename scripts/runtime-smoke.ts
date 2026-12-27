@@ -200,7 +200,7 @@ try {
     const log = join(logFolder(), "runtime.log");
     await until("the task's log to say it ran", async () =>
       (await readFile(log, "utf8")).includes(
-        `Multibots' runtime ${first} is running.`,
+        `Multibot's runtime ${first} is running.`,
       ),
     );
     await started.call("quit").catch(() => {});

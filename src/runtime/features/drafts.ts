@@ -390,7 +390,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
               : "sent"
             : outcome
               ? `not sent: ${outcome === "replaced" ? "written again" : "you discarded it"}`
-              : "waiting for you to send it in Multibots on your computer";
+              : "waiting for you to send it in Multibot on your computer";
         return [
           `${app}${to.length ? ` to ${to.join(", ")}` : ""}${subject ? `, “${subject}”` : ""}, ${state}${files.length ? `, with ${files.map(({ name }) => name).join(", ")}` : ""}:`,
           ...(error && !outcome ? [error] : []),

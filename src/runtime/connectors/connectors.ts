@@ -150,7 +150,7 @@ export class Connectors {
     if (!own && !entry) throw new Error("That connector is gone.");
     if (!own && entry?.on && entry.on.id !== host.id)
       throw new Error(
-        `Connect ${name} in Multibots on ${entry.on.name}, which runs it.`,
+        `Connect ${name} in Multibot on ${entry.on.name}, which runs it.`,
       );
     const secret = await readSecret(host, id);
     return this.start(id, name, {
@@ -338,7 +338,7 @@ export class Connectors {
       if (headers?.some(([name]) => name.toLowerCase() === "authorization"))
         throw new Error(`${name} refused the key in its headers.`);
       const begun = await beginSignIn({
-        client: "Multibots",
+        client: "Multibot",
         document: true,
         done: {
           failed: `${name} isn't connected`,
@@ -381,13 +381,13 @@ export class Connectors {
             error instanceof SignInNeeded
               ? `${name} didn't take the sign-in.`
               : messageOf(error);
-          begun.end(false, mine() ? why : "Go back to Multibots to try again.");
+          begun.end(false, mine() ? why : "Go back to Multibot to try again.");
           if (mine()) this.problems.set(id, why);
           over();
         });
       return { server: host.id, url: begun.url };
     } catch (error) {
-      attempt.begun?.end(false, "Go back to Multibots to try again.");
+      attempt.begun?.end(false, "Go back to Multibot to try again.");
       over();
       throw error;
     }
@@ -403,7 +403,7 @@ export class Connectors {
     const attempt = this.signingIn.get(id);
     if (!attempt) return;
     this.signingIn.delete(id);
-    attempt.begun?.end(false, "Go back to Multibots to try again.");
+    attempt.begun?.end(false, "Go back to Multibot to try again.");
     attempt.stop.abort(new Error("Stopped."));
     this.host.changed();
   }
