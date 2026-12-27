@@ -3,7 +3,11 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, RecvTimeoutError},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -140,7 +144,8 @@ impl Session {
     pub fn offer(fps: u32, tell: UnboundedSender<Told>) -> Result<(Self, String)> {
         let frame = Slot::default();
         let (frames, coming) = mpsc::sync_channel(BEHIND);
-        let mut dropped = false;
+        let dropped = Arc::new(AtomicBool::new(false));
+        let last_dropped = dropped.clone();
         let telling = tell.clone();
         let (peer, offer) = Peer::offer(Carries::Screen, move |event| {
             let told = match event {
@@ -151,8 +156,9 @@ impl Session {
                     Err(_) => return,
                 },
                 Event::Frame { frame, whole } => {
-                    let whole = whole && !dropped;
-                    dropped = frames.try_send((frame, whole)).is_err();
+                    let whole = whole && !dropped.load(Ordering::Relaxed);
+                    let full = frames.try_send((frame, whole)).is_err();
+                    dropped.store(full, Ordering::Relaxed);
                     return;
                 }
                 Event::Connected | Event::Sound { .. } => return,
@@ -163,7 +169,7 @@ impl Session {
         let slot = frame.clone();
         thread::Builder::new()
             .name("multibot video".into())
-            .spawn(move || decode(coming, line, slot, tell))?;
+            .spawn(move || decode(&coming, &last_dropped, &line, &slot, &tell))?;
         let session = Self {
             peer,
             frame,
@@ -286,31 +292,43 @@ const AGAIN: Duration = Duration::from_millis(500);
 /// frame; after one that got lost, it shows none until one that stands on its
 /// own.
 fn decode(
-    coming: mpsc::Receiver<(Arc<[u8]>, bool)>,
-    line: Line,
-    slot: Slot,
-    tell: UnboundedSender<Told>,
+    coming: &mpsc::Receiver<(Arc<[u8]>, bool)>,
+    last_dropped: &AtomicBool,
+    line: &Line,
+    slot: &Slot,
+    tell: &UnboundedSender<Told>,
 ) {
     let Ok(mut decoder) = Decoder::new() else {
         return;
     };
     let mut broken = true;
     let mut asked: Option<Instant> = None;
-    let mut next = coming.recv().ok();
-    while let Some((frame, whole)) = next.take() {
-        broken |= !whole;
-        if broken && !stands_alone(&frame) {
-            if asked.is_none_or(|asked| asked.elapsed() > AGAIN) {
+    let mut ready = None;
+    loop {
+        let next = ready.take().map_or_else(|| coming.recv_timeout(AGAIN), Ok);
+        let frame = match next {
+            Ok((frame, whole)) => {
+                broken |= !whole;
+                Some(frame)
+            }
+            // A still screen sends none after one that was dropped.
+            Err(RecvTimeoutError::Timeout) => {
+                broken |= last_dropped.load(Ordering::Relaxed);
+                None
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let Some(frame) = frame.filter(|frame| !broken || stands_alone(frame)) else {
+            if broken && asked.is_none_or(|asked| asked.elapsed() >= AGAIN) {
                 line.keyframe();
                 asked = Some(Instant::now());
             }
-            next = coming.recv().ok();
             continue;
-        }
+        };
         let decoded = decoder.decode(&frame);
         broken = decoded.is_err();
-        next = coming.try_recv().ok();
-        if next.is_some() {
+        ready = coming.try_recv().ok();
+        if ready.is_some() {
             continue;
         }
         if let Ok(Some(decoded)) = decoded
@@ -320,7 +338,6 @@ fn decode(
         {
             return;
         }
-        next = coming.recv().ok();
     }
 }
 

@@ -399,21 +399,20 @@ const all = (host: FeatureHost) =>
     const watches = routines.flatMap((routine) =>
       watchesOf(routine).map((trigger) => ({
         key: keyOf(routine.id, trigger.spec),
+        mine: () => host.minds(threadId, routine),
         on: routine.enabled,
         routineId: routine.id,
         spec: trigger.spec,
       })),
     );
-    return watches.length && host.minds(threadId)
-      ? [{ threadId, watches }]
-      : [];
+    return watches.some(({ mine }) => mine()) ? [{ threadId, watches }] : [];
   });
 type One = ReturnType<typeof all>[number]["watches"][number];
 
 export const nextLook = (host: FeatureHost, now: number) => {
   const next = all(host).flatMap(({ watches }) =>
-    watches.flatMap(({ key, on, spec }) => {
-      if (!on) return [];
+    watches.flatMap(({ key, mine, on, spec }) => {
+      if (!on || !mine()) return [];
       const { every, last } = beatOf(key, spec, now);
       return [last + every];
     }),
@@ -449,7 +448,7 @@ export const lookAround = async (host: FeatureHost) => {
         );
       await every(
         watches.map(async (one) => {
-          if (!one.on) return;
+          if (!one.on || !one.mine()) return;
           const { last } = beatOf(one.key, one.spec, now);
           const before = beats.get(one.key);
           beats.set(one.key, last);
@@ -476,7 +475,7 @@ const every = async (looks: Promise<unknown>[]) => {
 const lookAt = async (
   host: FeatureHost,
   threadId: string,
-  { key, routineId, spec }: One,
+  { key, mine, routineId, spec }: One,
   seen: Seen,
   stopping: AbortSignal,
 ) => {
@@ -499,7 +498,7 @@ const lookAt = async (
   const tell = async ({ telling, ...next }: Seen) => {
     if (!telling) return;
     await host.fire(telling);
-    if (host.minds(threadId)) await keep(next);
+    if (mine()) await keep(next);
   };
   if (seen.telling) return tell(seen);
   let items: Item[];

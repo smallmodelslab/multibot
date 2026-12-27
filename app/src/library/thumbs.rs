@@ -7,14 +7,13 @@ use image::{Frame, RgbaImage, imageops::FilterType};
 use multibot_client::protocol::Attachment;
 
 use super::formats::read_picture;
-use crate::files::bring;
+use crate::files::{Written, bring, written};
 
 /// The least a side has, for the largest place one is shown in.
 const SIDE: f32 = 128.;
 
-/// By thread, path and size, which a file written again changes.
 #[derive(Default)]
-pub struct Thumbs(HashMap<(SharedString, String, u64), Option<Arc<RenderImage>>>);
+pub struct Thumbs(HashMap<Written, Option<Arc<RenderImage>>>);
 
 struct Handle(Entity<Thumbs>);
 impl Global for Handle {}
@@ -63,7 +62,7 @@ pub fn thumbnail(
     file: &Attachment,
     cx: &mut App,
 ) -> Option<Arc<RenderImage>> {
-    let key = (thread.clone(), file.path.clone(), file.size);
+    let key = written(thread, &file.path, cx);
     let thumbs = thumbs(cx);
     if let Some(known) = thumbs.read(cx).0.get(&key) {
         return known.clone();

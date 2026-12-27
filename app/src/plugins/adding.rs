@@ -60,7 +60,7 @@ impl EventEmitter<Closed> for Adding {}
 fn runs_on(cx: &App) -> Option<Host> {
     let servers: Vec<_> = hosts(cx)
         .into_iter()
-        .filter(|host| host.server && host.online && host.can("connectors"))
+        .filter(|host| host.serves && host.online && host.can("connectors"))
         .collect();
     let own = servers.iter().find(|host| host.this);
     own.or_else(|| servers.iter().find(|host| !host.cloud))

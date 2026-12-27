@@ -77,12 +77,14 @@ const maxShown = 1000;
 const shown = (text: string) =>
   text.length > maxShown ? `${text.slice(0, maxShown - 1)}…` : text;
 
-// The bots this server writes, each with its hook, made the first time;
-// and how a wake reaches one of them: in its inbox, from the account it
-// came from, by an id the wake gives, settling once every server has it.
+// The bots this server writes, each with its hook, made the first time; the
+// hooks it listens to, which are also those of the threads that were bots of
+// their own, as the relay may still hold wakes for them; and how a wake reaches
+// one: in its inbox, from the account it came from, by an id the wake gives,
+// settling once every server has it.
 export type RosterSource = {
   roster: (account: string) => Promise<RosterBot[]>;
-  hook: (botId: string) => SavedWebhook | null;
+  hooks: () => Map<string, SavedWebhook>;
   wake: (
     botId: string,
     wakeId: string,
@@ -674,7 +676,7 @@ export class Multiwork {
       ? (await this.source.roster(saved.user)).slice(0, maxBots)
       : [];
     if (this.saved !== saved || this.unlinking) return;
-    this.hooks.listen(new Map(bots.map((bot) => [bot.id, bot.hook])));
+    this.hooks.listen(this.source?.hooks() ?? new Map());
     const published = await this.tool(
       saved,
       "publish_roster",
@@ -736,7 +738,7 @@ export class Multiwork {
   ) {
     const saved = this.saved;
     const source = this.source;
-    const hook = source?.hook(botId);
+    const hook = source?.hooks().get(botId);
     if (!saved || !source || hook?.listen !== listen) return;
     const id = signedWake(hook.secret!, headers, body);
     let wake: Envelope | null = null;

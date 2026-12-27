@@ -57,10 +57,10 @@ pub fn read(package: &Package, book: &mut Book) -> Result<(), Unreadable> {
         if relation.kind == "worksheet" {
             book.start(&name);
             let bytes = package.all_bytes(&relation.target)?;
-            let mut row = 0;
+            let mut place = (0, 0);
             for (kind, record) in Records(Bytes(&bytes)) {
                 // One too short to be read is passed over.
-                cell(kind, record, &mut row, &strings, &formats, book);
+                cell(kind, record, &mut place, &strings, &formats, book);
             }
         }
     }
@@ -94,13 +94,13 @@ fn formats(bytes: &[u8], is_1904: bool) -> Formats {
 fn cell(
     kind: u32,
     mut record: Bytes,
-    row: &mut usize,
+    (row, next): &mut (usize, usize),
     strings: &[SharedString],
     formats: &Formats,
     book: &mut Book,
 ) -> Option<()> {
     match kind {
-        0 => *row = record.long()?,
+        0 => (*row, *next) = (record.long()?, 0),
         60 => {
             let (from, to) = (record.long()?, record.long()?);
             let width = record.u32()? as f32 / 256.;
@@ -118,8 +118,13 @@ fn cell(
                 right.checked_sub(left)?.saturating_add(1),
             );
         }
-        2..=11 | 62 => {
-            let column = record.long()?;
+        1..=18 | 62 => {
+            // A short one doesn't say its column, which is the next.
+            let (kind, column) = match kind {
+                12..=18 => (kind - 11, *next),
+                _ => (kind, record.long()?),
+            };
+            *next = column + 1;
             let style = (record.u32()? & 0xff_ffff) as usize;
             let number = match kind {
                 2 => Some(small(record.u32()?)),
@@ -127,6 +132,7 @@ fn cell(
                 _ => None,
             };
             let shown = match kind {
+                1 => return Some(()),
                 3 | 11 => error(record.u8()?).into(),
                 4 | 10 => truth(record.u8()? != 0).into(),
                 7 => formats.words(style, strings.get(record.long()?)?),

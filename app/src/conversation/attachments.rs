@@ -102,7 +102,7 @@ impl Conversation {
         let copy = if is_pending(message) {
             Copy::Here(std::path::Path::new(&file.path).into())
         } else if file.kind.starts_with("image/") {
-            files::copy(&self.talk.id, &file.path, file.size, cx)
+            files::copy(&self.talk.id, &file.path, cx)
         } else {
             Copy::Coming
         };
@@ -132,7 +132,9 @@ impl Conversation {
                 .on_click(open);
             let frame = match copy {
                 Copy::Here(path) => frame.child(
+                    // Pictures that move do so only with an id.
                     img(path)
+                        .id("frames")
                         .size_full()
                         .rounded(px(12.))
                         .object_fit(ObjectFit::Cover),

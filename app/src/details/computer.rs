@@ -43,7 +43,7 @@ pub fn computer(talk: &Talk, cx: &App) -> Option<AnyElement> {
         )
     });
     // A server opens its own copy of the thread's folder.
-    let folder = state.hosts.first().is_some_and(|host| host.server);
+    let folder = state.hosts.first().is_some_and(|host| host.serves);
     let folder = folder.then(|| {
         let thread = talk.id.clone();
         row(strong("Folder")).icon(icon(IconName::Folder)).child(

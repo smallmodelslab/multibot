@@ -594,7 +594,7 @@ export const serve = async (again: string[]) => {
       protocol,
       running: threads?.running() ?? 0,
       screen: computer?.screen() ?? null,
-      server: serving,
+      serves: serving,
       cloudAddress: peers.cloudAddress(),
       voice:
         calls?.kind === "own"
@@ -880,7 +880,7 @@ export const serve = async (again: string[]) => {
     serving = true;
     made.start();
     multiwork.serve({
-      hook: (threadId) => made.hook(threadId),
+      hooks: () => made.hooks(),
       roster: (account) => made.roster(account),
       wake: (threadId, wakeId, account, text) =>
         made.wakeFromMultiwork(threadId, wakeId, account, text),

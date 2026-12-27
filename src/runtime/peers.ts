@@ -205,10 +205,15 @@ export class Peers {
   }
 
   // Turns the user's cloud on; every computer that holds the pairing code
-  // reaches it then.
+  // reaches it then. It makes the user's bot when no server has it.
   async turnOnCloud(invite: string, key: string, timeZone: string) {
+    const all = [
+      this.options.self(),
+      ...this.reached().map(({ info }) => info),
+    ];
+    const alone = !all.some(({ server, serves }) => serves || server);
     const answer = await fetch(`${relay}/cloud`, {
-      body: JSON.stringify({ code: this.code, invite, key, timeZone }),
+      body: JSON.stringify({ alone, code: this.code, invite, key, timeZone }),
       headers: { "content-type": "application/json" },
       method: "POST",
       signal: AbortSignal.timeout(60_000),
@@ -396,19 +401,17 @@ export class Peers {
     return [...new Map([...this.through, ...this.peers]).values()];
   }
 
-  // The other servers online, those of another release aside, which say things
+  // The other servers online, those of another protocol aside, which say things
   // another way.
   servers() {
     return this.reached()
-      .filter(({ info }) => info.server && info.protocol === protocol)
+      .filter(({ info }) => info.serves && info.protocol === protocol)
       .map(({ info }) => info);
   }
 
-  // Whether one of an earlier release is.
+  // Whether one of a protocol before 8 is.
   earlier() {
-    return this.reached().some(
-      ({ info }) => info.server && !(info.protocol >= protocol),
-    );
+    return this.reached().some(({ info }) => info.server);
   }
 
   private async discover() {

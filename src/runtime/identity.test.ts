@@ -33,17 +33,28 @@ test("the bots of before are one bot's threads, the same on every server", async
       JSON.stringify([{ at: 1, id: "m", kind: "rule", text: "Go by train." }]),
     );
     await mkdir(join(dir, "shared"), { recursive: true });
-    // Moved from there to Ada's own.
+    // Moved from there to Ada's own, by a clock that was ahead.
     await writeFile(
       join(dir, "shared", "memory.json"),
-      JSON.stringify([{ at: 1, gone: true, id: "m" }]),
+      JSON.stringify([{ at: 2, gone: true, id: "m" }]),
     );
   }
-  // Two was off when the user picked their primary bot.
-  await writeFile(
-    join(dirs[0]!, "shared", "primary.json"),
-    JSON.stringify({ botId: "bob" }),
-  );
+  // Two was off when the user picked another primary bot.
+  for (const [dir, botId, at] of [
+    [dirs[0]!, "bob", 2],
+    [dirs[1]!, "ada", 1],
+  ] as const) {
+    await writeFile(
+      join(dir, "shared", "primary.json"),
+      JSON.stringify({ botId }),
+    );
+    await writeFile(
+      join(dir, "shared", ".versions.json"),
+      JSON.stringify({
+        "primary.json": { mtime: at, size: 1, v: [at, "one"] },
+      }),
+    );
+  }
   let online = false;
   for (const [at, hostId] of ["one", "two"].entries())
     all.set(
@@ -83,7 +94,7 @@ test("the bots of before are one bot's threads, the same on every server", async
       assert.ok(tries < 199, "What Ada remembered is lost.");
       await new Promise((done) => setTimeout(done, 10));
     }
-    // The one they had as their primary bot keeps its name and instructions.
+    // The one they picked last keeps its name and instructions.
     const { bot, threads } = await listed(one);
     assert.deepEqual(
       [bot.main, bot.name, bot.instructions, bot.accessories.hat],

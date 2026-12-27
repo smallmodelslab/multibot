@@ -4,14 +4,16 @@
 use std::{
     collections::{HashMap, HashSet},
     fs,
-    io::Write as _,
+    io::{ErrorKind, Write as _},
     path::{Component, Path, PathBuf},
     sync::Arc,
 };
 
 use anyhow::{Context as _, Result, bail};
 use base64::{Engine as _, prelude::BASE64_STANDARD};
-use gpui::{App, AppContext as _, Entity, Global, PathPromptOptions, SharedString, Task};
+use gpui::{
+    App, AppContext as _, Entity, Global, ImageSource, PathPromptOptions, SharedString, Task,
+};
 use multibot_client::{connect::data_folder, protocol::feature_command};
 use serde::Deserialize;
 use serde_json::json;
@@ -25,10 +27,22 @@ pub enum Copy {
     Failed,
 }
 
-/// Those asked for while the app is open, by thread, path and size, which a
-/// file written again changes.
+/// A file as it was last written: its thread, path and when.
+pub type Written = (SharedString, String, u64);
+
+pub fn written(thread: &SharedString, path: &str, cx: &mut App) -> Written {
+    let detail = store::thread(thread, cx);
+    let file = detail
+        .iter()
+        .flat_map(|detail| &detail.files)
+        .find(|file| file.path == path);
+    let at = file.map_or(0, |file| file.modified_at.to_bits());
+    (thread.clone(), path.to_owned(), at)
+}
+
+/// Those asked for while the app is open.
 #[derive(Default)]
-pub struct Copies(HashMap<(SharedString, String, u64), Copy>);
+pub struct Copies(HashMap<Written, Copy>);
 
 struct Handle(Entity<Copies>);
 impl Global for Handle {}
@@ -98,7 +112,7 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
         // It may be on its way more than once, as when it is shown and opened.
         let partial = to.with_extension(format!("{}.part", uuid::Uuid::new_v4()));
         let mut file = fs::File::create(&partial)?;
-        let mut at = 0;
+        let (mut at, mut size) = (0, None);
         loop {
             #[derive(Deserialize)]
             struct Part {
@@ -119,11 +133,12 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
             let came;
             (file, came) = written.await?;
             at += came;
-            if at >= part.size {
-                break;
+            let size = *size.get_or_insert(part.size);
+            if part.size != size || at > size || came == 0 && at < size {
+                bail!("{path} changed while it was read. Try again.");
             }
-            if came == 0 {
-                bail!("{path} was cut short.");
+            if at == size {
+                break;
             }
         }
         drop(file);
@@ -133,8 +148,8 @@ pub fn bring(thread: &SharedString, path: &str, cx: &App) -> Task<Result<PathBuf
 }
 
 /// A file to show, brought here the first time it is asked for.
-pub fn copy(thread: &SharedString, path: &str, size: u64, cx: &mut App) -> Copy {
-    let key = (thread.clone(), path.to_owned(), size);
+pub fn copy(thread: &SharedString, path: &str, cx: &mut App) -> Copy {
+    let key = written(thread, path, cx);
     let copies = copies(cx);
     if let Some(copy) = copies.read(cx).0.get(&key) {
         return copy.clone();
@@ -148,6 +163,10 @@ pub fn copy(thread: &SharedString, path: &str, size: u64, cx: &mut App) -> Copy 
                 Err(_) => Copy::Failed,
             };
             this.update(cx, |copies, cx| {
+                // GPUI keeps a picture by its path alone.
+                if let Copy::Here(path) = &copy {
+                    ImageSource::from(path.clone()).remove_asset(cx);
+                }
                 copies.0.insert(key, copy);
                 cx.notify();
             })
@@ -169,6 +188,27 @@ pub fn open_with_system(thread: &SharedString, path: &str, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// A new file in a folder under a name, or that with a number where there is
+/// one already.
+fn numbered(folder: &Path, name: &str) -> Result<PathBuf> {
+    let (stem, kind) = match name.rfind('.') {
+        Some(dot) if dot > 0 => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let mut to = folder.join(name);
+    let mut number = 1;
+    loop {
+        match fs::File::create_new(&to) {
+            Ok(_) => return Ok(to),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                number += 1;
+                to = folder.join(format!("{stem} ({number}){kind}"));
+            }
+            Err(error) => return Err(error.into()),
+        }
+    }
 }
 
 /// Has the user pick where copies go: one file under a name, several in a
@@ -202,13 +242,17 @@ pub fn save(thread: &SharedString, paths: Vec<String>, cx: &mut App) {
                 Some(asked) => asked.await??,
                 None => None,
             };
+            if folder.is_none() && single.is_none() {
+                return Ok(());
+            }
             for (name, brought) in brought {
+                let from = brought.await?;
                 let to = match (&folder, &single) {
-                    (Some(folder), _) => folder.join(name),
+                    (Some(folder), _) => numbered(folder, &name)?,
                     (_, Some(path)) => path.clone(),
                     _ => return Ok(()),
                 };
-                fs::copy(brought.await?, to)?;
+                fs::copy(from, to)?;
             }
             Ok(())
         }

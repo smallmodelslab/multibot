@@ -11,11 +11,13 @@ export type Identity = Bot & {
   // When its main thread was made, and when it last changed.
   born: number;
   at: number;
-  // Whether that was the bot the user had picked as their primary one.
-  picked: boolean;
+  // When the user picked that as their primary bot, or 0.
+  picked: number;
   // What the bots of servers that had yet to meet went by, by their main
-  // threads, which are threads like any other since.
-  former: { [threadId: string]: Pick<Bot, "instructions" | "name"> };
+  // threads, which are threads like any other since, each with when it changed.
+  former: {
+    [threadId: string]: Pick<Bot, "instructions" | "name"> & { at: number };
+  };
 };
 
 type Main = { createdAt: number; id: string };
@@ -29,7 +31,7 @@ export const newIdentity = ({ createdAt, id }: Main): Identity => ({
   instructions: "",
   main: id,
   name: "Multibot",
-  picked: false,
+  picked: 0,
   voice: defaultVoice,
 });
 
@@ -44,11 +46,11 @@ export type BotBefore = Main & {
 // primary bot, else their oldest. Every server makes the same of the same bots.
 export const identityOf = (
   bots: BotBefore[],
-  primary: string | null,
+  primary: { botId: string | null; at: number },
 ): Identity => {
   const [bot] = bots.toSorted(
     (a, b) =>
-      Number(b.id === primary) - Number(a.id === primary) ||
+      Number(b.id === primary.botId) - Number(a.id === primary.botId) ||
       a.createdAt - b.createdAt ||
       a.id.localeCompare(b.id),
   ) as [BotBefore];
@@ -60,28 +62,27 @@ export const identityOf = (
     hue: bot.hue,
     instructions: bot.instructions,
     name: bot.name,
-    picked: bot.id === primary,
+    picked: bot.id === primary.botId ? primary.at : 0,
     voice: { ...defaultVoice, ...bot.voice },
   };
 };
 
 // What two servers' make together: the newer, or of two that had yet to meet,
-// the one the user picked, else the one with the older main thread.
+// the one the user picked last, else the one with the older main thread.
 export const mergeIdentities = (a: Identity, b: Identity): Identity => {
   const apart = a.main !== b.main;
   const older = a.born < b.born || (a.born === b.born && a.main < b.main);
   const [kept, other] = (
-    !apart ? a.at > b.at : a.picked === b.picked ? older : a.picked
+    !apart ? a.at > b.at : a.picked === b.picked ? older : a.picked > b.picked
   )
     ? [a, b]
     : [b, a];
-  const { instructions, main, name } = other;
-  return {
-    ...kept,
-    former: {
-      ...other.former,
-      ...kept.former,
-      ...(apart && { [main]: { instructions, name } }),
-    },
-  };
+  const { at, instructions, main, name } = other;
+  const former = { ...kept.former };
+  for (const [id, entry] of Object.entries({
+    ...other.former,
+    ...(apart && { [main]: { at, instructions, name } }),
+  }))
+    if (!(former[id] && former[id].at >= entry.at)) former[id] = entry;
+  return { ...kept, former };
 };

@@ -40,7 +40,7 @@ fn about(host: &Host) -> String {
     } else {
         host.os.as_str()
     };
-    match (&host.model, host.server) {
+    match (&host.model, host.serves) {
         (_, false) => place.to_owned(),
         (Some(model), true) => format!("{place}, a server on {model}"),
         (None, true) => format!("{place}, a server with no model set up"),
@@ -248,7 +248,7 @@ impl Render for Computers {
         let Some(state) = store::state(cx) else {
             return div().into_any_element();
         };
-        let server = state.hosts[0].server;
+        let server = state.hosts[0].serves;
         let code = self.code_row(&state, window, cx);
         let turn = cx.listener(|this, on: &bool, window, cx| this.serve(*on, window, cx));
         let tailscale = match state.tailscale.as_str() {
@@ -263,7 +263,7 @@ impl Render for Computers {
                         row(stands(host.name.clone(), about(host), None, cx)).icon(icon(
                             if host.cloud {
                                 IconName::Cloud
-                            } else if host.server {
+                            } else if host.serves {
                                 IconName::Server
                             } else {
                                 IconName::Monitor

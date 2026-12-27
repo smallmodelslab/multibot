@@ -373,7 +373,7 @@ impl Details {
             return None;
         }
         let mut options = vec![(None, SharedString::from("Automatic"))];
-        options.extend(state.hosts.iter().filter(|host| host.server).map(|host| {
+        options.extend(state.hosts.iter().filter(|host| host.serves).map(|host| {
             let on = RunsOn {
                 id: host.id.clone(),
                 name: host.name.clone(),

@@ -19,7 +19,7 @@ use multibot_client::protocol::{
 };
 use serde_json::{Value, json};
 
-use crate::{store, time::now, toast};
+use crate::{nav, store, talk, time::now, toast};
 
 /// A file crosses in parts of at most this many bytes.
 const PART: usize = 4 * 1024 * 1024;
@@ -268,15 +268,21 @@ async fn drain(thread: SharedString, cx: &mut AsyncApp) {
                     queue.remove(0);
                 }
                 sending.arrived.remove(&pending.id);
-                if sent.is_err() {
-                    sending
-                        .unsent
-                        .entry(thread.clone())
-                        .or_default()
-                        .push(outgoing);
-                }
                 cx.notify();
             });
+            if sent.is_err() {
+                // One that never started is nowhere to be opened, so its
+                // message goes to the one the user can start now.
+                let back = if starts && talk::talk(&thread, cx).is_none() {
+                    nav::starting(thread.clone(), cx)
+                } else {
+                    thread.clone()
+                };
+                sending(cx).update(cx, |sending, cx| {
+                    sending.unsent.entry(back).or_default().push(outgoing);
+                    cx.notify();
+                });
+            }
             match sent {
                 // The conversation, read again as it changes, has it from here
                 // on.

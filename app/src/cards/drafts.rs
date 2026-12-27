@@ -315,8 +315,6 @@ pub(super) struct Outgoing {
     typed: Typed,
     /// Whether Cc and Bcc show.
     copies: bool,
-    /// Its files are read before it goes to its server.
-    reading: bool,
     _typing: Vec<Subscription>,
 }
 
@@ -371,15 +369,7 @@ impl CardView<Outgoing> {
         (empty && self.data.can("body")).then(|| "Write the message first.".into())
     }
 
-    /// Whether it is on its way, as it was when the user answered.
-    fn answering(&self) -> bool {
-        self.deciding.is_some() || self.look.reading
-    }
-
     fn answer(&mut self, choice: &'static str, cx: &mut Context<Self>) {
-        if self.answering() {
-            return;
-        }
         let (typed, came) = (&self.look.typed, &self.data);
         let mut edit = json!({
             "to": addresses(&typed.to, &came.to),
@@ -394,10 +384,8 @@ impl CardView<Outgoing> {
         } else {
             Vec::new()
         };
-        self.look.reading = true;
-        cx.notify();
         let read = cx.background_spawn(async move {
-            added
+            let added = added
                 .into_iter()
                 .map(|file| {
                     let data = match &file.from {
@@ -410,24 +398,11 @@ impl CardView<Outgoing> {
                         "data": BASE64_STANDARD.encode(data),
                     }))
                 })
-                .collect::<anyhow::Result<Vec<Value>>>()
+                .collect::<anyhow::Result<Vec<Value>>>()?;
+            edit["added"] = added.into();
+            Ok(Some(edit))
         });
-        cx.spawn(async move |this, cx| {
-            let added = read.await;
-            this.update(cx, |this, cx| {
-                this.look.reading = false;
-                cx.notify();
-                match added {
-                    Ok(added) => {
-                        edit["added"] = added.into();
-                        this.decide(choice, Some(edit), cx);
-                    }
-                    Err(error) => toast::error(&error, cx),
-                }
-            })
-            .ok();
-        })
-        .detach();
+        self.decide_with(choice, read, cx);
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
@@ -485,7 +460,7 @@ impl CardView<Outgoing> {
                         .h(px(22.))
                         .text_size(px(12.5))
                         .aria_label(name)
-                        .disabled(self.answering()),
+                        .disabled(self.deciding.is_some()),
                 ),
             )
         } else {
@@ -575,7 +550,7 @@ impl CardView<Outgoing> {
                             .size(px(22.))
                             .rounded(px(11.))
                             .tooltip("Remove")
-                            .disabled(self.answering())
+                            .disabled(self.deciding.is_some())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 remove(this, at);
                                 this.keep(cx);
@@ -679,7 +654,6 @@ impl Look for Outgoing {
             subject,
             body,
             typed,
-            reading: false,
             _typing: typing,
         }
     }
@@ -756,7 +730,7 @@ impl Look for Outgoing {
                 .into_any_element();
         }
         let look = &this.look;
-        let deciding = this.answering();
+        let deciding = this.deciding.is_some();
         let lit = [&look.to, &look.cc, &look.bcc, &look.subject]
             .iter()
             .any(|field| field.focus_handle(cx).is_focused(window))

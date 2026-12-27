@@ -87,7 +87,7 @@ pub fn feature_hold(feature: &str, state: &RuntimeState) -> Option<SharedString>
     let mut servers = state
         .hosts
         .iter()
-        .filter(|host| host.online && host.server)
+        .filter(|host| host.online && host.serves)
         .peekable();
     let Some(first) = servers.peek().map(|host| host.name.clone()) else {
         return Some("None of your servers is online.".into());

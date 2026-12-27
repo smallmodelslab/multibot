@@ -465,6 +465,7 @@ async fn own(
             // A speaker that went away never plays it to its end.
             let late = cx.background_executor().timer(length + LATE);
             select(pin!(tape.done()), late).await;
+            tape.load(Vec::new());
             deaf.store(false, Ordering::Relaxed);
             let _ = tell.unbounded_send(Told::BotSpeaking(false));
         }

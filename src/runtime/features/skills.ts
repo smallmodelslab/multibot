@@ -157,31 +157,40 @@ const turn = async (host: FeatureHost, ids: string[], on: boolean) => {
 };
 
 // While the user had several bots, each had skills turned on or off for it
-// alone: one any of them had is on. Once, as the user may turn it off since.
+// alone: one any of them had is on. Once for what each had, by its thread, as
+// the user may turn it off since, but another server may have had it otherwise.
+type Choices = { [skillId: string]: boolean };
 const gather = async (host: FeatureHost) => {
-  const { gathered } = await host.shared.read<{ gathered?: true }>(
+  const threads = await Promise.all(
+    host.threads
+      .list()
+      .map(
+        async ({ id }) =>
+          [id, await host.thread(id).read<Choices>("skills.json", {})] as const,
+      ),
+  );
+  const gathered = await host.shared.read<{ [threadId: string]: Choices }>(
     "skills.json",
     {},
   );
-  if (gathered) return;
-  const choices = await Promise.all(
-    host.threads
-      .list()
-      .map(({ id }) =>
-        host.thread(id).read<{ [skillId: string]: boolean }>("skills.json", {}),
-      ),
+  const fresh = new Set(
+    threads.flatMap(([id, choices]) =>
+      JSON.stringify(choices) === JSON.stringify(gathered[id] ?? {})
+        ? []
+        : Object.keys(choices),
+    ),
   );
-  if (choices.some((each) => Object.keys(each).length)) {
-    const all = await library(host);
-    const had = ({ id, on }: Skill) => choices.some((each) => each[id] ?? on);
-    for (const on of [true, false])
-      await turn(
-        host,
-        all.filter((skill) => had(skill) === on).map(({ id }) => id),
-        on,
-      );
-  }
-  await host.shared.write("skills.json", { gathered: true });
+  if (!fresh.size) return;
+  const all = (await library(host)).filter(({ id }) => fresh.has(id));
+  const had = ({ id, on }: Skill) =>
+    threads.some(([, choices]) => choices[id] ?? on);
+  for (const on of [true, false])
+    await turn(
+      host,
+      all.filter((skill) => had(skill) === on).map(({ id }) => id),
+      on,
+    );
+  await host.shared.write("skills.json", Object.fromEntries(threads));
 };
 
 export const skills = defineFeature<SkillsCommands>({

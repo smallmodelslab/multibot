@@ -400,7 +400,9 @@ pub struct Host {
     #[serde(rename = "self")]
     pub this: bool,
     pub online: bool,
-    pub server: bool,
+    /// Not said by servers of protocols before this one's.
+    #[serde(default)]
+    pub serves: bool,
     pub running: usize,
     /// What its threads run on first; without one they can't answer.
     pub model: Option<String>,

@@ -113,7 +113,7 @@ fn computers_of(state: &RuntimeState, screens: bool) -> Vec<Computer> {
     let mut all: Vec<Computer> = state
         .hosts
         .iter()
-        .filter(|host| host.server && (!screens || (!host.cloud && host.screen.is_some())))
+        .filter(|host| host.serves && (!screens || (!host.cloud && host.screen.is_some())))
         .map(|host| Computer {
             id: host.id.clone(),
             name: host.name.clone(),

@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use super::webhook::{WebhookFields, sender};
 use crate::{
     cards,
-    nav::go,
+    nav::{Words, go},
     routines::{narrowed, schedule},
     settings::parts::switch,
     store::{self, Key},
@@ -110,7 +110,7 @@ fn enable(thread: &SharedString, routine: &str, enabled: bool, cx: &mut App) {
 /// The change is written to the bot, which makes it.
 fn edit(routine: &Routine, cx: &mut App) {
     let words = format!("Edit your routine: {}. ", routine.title);
-    go(cx, |nav| nav.words = Some(words.into()));
+    go(cx, |nav| nav.words = Some(Words::Start(words.into())));
 }
 
 /// Runs one now. It shows as running until its server has begun it, and says
@@ -383,6 +383,8 @@ impl RoutineView {
         let hold = hold(&self.talk, cx);
         let running = testing(&self.runs);
         let on = self.routine.enabled;
+        let fields = self.fields.as_ref();
+        let unsaved = fields.is_some_and(|fields| fields.read(cx).unsaved(cx));
         let why = hold
             .clone()
             .or_else(|| running.then(|| "It is running".into()));
@@ -402,12 +404,14 @@ impl RoutineView {
                 )),
             )
             .child(
-                quiet_button("edit", "Edit").on_click(cx.listener(|this, _, window, cx| {
-                    if let Some(dialog) = this.dialog.take() {
-                        window.close_dialog_by_id(dialog, cx);
-                    }
-                    edit(&this.routine, cx);
-                })),
+                quiet_button("edit", "Edit")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if let Some(dialog) = this.dialog.take() {
+                            window.close_dialog_by_id(dialog, cx);
+                        }
+                        edit(&this.routine, cx);
+                    }))
+                    .held(unsaved.then_some("Save the secret first")),
             )
             .child(
                 main_button("test", "Test")

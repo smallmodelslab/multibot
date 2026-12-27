@@ -141,7 +141,9 @@ export type Host = {
   os: string;
   self: boolean;
   online: boolean;
-  server: boolean;
+  // Whether it is a server. Those of protocols before 8 say so as `server`, and
+  // count none that doesn't as one: they can't share threads with this one.
+  serves: boolean;
   // How many threads it holds now, running or in a voice chat: a thread's
   // next run goes to the server holding the fewest.
   running: number;
@@ -365,7 +367,7 @@ export const furtherDraft = (
 export const draftHolds = (
   { hostId }: Pick<Draft, "hostId">,
   { server }: Pick<Thread, "server">,
-  hosts: Pick<Host, "id" | "name" | "online" | "server">[],
+  hosts: Pick<Host, "id" | "name" | "online" | "serves">[],
 ): { decline: string | null; send: string | null } => {
   if (!hosts.some(({ id }) => id === server)) {
     const held = "The computer running this thread can't be reached.";
@@ -378,7 +380,7 @@ export const draftHolds = (
       ? "The Mac that sends it isn't online."
       : !mac.online
         ? `${mac.name} sends it, and isn't online.`
-        : !mac.server
+        : !mac.serves
           ? `${mac.name} sends it. Turn on server mode there.`
           : null,
   };
@@ -496,6 +498,8 @@ export type Routine = {
   triggers?: Trigger[];
   enabled: boolean;
   nextRunAt: number | null;
+  // When it was set; none for one from before protocol 8.
+  madeAt?: number;
 };
 
 export type ThreadFile = { path: string; size: number; modifiedAt: number };

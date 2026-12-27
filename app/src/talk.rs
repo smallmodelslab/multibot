@@ -180,7 +180,7 @@ impl Talk {
                 && !state
                     .hosts
                     .iter()
-                    .any(|each| each.server && each.model.is_some());
+                    .any(|each| each.serves && each.model.is_some());
         (host.model.is_none() && stays).then_some(host)
     }
 }

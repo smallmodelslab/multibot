@@ -7,7 +7,7 @@ use serde_json::json;
 use url::Url;
 
 use crate::{
-    nav::{go, open_thread},
+    nav::{Words, go, open_thread},
     store, talk,
     toast::{self, main_window},
 };
@@ -91,7 +91,7 @@ fn deliver(cx: &mut App) {
         return;
     }
     let words = SharedString::from(words.to_owned());
-    go(cx, |nav| nav.words = Some(words));
+    go(cx, |nav| nav.words = Some(Words::Message(words)));
 }
 
 /// Opens an address in the browser, or an email's in the mail app, and nothing

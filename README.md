@@ -254,9 +254,10 @@ detail:
   OAuth with PKCE, which Multiwork's desktop or Multibot's settings start and
   the user allows in their browser; it is linked once Multiwork has taken its
   bot, and names the account. While linked it publishes the bot every 100
-  seconds, with a hook at the relay for each thread and a Standard Webhooks
-  secret, kept with the thread so every server that writes it publishes the
-  same, and withdraws them when unlinked. Multiwork wakes the main thread with a
+  seconds, with a hook at the relay and a Standard Webhooks secret, kept with the
+  main thread so every server that writes it publishes the same, and withdraws
+  them when unlinked. Threads that were bots of their own keep their hooks, for
+  what the relay still holds for them. Multiwork wakes the main thread with a
   signed request to its hook, about an email the bot is asked about, mail it
   watches, a pipeline's step, a question answered or the coding agents it
   started in Multifactory having stopped; the runtime checks the signature again

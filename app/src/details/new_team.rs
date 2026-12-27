@@ -44,6 +44,8 @@ const STEPS: [Step; 4] = [Step::Name, Step::Look, Step::Purpose, Step::Hosting];
 
 struct NewTeam {
     step: Step,
+    /// The user got past the name, so there is more to lose than that.
+    named: bool,
     name: Entity<InputState>,
     purpose: Entity<TextareaState>,
     invite: Entity<InputState>,
@@ -119,6 +121,7 @@ impl NewTeam {
         writing.push(cx.subscribe(&purpose, |this, _, event, cx| changed(this, event, cx)));
         Self {
             step: Step::Name,
+            named: false,
             name,
             purpose,
             invite,
@@ -138,9 +141,8 @@ impl NewTeam {
     /// Whether there is something in it to lose.
     fn begun(&self, cx: &App) -> bool {
         match self.step {
-            Step::Name => !Self::says(&self.name, cx).is_empty(),
             Step::Made => false,
-            _ => true,
+            _ => self.named || !Self::says(&self.name, cx).is_empty(),
         }
     }
 
@@ -161,6 +163,7 @@ impl NewTeam {
 
     fn to(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
         self.step = step;
+        self.named = true;
         self.doing.problem = None;
         let field = match step {
             Step::Name => self.name.read(cx).focus_handle(cx),

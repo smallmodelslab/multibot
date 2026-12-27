@@ -25,8 +25,9 @@ type Memory = {
   by?: string;
 };
 // What `memory.json` holds. One forgotten leaves only that it was, so that
-// another server's older copy doesn't bring it back.
-type Kept = Memory | { id: string; at: number; gone: true };
+// another server's older copy doesn't bring it back, and the thread it was
+// forgotten in, which none has from while the user had several bots.
+type Kept = Memory | { id: string; at: number; gone: true; by?: string };
 
 const file = "memory.json";
 
@@ -44,9 +45,9 @@ const inThread = (memory: Memory, title: string | null): Memory =>
     : memory;
 
 // What each bot of the user's remembered alone, kept with its thread since they
-// are one, joins what all threads share, in place of what is older there: a bot
-// that moved what it knew of the user to its own forgot it there just before.
-// Every server finds the same.
+// are one, joins what all threads share, in place of what is older there, or
+// was forgotten there by those bots: what one moved to its own. Every server
+// finds the same.
 const gather = async (host: FeatureHost) => {
   const main = host.threads.main();
   const own: Memory[] = [];
@@ -62,7 +63,7 @@ const gather = async (host: FeatureHost) => {
     const there = new Map(all.map((entry) => [entry.id, entry]));
     return own.filter(({ at, id }) => {
       const had = there.get(id);
-      return !had || had.at < at || (had.at === at && "gone" in had);
+      return !had || had.at < at || ("gone" in had && !had.by);
     });
   };
   if (lacking(await host.shared.read<Kept[]>(file, [])).length)
@@ -77,6 +78,7 @@ const gather = async (host: FeatureHost) => {
 // and others forgotten.
 const changed = (
   kept: Kept[],
+  by: string,
   saved: Omit<Memory, "at">[],
   forgotten: string[],
 ): Kept[] => {
@@ -85,9 +87,9 @@ const changed = (
   const after = (id: string) =>
     Math.max(Date.now(), (byId.get(id)?.at ?? 0) + 1);
   for (const id of forgotten)
-    if (byId.has(id)) byId.set(id, { at: after(id), gone: true, id });
+    if (byId.has(id)) byId.set(id, { at: after(id), by, gone: true, id });
   for (const memory of saved)
-    byId.set(memory.id, { ...memory, at: after(memory.id) });
+    byId.set(memory.id, { ...memory, at: after(memory.id), by });
   return [...byId.values()];
 };
 
@@ -98,11 +100,7 @@ const change = (
   forgotten: string[] = [],
 ) =>
   host.shared.update<Kept[]>(file, [], (all) =>
-    changed(
-      all,
-      saved.map((memory) => ({ ...memory, by: threadId })),
-      forgotten,
-    ),
+    changed(all, threadId, saved, forgotten),
   );
 
 // The newest first: by the day of what they say, then by when they were saved.

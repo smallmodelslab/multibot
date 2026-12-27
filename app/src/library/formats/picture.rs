@@ -173,7 +173,13 @@ impl Render for Picture {
                     .w(shown.width)
                     .h(shown.height)
                     .cursor_pointer()
-                    .child(img(self.image.clone()).size_full().rounded(px(6.)))
+                    // Pictures that move do so only with an id.
+                    .child(
+                        img(self.image.clone())
+                            .id("frames")
+                            .size_full()
+                            .rounded(px(6.)),
+                    )
                     .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
                         this.click(event, window);
                         cx.stop_propagation();

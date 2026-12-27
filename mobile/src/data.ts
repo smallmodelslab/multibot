@@ -108,7 +108,7 @@ export const outdated = ({
 // change, such as when the first comes.
 const serversOf = (hosts: HostInfo[]) =>
   hosts
-    .filter((host) => host.server && !outdated(host))
+    .filter((host) => host.serves && !outdated(host))
     .map((host) => host.id)
     .sort()
     .join(" ");
@@ -123,7 +123,7 @@ const publish = () => {
           id: cloudId(cloudAddress),
           name: "Multibot Cloud",
           online: true,
-          server: true,
+          serves: true,
         }
       : null,
     code: formatCode(code) ?? "",
@@ -306,7 +306,7 @@ export const call = async <K extends CommandName>(
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  const servers = [...connections.values()].filter(({ info }) => info.server);
+  const servers = [...connections.values()].filter(({ info }) => info.serves);
   const connection = hostId
     ? connections.get(hostId)
     : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);

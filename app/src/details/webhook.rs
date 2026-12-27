@@ -114,8 +114,9 @@ impl WebhookFields {
 
     /// Whether a secret pasted here has yet to be saved.
     pub fn unsaved(&self, cx: &App) -> bool {
-        let saved = self.webhook.secret.as_deref().unwrap_or_default();
-        self.pasted.read(cx).value().trim() != saved
+        let pasted = self.pasted.read(cx).value();
+        let pasted = pasted.trim();
+        !pasted.is_empty() && self.webhook.secret.as_deref() != Some(pasted)
     }
 
     pub fn take(&mut self, webhook: &Webhook, window: &mut Window, cx: &mut Context<Self>) {

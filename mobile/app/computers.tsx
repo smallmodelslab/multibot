@@ -67,7 +67,7 @@ export default function Computers() {
                   </Text>
                   <Text style={{ color: colors.secondary, fontSize: 15 }}>
                     {outdated(host) ??
-                      (!host.server
+                      (!host.serves
                         ? host.os
                         : host.model
                           ? `${host.os}, a server on ${host.model}`

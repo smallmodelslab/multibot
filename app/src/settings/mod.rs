@@ -70,7 +70,7 @@ impl Render for Settings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = cx.palette().background_0;
         let cloud = cloud::shown(cx);
-        let server = store::state(cx).is_some_and(|state| state.hosts[0].server);
+        let server = store::state(cx).is_some_and(|state| state.hosts[0].serves);
         div()
             .size_full()
             .relative()

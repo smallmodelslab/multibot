@@ -269,11 +269,18 @@ impl Composer {
         self.speaking.pressed = Some(Instant::now());
     }
 
-    /// One of them went up, or the window was left.
+    /// One of them went up, which ends it unless they were only tapped.
     pub fn release_dictation(&mut self, cx: &mut Context<Self>) {
         if let Some(pressed) = self.speaking.pressed.take()
             && pressed.elapsed() > HELD
         {
+            self.stop_dictating(cx);
+        }
+    }
+
+    /// The window was left with them down, so that them going up isn't heard.
+    pub fn drop_dictation(&mut self, cx: &mut Context<Self>) {
+        if self.speaking.pressed.take().is_some() {
             self.stop_dictating(cx);
         }
     }

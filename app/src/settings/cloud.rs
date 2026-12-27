@@ -202,7 +202,7 @@ impl Render for Cloud {
             Some("Turning off…".into())
         } else if state.cloud == "offline" {
             Some("Multibot Cloud can't be reached now".into())
-        } else if state.hosts.iter().any(|host| host.server && !host.cloud) {
+        } else if state.hosts.iter().any(|host| host.serves && !host.cloud) {
             None
         } else {
             Some(

@@ -2,13 +2,13 @@
 //! written, with what goes along before the text, and after it the microphone
 //! and one filled button: a voice chat until something is written, then send.
 
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 
 use gpui::{
-    AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths,
-    InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent, ParentElement as _,
-    PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window, div, img,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, ClipboardEntry, ClipboardItem, Context, Entity, EventEmitter,
+    ExternalPaths, Global, InteractiveElement as _, IntoElement, KeyUpEvent, ModifiersChangedEvent,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
+    div, img, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Sizable as _,
@@ -22,6 +22,7 @@ use multibot_client::protocol::Message;
 use crate::{
     comments,
     kept::{keep, kept},
+    nav::Words,
     sending::{From, Outgoing, Picked, take_unsent},
     shortcuts::Dictate,
     speaking::Speaking,
@@ -45,6 +46,20 @@ pub enum ComposerEvent {
     Stop,
     Changed,
 }
+
+/// What the user has with the words of a thread they left, until they are back
+/// or the app closes.
+#[derive(Default)]
+struct Aside {
+    draft: Option<Draft>,
+    /// The words of a message they are editing.
+    edited: SharedString,
+    files: Vec<Picked>,
+}
+
+#[derive(Default)]
+struct Asides(HashMap<SharedString, Aside>);
+impl Global for Asides {}
 
 pub struct Composer {
     pub thread: SharedString,
@@ -73,7 +88,20 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let written = kept(cx).written.get(&*thread).cloned().unwrap_or_default();
+        let aside = cx.default_global::<Asides>().0.remove(&thread);
+        let Aside {
+            draft,
+            edited,
+            files,
+        } = aside.unwrap_or_default();
+        let mut written = kept(cx).written.get(&*thread).cloned().unwrap_or_default();
+        if let Some(Draft::Edit(_)) = draft {
+            // What was dictated as they left goes with the words they edit.
+            written = format!("{edited} {written}").trim_end().to_owned();
+            keep(cx, |kept| {
+                kept.written.remove(&*thread);
+            });
+        }
         let placeholder = SharedString::from(format!("Message {name}"));
         let field = cx.new(|cx| {
             TextareaState::new(window, cx)
@@ -96,14 +124,18 @@ impl Composer {
             cx.emit(ComposerEvent::Changed);
             cx.notify();
         });
-        cx.on_release(Self::leave).detach();
-        cx.observe_window_activation(window, |this, _, cx| this.release_dictation(cx))
+        cx.on_release(|this, cx| {
+            this.leave(cx);
+            this.put_aside(cx);
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, _, cx| this.drop_dictation(cx))
             .detach();
         Self {
             thread,
             field,
-            draft: None,
-            files: Vec::new(),
+            draft,
+            files,
             hinted: placeholder,
             name,
             working: false,
@@ -125,12 +157,12 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn text(&self, cx: &gpui::App) -> SharedString {
+    pub fn text(&self, cx: &App) -> SharedString {
         self.field.read(cx).value()
     }
 
     /// Whether the user is writing something.
-    pub fn busy(&self, cx: &gpui::App) -> bool {
+    pub fn busy(&self, cx: &App) -> bool {
         !self.text(cx).trim().is_empty() || !self.files.is_empty()
     }
 
@@ -153,6 +185,22 @@ impl Composer {
         });
     }
 
+    fn put_aside(&mut self, cx: &mut App) {
+        let draft = self.draft.take();
+        let files = std::mem::take(&mut self.files);
+        if draft.is_none() && files.is_empty() {
+            return;
+        }
+        let edited = self.text(cx);
+        let aside = Aside {
+            draft,
+            edited,
+            files,
+        };
+        let asides = &mut cx.default_global::<Asides>().0;
+        asides.insert(self.thread.clone(), aside);
+    }
+
     pub fn write(
         &mut self,
         text: impl Into<SharedString>,
@@ -171,17 +219,30 @@ impl Composer {
         cx.notify();
     }
 
-    /// Writes what something else in the window or a link gives, but never over
-    /// what the user has there.
-    pub fn offer(&mut self, words: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy(cx) || matches!(self.draft, Some(Draft::Edit(_))) {
-            let name = &self.name;
-            return toast::failed(
-                format!("You have an unsent message in {name}. Send or clear it first."),
-                cx,
-            );
+    /// Writes what something else gives, never over what the user has there.
+    pub fn offer(&mut self, words: Words, window: &mut Window, cx: &mut Context<Self>) {
+        match words {
+            Words::Message(_) if self.busy(cx) || matches!(self.draft, Some(Draft::Edit(_))) => {
+                let name = &self.name;
+                toast::failed(
+                    format!("You have an unsent message in {name}. Send or clear it first."),
+                    cx,
+                );
+            }
+            Words::Message(words) => self.write(words, window, cx),
+            Words::Start(start) => {
+                self.stop_editing(window, cx);
+                let had = self.text(cx);
+                let all = match had.trim() {
+                    "" => start.to_string(),
+                    had => format!("{start}\n\n{had}"),
+                };
+                self.write(all, window, cx);
+                let end = start.len();
+                self.field
+                    .update(cx, |field, cx| field.set_selected_range(end..end, cx));
+            }
         }
-        self.write(words, window, cx);
     }
 
     /// Puts words where the caret is, over what is selected, as dictation does.
@@ -319,7 +380,7 @@ impl Composer {
         }
     }
 
-    fn can_send(&self, cx: &gpui::App) -> bool {
+    fn can_send(&self, cx: &App) -> bool {
         let editing = matches!(self.draft, Some(Draft::Edit(_)));
         self.hold.is_none()
             && (!self.text(cx).trim().is_empty()

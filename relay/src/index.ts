@@ -76,8 +76,14 @@ export { Template } from "./template";
 // again when its computer next listens.
 
 // What turns a cloud on: the pairing code, an invite, the user's Anthropic
-// API key and their time zone.
-type Asked = { code: string; invite: string; key: string; timeZone: string };
+// API key, their time zone, and whether it is their only server.
+type Asked = {
+  alone: boolean;
+  code: string;
+  invite: string;
+  key: string;
+  timeZone: string;
+};
 
 const turnOn = async (request: Request, env: Env) => {
   const from = request.headers.get("cf-connecting-ip") ?? "";
@@ -90,7 +96,7 @@ const turnOn = async (request: Request, env: Env) => {
   } catch {
     // Turned down below.
   }
-  const { code, invite, key, timeZone } = asked;
+  const { alone, code, invite, key, timeZone } = asked;
   if (
     typeof code !== "string" ||
     code.length !== codeLength ||
@@ -107,6 +113,7 @@ const turnOn = async (request: Request, env: Env) => {
   const { error } = await env.CLOUDS.getByName(id).turnOn(
     { address, id },
     { code, key, timeZone },
+    alone === true,
   );
   return error ? json(400, { error }) : json(200, { address });
 };

@@ -657,8 +657,8 @@ export class Threads {
       shell: Shell;
       replica: Replica;
       servers: () => Server[];
-      // Whether a server of an earlier release is online. The two can't agree
-      // on which runs what comes due, so that one does until it updates.
+      // Whether a server of a protocol before 8 is online, which goes on with
+      // what there was before, until it updates (`leaves`).
       earlier: () => boolean;
       // The server with a model the user turned on that isn't online now, as
       // Multibot Cloud while its connection is down: a thread waits for it
@@ -792,7 +792,7 @@ export class Threads {
         }),
       servers: options.servers,
       bot: () => this.bot(),
-      minds: (threadId) => this.minds(threadId),
+      minds: (threadId, routine) => this.minds(threadId, routine),
       chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
@@ -997,7 +997,11 @@ export class Threads {
       "primary.json",
       { botId: null },
     );
-    await this.saveIdentity(identityOf(before, botId));
+    const [, at = 0] =
+      this.options.replica
+        .paths(sharedId)
+        .find(([path]) => path === "primary.json") ?? [];
+    await this.saveIdentity(identityOf(before, { at, botId }));
   }
 
   private async shared<T>(file: string, fallback: T) {
@@ -1237,12 +1241,14 @@ export class Threads {
     return [
       {
         accessories,
-        drafts: thread.messages.filter(
-          ({ draft }) =>
-            undecided(draft) &&
-            draft?.multiwork?.mail &&
-            draft.multiwork.account === account,
-        ).length,
+        drafts: [...this.threads.values()]
+          .flatMap(({ messages }) => messages)
+          .filter(
+            ({ draft }) =>
+              undecided(draft) &&
+              draft?.multiwork?.mail &&
+              draft.multiwork.account === account,
+          ).length,
         // Those that were bots of their own, which Multiwork may still name.
         formerly: [...this.threads]
           .filter(([id, { multiwork }]) => multiwork && id !== threadId)
@@ -1256,8 +1262,12 @@ export class Threads {
     ];
   }
 
-  hook(threadId: string) {
-    return this.threads.get(threadId)?.multiwork ?? null;
+  // The Multiwork hooks of the threads this server writes.
+  hooks() {
+    const hooks = new Map<string, SavedWebhook>();
+    for (const [id, { multiwork }] of this.threads)
+      if (multiwork && this.mine(id)) hooks.set(id, multiwork);
+    return hooks;
   }
 
   // A wake from Multiwork for a thread this server writes, taken in the same
@@ -2068,8 +2078,14 @@ export class Threads {
     if (instructions !== undefined && former)
       await this.saveIdentity({
         ...identity,
-        at: Math.max(Date.now(), identity.at + 1),
-        former: { ...identity.former, [threadId]: { ...former, instructions } },
+        former: {
+          ...identity.former,
+          [threadId]: {
+            ...former,
+            at: Math.max(Date.now(), former.at + 1),
+            instructions,
+          },
+        },
       });
     else if (instructions !== undefined)
       thread.saved.instructions = instructions;
@@ -3207,8 +3223,21 @@ export class Threads {
   }
 
   // `FeatureHost.minds`.
-  private minds(threadId: string) {
-    return this.writes(threadId) && !this.options.earlier();
+  private minds(threadId: string, routine?: Routine) {
+    return this.writes(threadId) && !this.leaves(threadId, routine);
+  }
+
+  // Whether what comes due of a thread, or starts a routine of its, is left to a
+  // server of a protocol before 8, which does it too: all but routines set
+  // since, and what is set to run on a server that is none to that one, which it
+  // waits for.
+  private leaves(threadId: string, routine?: Routine) {
+    const pin = this.threads.get(threadId)?.saved.runsOn?.id;
+    return (
+      routine?.madeAt === undefined &&
+      this.options.earlier() &&
+      !this.options.servers().some(({ id }) => id === pin)
+    );
   }
 
   // Whether this server writes a thread now, as it runs them.
@@ -3399,7 +3428,6 @@ export class Threads {
     for (const [threadId, thread] of this.threads)
       this.later(threadId, async () => {
         if (!this.mine(threadId)) return;
-        if (this.options.earlier()) return this.resume(threadId, thread);
         const now = Date.now();
         const model = this.options.servers().some(({ ready }) => ready);
         const due = thread.routines.filter(
@@ -3411,6 +3439,7 @@ export class Threads {
         );
         const fresh = due.filter(
           (routine) =>
+            !this.leaves(threadId, routine) &&
             (thread.taken[dueOf(routine.id)]?.[0] ?? -1) < routine.nextRunAt! &&
             (seen - routine.nextRunAt! <= lateMs ||
               schedulesOf(routine).some((schedule) =>

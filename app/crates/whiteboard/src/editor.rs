@@ -17,7 +17,7 @@ use crate::line;
 use crate::resize::{Frame, Handle, Hold, reroute, resize, turn};
 use crate::restore::{is_nothing, restore};
 use crate::scene::{
-    Bound, Element, Freedraw, Image, Kind, Linear, Point, StrokeStyle, Text, TextAlign,
+    Bound, Element, Freedraw, Image, Kind, Linear, Point, Stamp, StrokeStyle, Text, TextAlign,
     VerticalAlign, now,
 };
 use crate::style::{self, ArrowType, Change, Style, roundness};
@@ -253,8 +253,8 @@ pub struct Editor {
     history: History,
     /// What was selected when the last step was kept.
     was_selected: Selection,
-    /// Each element's version as last heard from others or told to them.
-    known: HashMap<String, i64>,
+    /// The newest of each element heard from others or told to them.
+    known: HashMap<String, Stamp>,
     /// What others made meanwhile of elements in the middle of being changed.
     waiting: HashMap<String, Element>,
     copied_style: Vec<Change>,
@@ -270,7 +270,7 @@ impl Editor {
     pub fn new(elements: Vec<Element>) -> Self {
         let known = elements
             .iter()
-            .map(|one| (one.id.clone(), one.version))
+            .map(|one| (one.id.clone(), one.stamp()))
             .collect();
         let mut board = Board::new(restore(elements, &Board::default()));
         board.repair_order();
@@ -345,13 +345,17 @@ impl Editor {
 
     /// Takes elements others changed, but for those newer here.
     pub fn receive(&mut self, elements: Vec<Element>) {
+        self.catch_up();
         let mut newer = Vec::new();
         for element in restore(elements, &self.board) {
             let own = self.board.any(&element.id);
             if !own.is_none_or(|own| element.newer_than(own)) {
                 self.heard(&element);
             } else if self.is_busy(&element.id) {
-                self.waiting.insert(element.id.clone(), element);
+                let waiting = self.waiting.get(&element.id);
+                if waiting.is_none_or(|waiting| element.newer_than(waiting)) {
+                    self.waiting.insert(element.id.clone(), element);
+                }
             } else {
                 newer.push(element);
             }
@@ -360,8 +364,9 @@ impl Editor {
     }
 
     fn heard(&mut self, element: &Element) {
-        let known = self.known.entry(element.id.clone()).or_default();
-        *known = (*known).max(element.version);
+        let stamp = element.stamp();
+        let known = self.known.entry(element.id.clone()).or_insert(stamp);
+        *known = stamp.max(*known);
     }
 
     /// Settles what others made of what was being changed here: a change made
@@ -369,7 +374,7 @@ impl Editor {
     fn catch_up(&mut self) {
         let mut newer = Vec::new();
         for (id, element) in std::mem::take(&mut self.waiting) {
-            let own = self.board.any(&id).map(|own| own.version);
+            let own = self.board.any(&id).map(Element::stamp);
             if own > self.known.get(&id).copied() {
                 self.board.outrun(&id, element.version);
                 self.heard(&element);
@@ -452,7 +457,7 @@ impl Editor {
                     || element
                         .text()
                         .is_some_and(|text| text.original_text.is_empty()));
-            if known.is_some_and(|known| known >= element.version)
+            if known.is_some_and(|known| known >= element.stamp())
                 || known.is_none() && element.is_deleted
                 || nothing
             {
@@ -461,7 +466,7 @@ impl Editor {
             changes.push(element.clone());
         }
         for element in &changes {
-            self.known.insert(element.id.clone(), element.version);
+            self.known.insert(element.id.clone(), element.stamp());
         }
         changes
     }

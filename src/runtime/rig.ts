@@ -274,7 +274,7 @@ export const server = ({
           can: other.can,
           id,
           name: id,
-          server: true,
+          serves: true,
         })) as HostInfo[],
     },
     replica,

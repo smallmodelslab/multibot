@@ -346,7 +346,7 @@ impl Sidebar {
         let name = state.user.clone();
         let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
         let colors = cx.palette();
-        let server = state.hosts.first().is_some_and(|host| host.server);
+        let server = state.hosts.first().is_some_and(|host| host.serves);
         let model = state.hosts.first().is_some_and(|host| host.model.is_some());
         let (chatgpt, grok) = (state.chatgpt.signed_in, state.grok.signed_in);
         Button::new("user")

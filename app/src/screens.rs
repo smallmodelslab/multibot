@@ -308,7 +308,7 @@ struct Watched {
     screen: Option<Entity<Screen>>,
     in_view: bool,
     /// How tall it was last, a room kept for it while it isn't seen.
-    tall: Pixels,
+    tall: Option<Pixels>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -318,7 +318,7 @@ impl Watched {
             host,
             screen: None,
             in_view: false,
-            tall: px(0.),
+            tall: None,
             _subscriptions: [
                 cx.observe_window_visibility(window, |this, _, window, cx| this.look(window, cx)),
                 cx.observe_global_in::<Large>(window, Self::look),
@@ -350,7 +350,7 @@ impl RenderOnce for Live {
                 let in_view = window.content_mask().bounds.intersects(&bounds);
                 let changed = watched.update(cx, |this, _| {
                     if this.screen.is_some() {
-                        this.tall = bounds.size.height;
+                        this.tall = Some(bounds.size.height);
                     }
                     std::mem::replace(&mut this.in_view, in_view) != in_view
                 });
@@ -373,7 +373,10 @@ impl RenderOnce for Live {
                     .id("open-screen")
                     .relative()
                     .w_full()
-                    .when(screen.is_none(), |room| room.h(tall))
+                    .when(screen.is_none(), |room| match tall {
+                        Some(tall) => room.h(tall),
+                        None => room.aspect_ratio(1.6),
+                    })
                     .rounded(px(8.))
                     .overflow_hidden()
                     .cursor_pointer()

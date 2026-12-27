@@ -348,7 +348,7 @@ test("a server of before a feature is asked nothing of it", async () => {
     protocol,
     running: 0,
     screen: null,
-    server: true,
+    serves: true,
     voice: null,
   });
   const asked: string[] = [];

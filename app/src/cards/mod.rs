@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use gpui::{
     AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, div, prelude::FluentBuilder as _, px,
+    Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, button::Button, h_flex, text::TextView, tooltip::Tooltip, v_flex,
@@ -228,6 +228,17 @@ impl<L: Look> CardView<L> {
     /// Gives its server the user's answer. The card says what they chose only
     /// once that server has it.
     fn decide(&mut self, choice: &'static str, input: Option<Value>, cx: &mut Context<Self>) {
+        self.decide_with(choice, Task::ready(Ok(input)), cx);
+    }
+
+    /// The same with what takes a moment to gather, whether or not the user
+    /// stays in the conversation meanwhile.
+    fn decide_with(
+        &mut self,
+        choice: &'static str,
+        input: Task<anyhow::Result<Option<Value>>>,
+        cx: &mut Context<Self>,
+    ) {
         if self.deciding.is_some() {
             return;
         }
@@ -238,13 +249,16 @@ impl<L: Look> CardView<L> {
             "cardId": self.of.card.id,
             "choice": choice,
         });
-        if let Some(input) = input {
-            args["input"] = input;
-        }
-        let decided = store::call::<Value>(command("card.decide", args), cx);
         let key = Key::Thread(self.thread().clone());
         cx.spawn(async move |this, cx| {
-            let decided = decided.await;
+            let decided = async {
+                if let Some(input) = input.await? {
+                    args["input"] = input;
+                }
+                let decide = command("card.decide", args);
+                cx.update(|cx| store::call::<Value>(decide, cx)).await
+            }
+            .await;
             let loaded = cx.update(|cx| {
                 if let Err(error) = &decided {
                     toast::error(error, cx);

@@ -264,7 +264,7 @@ impl ApiKey {
 
     fn hold(&self, cx: &App) -> Option<&'static str> {
         let server = store::state(cx)
-            .is_some_and(|state| state.hosts.iter().any(|host| host.this && host.server));
+            .is_some_and(|state| state.hosts.iter().any(|host| host.this && host.serves));
         if !server {
             return Some("Turn on server mode in Settings to use Composio here");
         }

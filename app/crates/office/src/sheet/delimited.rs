@@ -61,7 +61,7 @@ fn put(book: &mut Book, row: usize, column: usize, cell: &mut String) {
 fn likely_sign(text: &str) -> char {
     let mut counts = [('|', 0), (';', 0), ('\t', 0), (',', 0)];
     let mut is_quoted = false;
-    for character in text.chars().take(4_096) {
+    for character in text.chars().take(1_024) {
         if character == '"' {
             is_quoted = !is_quoted;
         } else if !is_quoted

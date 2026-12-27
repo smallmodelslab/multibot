@@ -87,6 +87,9 @@ struct Words {
 /// A letter on a page: the page, its line and its place there.
 type Place = (usize, usize, usize);
 
+/// A page, and where on it in points.
+type Spot = (usize, f64, f64);
+
 pub struct Pages {
     paper: Paper,
     /// Pixels to a point.
@@ -102,7 +105,7 @@ pub struct Pages {
     /// The words selected, from where the pointer was pressed to where it is.
     selected: Option<(Place, Place)>,
     selecting: bool,
-    pressed: Option<Point<Pixels>>,
+    pressed: Option<Spot>,
     focus: FocusHandle,
 }
 
@@ -221,8 +224,8 @@ impl Pages {
         )
     }
 
-    /// The page under a point of the window, and where on it in points.
-    fn on_page(&self, at: Point<Pixels>) -> Option<(usize, f64, f64)> {
+    /// The place on the pages under a point of the window.
+    fn on_page(&self, at: Point<Pixels>) -> Option<Spot> {
         let at = at - self.scroll.bounds().origin - self.scroll.offset();
         let page = self.seen(0.).min_by(|a, b| {
             let far = |page: usize| {
@@ -237,8 +240,7 @@ impl Pages {
         Some((page, points(from.x), points(from.y)))
     }
 
-    fn link_at(&self, at: Point<Pixels>) -> Option<&Link> {
-        let (page, x, y) = self.on_page(at)?;
+    fn link_at(&self, (page, x, y): Spot) -> Option<&Link> {
         let links = &self.words.get(&page)?.links;
         links.iter().rev().find(|link| {
             let rect = link.rect;
@@ -246,9 +248,8 @@ impl Pages {
         })
     }
 
-    /// The letter nearest to a point of the window, and whether that is on it.
-    fn letter_at(&self, at: Point<Pixels>) -> Option<(Place, bool)> {
-        let (page, x, y) = self.on_page(at)?;
+    /// The letter nearest to a place, and whether that is on it.
+    fn letter_at(&self, (page, x, y): Spot) -> Option<(Place, bool)> {
         let text = &self.words.get(&page)?.text;
         let off = |from: f64, to: f64, at: f64| (from - at).max(at - to).max(0.);
         let far =
@@ -472,9 +473,11 @@ impl Pages {
 
     fn press(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.pressed = Some(event.position);
+        self.pressed = self.on_page(event.position);
         self.selected = None;
-        self.selecting = self.link_at(event.position).is_none();
+        self.selecting = self
+            .pressed
+            .is_some_and(|spot| self.link_at(spot).is_none());
         cx.notify();
     }
 
@@ -482,12 +485,10 @@ impl Pages {
         if event.pressed_button != Some(MouseButton::Left) || !self.selecting {
             return;
         }
-        let Some(from) = self.pressed else {
+        let (Some(from), Some(to)) = (self.pressed, self.on_page(event.position)) else {
             return;
         };
-        let (Some((from, _)), Some((to, _))) =
-            (self.letter_at(from), self.letter_at(event.position))
-        else {
+        let (Some((from, _)), Some((to, _))) = (self.letter_at(from), self.letter_at(to)) else {
             return;
         };
         self.selected = Some((from, to));
@@ -496,7 +497,7 @@ impl Pages {
 
     fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.selecting = false;
-        let Some(pressed) = self.pressed.take() else {
+        let (Some(pressed), Some(at)) = (self.pressed.take(), self.on_page(at)) else {
             return;
         };
         let link = self.link_at(pressed).cloned();
@@ -637,7 +638,8 @@ impl Render for Pages {
         };
         let over_words = !self.selecting
             && self
-                .letter_at(window.mouse_position())
+                .on_page(window.mouse_position())
+                .and_then(|spot| self.letter_at(spot))
                 .is_some_and(|(_, on)| on);
         div()
             .size_full()

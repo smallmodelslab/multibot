@@ -3,6 +3,7 @@
 //! by element; whoever changed an element last wins it, as in Excalidraw's own
 //! collaboration.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -216,6 +217,10 @@ pub enum Kind {
     /// One this board does not know, which it keeps and does not draw.
     Other(String),
 }
+
+/// By which the later of two versions of an element is found, as Excalidraw
+/// does.
+pub(crate) type Stamp = (i64, Reverse<i64>);
 
 /// One thing on the board, as Excalidraw writes it.
 #[derive(Clone, Debug, PartialEq)]
@@ -759,10 +764,13 @@ impl Element {
         matches!(self.kind, Kind::Rectangle | Kind::Diamond | Kind::Ellipse) || self.is_arrow()
     }
 
+    pub(crate) fn stamp(&self) -> Stamp {
+        (self.version, Reverse(self.version_nonce))
+    }
+
     /// Whether this version of an element replaces the other.
     pub(crate) fn newer_than(&self, other: &Self) -> bool {
-        self.version > other.version
-            || (self.version == other.version && self.version_nonce < other.version_nonce)
+        self.stamp() > other.stamp()
     }
 
     /// A removed element is kept only as what Excalidraw needs to know it is

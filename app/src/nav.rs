@@ -34,6 +34,15 @@ pub enum Beside {
     Page(SharedString),
 }
 
+/// What something besides the user puts in a composer.
+#[derive(Clone, Debug)]
+pub enum Words {
+    /// A whole message, unless the user has something there.
+    Message(SharedString),
+    /// The start of one the user goes on with, before what they had there.
+    Start(SharedString),
+}
+
 #[derive(Debug, Default)]
 pub struct Nav {
     /// The thread on screen or last there; none for the main one.
@@ -47,9 +56,8 @@ pub struct Nav {
     pub beside: Option<Beside>,
     /// The message to go to once its thread shows it.
     pub message: Option<SharedString>,
-    /// What a link or a page puts in the thread's composer, unless the user
-    /// has something in it.
-    pub words: Option<SharedString>,
+    /// What goes in the thread's composer.
+    pub words: Option<Words>,
     /// The threads open before this one, and those gone back from.
     back: Vec<SharedString>,
     forward: Vec<SharedString>,
@@ -142,19 +150,21 @@ pub fn rename(id: SharedString, cx: &mut App) {
     go(cx, |nav| nav.renaming = Some(id));
 }
 
+/// The thread to start, one of this id unless there is one nothing was said in
+/// yet.
+pub fn starting(id: SharedString, cx: &mut App) -> SharedString {
+    let now = nav(cx).read(cx).starting.clone();
+    let now = now
+        .filter(|id| talk::talk(id, cx).is_none() && sending(cx).read(cx).waiting(id).is_empty());
+    let id = now.unwrap_or(id);
+    go(cx, |nav| nav.starting = Some(id.clone()));
+    id
+}
+
 /// Opens an empty thread, which its first message starts.
 pub fn new_thread(cx: &mut App) {
-    let id = SharedString::from(uuid::Uuid::new_v4().to_string());
-    let starting = nav(cx).read(cx).starting.clone();
-    let used = starting.is_some_and(|id| {
-        talk::talk(&id, cx).is_some() || !sending(cx).read(cx).waiting(&id).is_empty()
-    });
+    let id = starting(uuid::Uuid::new_v4().to_string().into(), cx);
     go(cx, |nav| {
-        if used {
-            nav.starting = None;
-        }
-        // One nothing was said in yet serves again.
-        let id = nav.starting.get_or_insert(id).clone();
         nav.thread = Some(id);
         nav.pane = None;
         nav.beside = None;

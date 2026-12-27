@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
 import {
   routineLimits,
-  type ThreadDetail,
+  type Routine,
   type RoutineRun,
+  type ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
 import { defineFeature, defineTrigger, type FeatureHost } from "../features";
 import {
@@ -589,38 +591,59 @@ test("a feature's event starts a routine once, whichever server says it", async 
   }
 });
 
-test("what comes due is left to a server of an earlier release until it updates", async () => {
+test("a server of an earlier release goes on with the routines from before it", async () => {
   const dir = await folder();
-  let earlier = true;
-  const says: Said[] = [
+  let earlier = false;
+  const morning = (title: string) =>
     set({
       instructions: "Say good morning.",
-      title: "Morning",
+      title,
       triggers: [{ days: weekdays, kind: "weekly", time: "08:00" }],
-    }),
-  ];
-  const one = await started(
-    server({ dir, earlier: () => earlier, features: [triggers], says }),
-  );
-  const { threads } = one;
-  try {
-    const { id: threadId } = await threads.handle(thread("Ada"));
-    await say(one, threadId);
-    const { nextRunAt } = (await rested(one, threadId, 1)).routines[0]!;
-    ahead += nextRunAt! - Date.now();
-    threads.tick();
-    await idle(one);
-    assert.deepEqual(runsOf(await seen(one, threadId, () => true)), []);
-
-    earlier = false;
-    threads.tick();
-    await idle(one);
-    const detail = await seen(one, threadId, (now) =>
-      Boolean(runsOf(now)[0]?.endedAt),
+    });
+  const says: Said[] = [morning("Before"), "Done.", morning("Since")];
+  const make = () =>
+    started(
+      server({ dir, earlier: () => earlier, features: [triggers], says }),
     );
-    assert.deepEqual(came(runsOf(detail)), [["schedule", "Succeeded"]]);
+  let one = await make();
+  const due = async (threadId: string) => {
+    const { routines } = await rested(one, threadId, 1);
+    ahead += routines[0]!.nextRunAt! - Date.now();
+    one.threads.tick();
+    await idle(one);
+    const { runs = {} } = await seen(one, threadId, (now) =>
+      Object.values(now.runs ?? {}).every(([run]) => run?.endedAt),
+    );
+    return routines.map(({ id, title }) => [title, runs[id]?.length ?? 0]);
+  };
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await say(one, threadId);
+    await rested(one, threadId, 1);
+    await one.threads.close();
+    // As that release kept it.
+    const kept = join(dir, threadId, "routines.json");
+    const [before] = JSON.parse(await readFile(kept, "utf8")) as Routine[];
+    delete before!.madeAt;
+    await writeFile(kept, JSON.stringify([before]));
+    one = await make();
+    await say(one, threadId);
+    await rested(one, threadId, 2);
+
+    earlier = true;
+    assert.deepEqual(await due(threadId), [
+      ["Before", 0],
+      ["Since", 1],
+    ]);
+    // It went, having run what was due then.
+    earlier = false;
+    one.threads.tick();
+    assert.deepEqual(await due(threadId), [
+      ["Before", 1],
+      ["Since", 2],
+    ]);
   } finally {
-    await threads.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

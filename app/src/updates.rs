@@ -8,6 +8,7 @@ use std::{path::PathBuf, time::Duration};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui::{App, AppContext as _, Context, Entity, Global, SharedString, Task};
 use multibot_client::{
+    connect::data_folder,
     io,
     update::{Update, find},
 };
@@ -149,12 +150,9 @@ pub fn install(cx: &mut App) {
     }
 }
 
-/// Where a release waits: a folder of the system's to clean, of the user's
-/// own.
+/// Where a release waits.
 fn folder() -> PathBuf {
-    dirs::cache_dir()
-        .unwrap_or_else(std::env::temp_dir)
-        .join("Multibot/update")
+    data_folder().join("update")
 }
 
 impl Updates {

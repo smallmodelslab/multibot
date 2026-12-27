@@ -40,7 +40,7 @@ fn send_hold(draft: &Draft, hosts: &[Host]) -> Option<SharedString> {
     Some(match mac {
         None => "The Mac that sends it isn't online.".into(),
         Some(mac) if !mac.online => format!("{} sends it, and isn't online.", mac.name).into(),
-        Some(mac) if !mac.server => {
+        Some(mac) if !mac.serves => {
             format!("{} sends it. Turn on server mode there.", mac.name).into()
         }
         _ => return None,

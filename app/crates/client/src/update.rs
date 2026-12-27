@@ -4,12 +4,13 @@
 //! beside the catalog.
 
 use std::{
+    ffi::OsString,
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, anyhow};
 use semver::Version;
 use tempfile::TempDir;
 
@@ -51,14 +52,14 @@ pub async fn find(channel: &str, own: bool, current: &str) -> Result<Option<Foun
 #[derive(Clone, Debug)]
 pub struct Update {
     pub version: String,
-    path: PathBuf,
-    /// Its own folder, gone with the last of it.
+    /// Its own folder, gone with the last of it, and its name there.
     folder: Arc<TempDir>,
+    name: OsString,
 }
 
 impl PartialEq for Update {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path
+        self.path() == other.path()
     }
 }
 
@@ -90,7 +91,7 @@ impl Found {
         }
         Ok(Update {
             version: version.clone(),
-            path,
+            name: path.file_name().unwrap_or_default().to_owned(),
             folder: Arc::new(folder),
         })
     }
@@ -124,7 +125,7 @@ fn installed() -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("Multibot isn't running from an app that can be updated."))?;
     // macOS runs a downloaded app nobody moved from a copy it can't change.
     if app.to_string_lossy().contains("/AppTranslocation/") {
-        bail!("Move Multibot to the Applications folder, and open it there, to update it.");
+        anyhow::bail!("Move Multibot to the Applications folder, and open it there, to update it.");
     }
     Ok(app.to_owned())
 }
@@ -138,9 +139,13 @@ fn installed() -> Result<PathBuf> {
 }
 
 impl Update {
-    /// Whether what was downloaded is still there, which the system may clean.
+    fn path(&self) -> PathBuf {
+        self.folder.path().join(&self.name)
+    }
+
+    /// Whether what was downloaded is still there.
     pub fn there(&self) -> bool {
-        self.path.exists()
+        self.path().exists()
     }
 
     /// Puts it in the app's place and answers what to open once this app has
@@ -148,9 +153,9 @@ impl Update {
     #[cfg(windows)]
     pub fn install(&self) -> Result<Option<PathBuf>> {
         if !self.there() {
-            bail!("The download is gone. Check for updates again.");
+            anyhow::bail!("The download is gone. Check for updates again.");
         }
-        std::process::Command::new(&self.path)
+        std::process::Command::new(self.path())
             .args(["--updated", "/S", "--force-run"])
             .spawn()?;
         // It outlives this app, whose next start clears it away.
@@ -166,7 +171,7 @@ impl Update {
         let name = app.file_name().unwrap_or_default().to_string_lossy();
         let new = app.with_file_name(format!(".{name}.new"));
         remove(&new)?;
-        bring(&self.path, &new)
+        bring(&self.path(), &new)
             .and_then(|()| replace(&new, &app))
             .map_err(|error| match error.kind() {
                 ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem => anyhow!(

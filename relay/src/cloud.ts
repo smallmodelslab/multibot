@@ -123,18 +123,16 @@ export class Cloud extends DurableObject<Env> {
     void server.begin(this.servers().map(({ id }) => id));
   }
 
-  // The servers among the computers linked, those of another release aside.
+  // The servers among the computers linked, those of another protocol aside.
   private servers() {
     return [...this.links.values()]
-      .filter((link) => link.info.server && alike(link))
+      .filter((link) => link.info.serves && alike(link))
       .map(({ info }) => info);
   }
 
-  // Whether one of an earlier release is among them.
+  // Whether one of a protocol before 8 is among them.
   private earlier() {
-    return [...this.links.values()].some(
-      ({ info }) => info.server && !(info.protocol >= protocol),
-    );
+    return [...this.links.values()].some(({ info }) => info.server);
   }
 
   // The runtime of this cloud.
@@ -153,7 +151,7 @@ export class Cloud extends DurableObject<Env> {
       protocol,
       running: threads.running(),
       screen: null,
-      server: !this.leaving,
+      serves: !this.leaving,
       voice: null,
     });
     const peers = {
@@ -269,9 +267,14 @@ export class Cloud extends DurableObject<Env> {
     return done;
   }
 
-  // Turns this cloud on, or gives the one the user has another key.
-  turnOn(place: Place, setup: Setup) {
-    return this.inTurn(() => this.claim(place, setup));
+  // Turns this cloud on, or gives the one the user has another key. Alone, it
+  // makes the user's bot.
+  turnOn(place: Place, setup: Setup, alone: boolean) {
+    return this.inTurn(async () => {
+      const answer = await this.claim(place, setup);
+      if (alone && !answer.error) await this.server!.threads.welcome();
+      return answer;
+    });
   }
 
   private async claim(place: Place, setup: Setup): Promise<{ error?: string }> {
@@ -565,7 +568,7 @@ export class Cloud extends DurableObject<Env> {
           this.say(socket, { event, from });
     }
     this.tell({ host: info }, info.id);
-    if (fresh && info.server && alike(link)) await replica.meet(info.id);
+    if (fresh && info.serves && alike(link)) await replica.meet(info.id);
     threads.serversChanged();
   }
 

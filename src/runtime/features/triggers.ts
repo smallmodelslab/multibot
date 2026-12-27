@@ -195,7 +195,9 @@ export const setRoutine = async (
     const was = routines.find((each) => each.id === id);
     if (changed && !was) throw new Error("The user has deleted that routine.");
     const now = Date.now();
+    const madeAt = was ? was.madeAt : now;
     const routine: Routine = {
+      ...(madeAt !== undefined && { madeAt }),
       enabled: enabled ?? was?.enabled ?? true,
       id,
       instructions,
