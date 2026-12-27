@@ -18,6 +18,7 @@ import { draftsFeature } from "./features/drafts";
 import {
   thread,
   folder,
+  idle,
   rested,
   server,
   started,
@@ -167,6 +168,7 @@ const app = async () => {
           }
         };
         const made = result();
+        if (method === "tools/call") await at.waits;
         return made && answer({ id, jsonrpc: "2.0", result: made });
       }
       default:
@@ -185,6 +187,8 @@ const app = async () => {
       access = "";
     },
     seen,
+    // It answers what it is asked once this is over.
+    waits: Promise.resolve() as Promise<unknown>,
     url: `http://127.0.0.1:${(http.address() as AddressInfo).port}`,
   };
   return at;
@@ -419,6 +423,62 @@ test("a message a bot's code sends waits for the user, and goes out through the 
       { body: "Dinner?", to: ["bo@example.com"] },
       { body: "Yes", chatId: 7 },
     ]);
+  } finally {
+    close();
+    await one.threads.close();
+    await two.threads.close();
+    for (const dir of dirs) await rm(dir, { recursive: true });
+  }
+});
+
+test("a call on another server that outlives its run leaves the bot free to run again", async () => {
+  const dirs = [await folder(), await folder()];
+  const made = await app();
+  const { close, seen, url } = made;
+  const one: Server = server({
+    dir: dirs[0]!,
+    features: [connectors],
+    hostId: "one",
+    others: () => new Map([["two", two]]),
+  });
+  const two: Server = server({
+    dir: dirs[1]!,
+    features: [connectors],
+    hostId: "two",
+    others: () => new Map([["one", one]]),
+    says: [code('await mail.searchMessages("x")')],
+  });
+  await started(one);
+  await started(two);
+  try {
+    const { signIn } = (await ask(one, "add", mail(url))) as {
+      signIn: SignIn;
+    };
+    await fetch(signIn.url);
+    let answer = () => {};
+    made.waits = new Promise<void>((done) => (answer = done));
+    let called: Promise<unknown> | undefined;
+    const { ask: asks } = one;
+    one.ask = (...given) => (called = asks(...given));
+
+    const { id: threadId } = await two.threads.handle(thread("Ada"));
+    const say = () =>
+      two.threads.handle({
+        threadId,
+        text: "Hello",
+        type: "thread.send",
+        uploads: [],
+      });
+    await say();
+    await until(() => seen.calls.length > 0);
+    await two.threads.handle({ threadId, type: "thread.stop" });
+    await idle(two);
+    answer();
+    await called;
+    // What waited for it here goes on first.
+    await new Promise((wait) => setTimeout(wait, 10));
+    await say();
+    await rested(two, threadId, 1);
   } finally {
     close();
     await one.threads.close();
