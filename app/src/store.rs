@@ -553,8 +553,7 @@ impl Store {
                     match result {
                         Ok(outcome) => {
                             this.runtime_update = match outcome {
-                                CatchUp::Current => None,
-                                CatchUp::Unmanaged => Some(RuntimeUpdate::Failed("Update the runtime you use, then reopen Multibot.".into())),
+                                CatchUp::Current | CatchUp::Unmanaged => None,
                                 CatchUp::AnotherChannel { from, to } => Some(RuntimeUpdate::Switch { from, to }),
                                 CatchUp::Rejected => Some(RuntimeUpdate::Failed("This runtime couldn't start. Install a newer Multibot release.".into())),
                                 CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
