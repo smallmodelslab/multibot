@@ -14,9 +14,10 @@ use gpui_component::{
     input::{InputEvent, Textarea, TextareaState},
     v_flex,
 };
-use multibot_client::protocol::{Comment, Message};
+use multibot_client::protocol::Message;
 
 use crate::{
+    comments,
     kept::{keep, kept},
     sending::{From, Outgoing, Picked, take_unsent},
     theme::{ActivePalette as _, bot_focus},
@@ -45,14 +46,13 @@ pub struct Composer {
     pub field: Entity<TextareaState>,
     pub draft: Option<Draft>,
     files: Vec<Picked>,
-    pub comments: Vec<Comment>,
     /// Who it is to.
     pub name: SharedString,
     pub hue: f32,
     pub working: bool,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
-    _changes: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<ComposerEvent> for Composer {}
@@ -83,17 +83,20 @@ impl Composer {
             _ => cx.notify(),
         });
         field.update(cx, |field, cx| field.focus(window, cx));
+        let commented = cx.observe(&comments::comments(cx), |_, _, cx| {
+            cx.emit(ComposerEvent::Changed);
+            cx.notify();
+        });
         Self {
             thread,
             field,
             draft: None,
             files: Vec::new(),
-            comments: Vec::new(),
             name,
             hue: 215.,
             working: false,
             hold: None,
-            _changes: changes,
+            _subscriptions: [changes, commented],
         }
     }
 
@@ -283,7 +286,9 @@ impl Composer {
                 .join("\n\n");
             self.write(text, window, cx);
             self.files.splice(0..0, back.files);
-            self.comments.splice(0..0, back.comments);
+            comments::change(&self.thread, cx, |all| {
+                all.splice(0..0, back.comments);
+            });
             if let (None, Some(replied)) = (&self.draft, back.replied) {
                 self.draft = Some(Draft::Reply(replied));
             }
@@ -294,7 +299,8 @@ impl Composer {
         let editing = matches!(self.draft, Some(Draft::Edit(_)));
         self.hold.is_none()
             && (!self.text(cx).trim().is_empty()
-                || !editing && (!self.files.is_empty() || !self.comments.is_empty()))
+                || !editing
+                    && (!self.files.is_empty() || !comments::of(&self.thread, cx).is_empty()))
     }
 
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -307,7 +313,7 @@ impl Composer {
             draft => ComposerEvent::Send(Outgoing {
                 text,
                 files: std::mem::take(&mut self.files),
-                comments: std::mem::take(&mut self.comments),
+                comments: comments::change(&self.thread, cx, std::mem::take),
                 replied: match draft {
                     Some(Draft::Reply(message)) => Some(message),
                     _ => None,
@@ -397,7 +403,7 @@ impl Composer {
                 0,
             ));
         }
-        for (index, comment) in self.comments.iter().enumerate() {
+        for (index, comment) in comments::of(&self.thread, cx).to_vec().iter().enumerate() {
             chips.push(self.chip(
                 format!("comment-{index}").into(),
                 comment.on.clone().into(),
@@ -405,8 +411,7 @@ impl Composer {
                 None,
                 cx,
                 |this, index, _, cx| {
-                    this.comments.remove(index);
-                    cx.notify();
+                    comments::change(&this.thread, cx, |all| all.remove(index));
                 },
                 index,
             ));

@@ -508,14 +508,22 @@ impl Conversation {
                 .text_color(cx.palette().text_secondary)
         };
         if let Some(hold) = self.talk.hold() {
-            return Some(line(cx).child(hold).into_any_element());
+            return Some(
+                line(cx)
+                    .child(div().min_w_0().child(hold))
+                    .into_any_element(),
+            );
         }
         let state = store::state(cx)?;
         let host = self.talk.without_model(&state)?;
         let name = &self.talk.name;
         Some(if host.this {
             line(cx)
-                .child(format!("Sign in to ChatGPT or Grok so {name} can answer."))
+                .child(
+                    div()
+                        .min_w_0()
+                        .child(format!("Sign in to ChatGPT or Grok so {name} can answer.")),
+                )
                 .child(
                     quiet_button("model-settings", "Settings")
                         .on_click(|_, _, cx| crate::nav::open_pane(crate::nav::Pane::Settings, cx)),
@@ -523,10 +531,10 @@ impl Conversation {
                 .into_any_element()
         } else {
             line(cx)
-                .child(format!(
+                .child(div().min_w_0().child(format!(
                     "Sign in to ChatGPT or Grok on {} so {name} can answer.",
                     host.name
-                ))
+                )))
                 .into_any_element()
         })
     }

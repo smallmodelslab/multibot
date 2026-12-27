@@ -5,6 +5,7 @@ mod avatar;
 #[cfg(feature = "capture")]
 mod capture;
 mod cards;
+mod comments;
 mod composer;
 mod conversation;
 mod details;
@@ -185,6 +186,7 @@ fn main() {
         files::init(cx);
         sending::init(cx);
         nav::init(cx);
+        comments::init(cx);
         shortcuts::init(cx);
         links::init(cx);
         team::init(cx);

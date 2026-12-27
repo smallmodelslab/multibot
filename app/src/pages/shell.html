@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>{title}</title>
+<style>
+  :root { --background: light-dark(#ffffff, #18181b); color-scheme: light dark; }
+  body { background: var(--background); margin: 0; overflow: hidden; }
+  body::before { background: linear-gradient(var(--background), transparent); content: ""; height: 16px; inset: 0 0 auto; pointer-events: none; position: absolute; }
+  iframe { border: 0; color-scheme: light dark; display: block; height: 100vh; width: 100vw; }
+</style>
+<iframe sandbox="{sandbox}" title="{title}"></iframe>
+<script>
+  // Around the page, which reaches nothing: hands on what it says and is told.
+  const { at, key, print } = {options};
+  const frame = document.querySelector("iframe");
+  const webview = window.ipc;
+  const tell = (message) => frame.contentWindow.postMessage(message, "*");
+  const say = (heard) => {
+    let body;
+    try {
+      body = JSON.stringify({ ...heard, key });
+    } catch {
+      return;
+    }
+    if (webview) webview.postMessage(body);
+    else fetch("said", { body, method: "POST" }).catch(() => {});
+  };
+  addEventListener("message", ({ data, source }) => {
+    if (source !== frame.contentWindow || Object(data) !== data) return;
+    if (print) {
+      if (data.type === "ready") tell({ type: "print" });
+      return;
+    }
+    // Whether the user just pressed something in it.
+    const pressed = navigator.userActivation.isActive && document.activeElement === frame;
+    say({ pressed, said: data });
+  });
+  frame.addEventListener("load", () => frame.src && say({ loaded: true }));
+  window.receive = ({ load, message }) => {
+    if (message) tell(message);
+    else frame.src = at + load;
+  };
+  if (print) receive({ load: "print" });
+  else if (webview) say({ opened: true });
+  else {
+    const told = new EventSource("told");
+    told.onmessage = ({ data }) => receive(JSON.parse(data));
+    // Not before it hears the answer.
+    told.onopen = () => say({ opened: true });
+  }
+</script>
+</html>

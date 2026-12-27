@@ -184,6 +184,9 @@ pub struct Comment {
     pub text: String,
     /// What tells the bot alone which part it is.
     pub part: String,
+    /// The part, as only the window that made it knows it.
+    #[serde(skip)]
+    pub key: String,
 }
 
 pub fn comments_text(comments: &[Comment]) -> String {

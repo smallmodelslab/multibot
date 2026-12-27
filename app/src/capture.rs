@@ -199,6 +199,8 @@ async fn perform(script: String, folder: PathBuf, cx: &mut AsyncApp) -> Result<(
     let stage = Stage { window, folder };
     // Pictures are of where things come to rest.
     cx.update(|cx| cx.set_reduce_motion(true));
+    #[cfg(windows)]
+    crate::pages::take_pictures();
     for _ in 0..300 {
         stage.settle(50, cx).await?;
         if cx.update(|cx| store::threads(cx).is_some()) {

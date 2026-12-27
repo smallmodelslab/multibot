@@ -74,10 +74,11 @@ impl Look for Page {
             .id("page")
             .gap(px(10.))
             .child(icon(IconName::FileChartColumn).text_color(colors.text_secondary))
-            .child(strong(title))
+            .child(strong(title).min_w_0())
             .when(updated, |card| {
                 card.child(
                     div()
+                        .flex_shrink_0()
                         .text_size(px(12.))
                         .text_color(colors.text_muted)
                         .child("Updated below"),

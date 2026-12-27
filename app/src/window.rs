@@ -15,14 +15,16 @@ use crate::{
     details::{self, Details},
     kept::{keep, kept},
     library::Library,
-    nav::{self, Nav, Pane, Tab, nav, open_pane, open_thread, revisit, toggle_details},
+    nav::{self, Beside, Nav, Pane, Tab, nav, open_pane, open_thread, revisit, toggle_details},
+    pages,
     plugins::Plugins,
     search,
     settings::Settings,
     shortcuts::{
-        Back, CloseWindow, CycleThreads, CycleThreadsBack, Find, FocusComposer, Forward, FullScreen,
-        Minimize, NewThread, NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, Search, SendMessage,
-        ShowShortcuts, ThreadSettings, ToggleDetails, ToggleSidebar, show,
+        Back, CloseWindow, CommentOnPage, CycleThreads, CycleThreadsBack, Find, FocusComposer,
+        Forward, FullScreen, Minimize, NewThread, NextThread, OpenLibrary, OpenNth, OpenPlugins,
+        OpenSettings, PreviousThread, Search, SendMessage, ShowShortcuts, ThreadSettings,
+        ToggleDetails, ToggleSidebar, show,
     },
     sidebar::{Sidebar, order},
     starting,
@@ -42,6 +44,8 @@ pub struct MainView {
     sidebar: Entity<Sidebar>,
     conversation: Option<(SharedString, Entity<Conversation>)>,
     details: Option<(SharedString, Entity<Details>)>,
+    /// A page of a thread's in the details' place, which stays as it closes.
+    beside: Option<(SharedString, Beside, Entity<pages::Panel>)>,
     pane: Option<(Pane, AnyView)>,
     resizing: bool,
     /// The thread last seen, and its newest message then.
@@ -84,6 +88,7 @@ impl MainView {
             sidebar: cx.new(Sidebar::new),
             conversation: None,
             details: None,
+            beside: None,
             pane: None,
             resizing: false,
             seen: None,
@@ -234,19 +239,45 @@ impl Render for MainView {
                 .into_any_element();
         }
         let Nav { pane, details, .. } = *nav(cx).read(cx);
+        let opened = nav(cx).read(cx).beside.clone();
         let talk = talk::current(cx);
         let hidden = kept(cx).sidebar_hidden;
         let width = kept(cx).sidebar_width;
         let pace = if self.resizing { 1 } else { 280 };
         let sidebar = moving("sidebar", if hidden { 0. } else { width }, pace, window, cx);
-        let shows = details && pane.is_none() && talk.is_some();
+        let room = f32::from(window.viewport_size().width) - if hidden { 0. } else { width };
+        let page_width = pages::width(room);
+        let shown = talk.as_ref().filter(|_| pane.is_none());
+        let page_beside = shown.zip(opened);
+        let shows = details && shown.is_some_and(|talk| !talk.starts);
         let beside = moving(
             "details",
-            if shows { details::WIDTH } else { 0. },
+            match &page_beside {
+                Some(_) => page_width,
+                None if shows => details::WIDTH,
+                None => 0.,
+            },
             280,
             window,
             cx,
         );
+        if let Some((talk, Beside::Page(page))) = &page_beside {
+            let place = (talk.id.clone(), Beside::Page(page.clone()));
+            if self
+                .beside
+                .as_ref()
+                .is_none_or(|(id, of, _)| (id, of) != (&place.0, &place.1))
+            {
+                let view =
+                    cx.new(|cx| pages::Panel::new((*talk).clone(), page.clone(), window, cx));
+                self.beside = Some((place.0, place.1, view));
+            }
+        } else if shows
+            || beside < 0.5
+            || talk.as_ref().map(|talk| &talk.id) != self.beside.as_ref().map(|(id, ..)| id)
+        {
+            self.beside = None;
+        }
         let page = match (pane, &talk) {
             (Some(pane), _) => {
                 self.conversation = None;
@@ -259,18 +290,21 @@ impl Render for MainView {
             _ => None,
         };
         let aside = match &talk {
-            Some(talk) if beside > 0.5 => {
+            Some(talk) if beside > 0.5 && self.beside.is_none() => {
                 if self.details.as_ref().is_none_or(|(id, _)| *id != talk.id) {
                     let view = cx.new(|cx| Details::new(talk.clone(), window, cx));
                     self.details = Some((talk.id.clone(), view));
                 }
-                self.details.as_ref().map(|(_, view)| view.clone())
+                self.details.as_ref().map(|(_, view)| view.clone().into())
             }
             _ => {
                 self.details = None;
-                None
+                let page = self.beside.as_ref();
+                page.map(|(.., view)| AnyView::from(view.clone()))
             }
         };
+        let paged = self.beside.is_some();
+        let aside_width = if paged { page_width } else { details::WIDTH };
         let composer = self
             .conversation
             .as_ref()
@@ -329,6 +363,11 @@ impl Render for MainView {
             .on_action(|_: &OpenSettings, _, cx| open_pane(Pane::Settings, cx))
             .on_action(|_: &ToggleDetails, _, cx| toggle_details(None, cx))
             .on_action(|_: &ThreadSettings, _, cx| toggle_details(Some(Tab::Details), cx))
+            .on_action(cx.listener(|this, _: &CommentOnPage, _, cx| {
+                if let Some((.., page)) = &this.beside {
+                    page.update(cx, |page, cx| page.toggle_commenting(cx));
+                }
+            }))
             .on_action(|_: &ShowShortcuts, window, cx| {
                 if !window.has_active_dialog(cx) {
                     show(window, cx);
@@ -371,9 +410,25 @@ impl Render for MainView {
                             .children(aside.map(|view| {
                                 div()
                                     .h_full()
-                                    .w(px(details::WIDTH))
-                                    .when(!cfg!(target_os = "macos"), |column| column.pt(px(34.)))
-                                    .bg(cx.palette().background_1)
+                                    .w(px(aside_width))
+                                    .map(|column| {
+                                        let colors = cx.palette();
+                                        if paged {
+                                            column
+                                                .border_l_1()
+                                                .border_color(colors.border)
+                                                .bg(colors.background_0)
+                                                .when(!cfg!(target_os = "macos"), |column| {
+                                                    column.pt(px(34.))
+                                                })
+                                        } else {
+                                            column
+                                                .when(!cfg!(target_os = "macos"), |column| {
+                                                    column.pt(px(34.))
+                                                })
+                                                .bg(colors.background_1)
+                                        }
+                                    })
                                     .child(view)
                             })),
                     ),

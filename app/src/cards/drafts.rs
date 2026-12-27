@@ -170,7 +170,9 @@ impl Look for Copying {
         let words = if *editing {
             writes(body, this.data.title.clone()).into_any_element()
         } else {
-            SelectableText::new("body", text).into_any_element()
+            // Where it is to write in.
+            let words = SelectableText::new("body", text);
+            div().py(px(8.)).child(words).into_any_element()
         };
         frame()
             .width(WIDTH)
