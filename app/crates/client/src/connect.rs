@@ -117,12 +117,12 @@ impl fmt::Display for Mismatch {
         if self.runtime_older() {
             write!(
                 f,
-                "Multibots' runtime {version} is older than this app needs."
+                "Multibot's runtime {version} is older than this app needs."
             )
         } else {
             write!(
                 f,
-                "Multibots' runtime {version} is newer than this app. Update the app."
+                "Multibot's runtime {version} needs a newer app. Choose Check for Updates in Multibot."
             )
         }
     }
@@ -152,7 +152,7 @@ pub struct Connection {
 }
 
 fn stopped() -> anyhow::Error {
-    anyhow!("Multibots' runtime stopped.")
+    anyhow!("Multibot's runtime stopped.")
 }
 
 impl Connection {
@@ -166,7 +166,7 @@ impl Connection {
         let opening = Self::shake(home, client);
         let (connection, events) = tokio::time::timeout(Duration::from_secs(5), opening)
             .await
-            .map_err(|_| anyhow!("Multibots' runtime did not answer."))??;
+            .map_err(|_| anyhow!("Multibot's runtime did not answer."))??;
         let Hello {
             minimum, protocol, ..
         } = connection.runtime;
@@ -211,7 +211,7 @@ impl Connection {
         }
         let mut line = Vec::new();
         if read.read_until(b'\n', &mut line).await? == 0 {
-            bail!("Multibots' runtime closed the connection.");
+            bail!("Multibot's runtime closed the connection.");
         }
         let Answer { hello } = serde_json::from_slice(&line)?;
         let theirs = &hello.challenge;
@@ -219,7 +219,7 @@ impl Connection {
             || !proven(proof(token, "runtime", &ours, theirs), &hello.proof)
         {
             bail!(
-                "Something other than Multibots' runtime answered at {}.",
+                "Something other than Multibot's runtime answered at {}.",
                 path.display()
             );
         }
@@ -265,7 +265,7 @@ impl Connection {
             }
             let value = answered.await.map_err(|_| stopped())??;
             serde_json::from_value(value)
-                .with_context(|| format!("Multibots' runtime answered {method} unexpectedly"))
+                .with_context(|| format!("Multibot's runtime answered {method} unexpectedly"))
         }
     }
 }
@@ -339,7 +339,7 @@ async fn run<S: AsyncRead + AsyncWrite>(
         ended = hearing => ended,
     };
     if let Err(error) = ended {
-        eprintln!("The connection to Multibots' runtime ended: {error:#}");
+        eprintln!("The connection to Multibot's runtime ended: {error:#}");
     }
     // Those still waiting hear that it stopped, and no more are taken.
     pending.lock().unwrap().take();

@@ -37,7 +37,23 @@ pub struct Asset {
 
 /// What a product's channel has released last.
 pub async fn newest(product: &str, channel: &str) -> Result<Release> {
-    let url = format!("{}/{product}/channels/{channel}.json", origin());
+    catalog(format!("{}/{product}/channels/{channel}.json", origin())).await
+}
+
+/// The release shipped alongside a particular app, even if the channel has moved on.
+pub async fn published(product: &str, version: &semver::Version) -> Result<Release> {
+    let release = catalog(format!(
+        "{}/{product}/releases/{version}/release.json",
+        origin()
+    ))
+    .await?;
+    if release.version != version.to_string() {
+        bail!("The catalog doesn't name {product} {version}.");
+    }
+    Ok(release)
+}
+
+async fn catalog(url: String) -> Result<Release> {
     tokio::task::spawn_blocking(move || {
         fetch(&url)?
             .read_json()

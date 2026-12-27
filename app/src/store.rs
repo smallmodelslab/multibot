@@ -479,10 +479,21 @@ impl Store {
         let (doing, mut done) = mpsc::unbounded();
         let options = cx.update(|cx| options(cx));
         let connecting = io().spawn(async move {
-            install::ensure(&options, |progress| {
+            let connected = install::ensure(&options, |progress| {
                 doing.unbounded_send(progress).ok();
             })
-            .await
+            .await?;
+            let running = connected.0.runtime.version.clone();
+            io().spawn(async move {
+                if let Err(error) = install::catch_up(&options, updates::VERSION, &running).await {
+                    client_log::warn(
+                        "runtime",
+                        "Couldn't download the runtime for this version of Multibot.",
+                        json!({ "error": format!("{error:#}") }),
+                    );
+                }
+            });
+            Ok::<_, anyhow::Error>(connected)
         });
         while let Some(progress) = done.next().await {
             this.update(cx, |this, cx| this.set_status(Status::Doing(progress), cx))?;

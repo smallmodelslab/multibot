@@ -166,10 +166,18 @@ const inPlace = async (from: string, to: string) => {
 // already, and points the command at it unless that leads to a newer one.
 // The release appears in versions/ only once every check has passed, and
 // one kept from before is checked again before the command leads to it.
-export const install = async (version: string, archive?: string) => {
+export const install = async (
+  version: string,
+  archive?: string,
+  automatic = false,
+) => {
   if (!SEMVER.test(version))
     throw new Error(`${version} is not a release version.`);
   await locked(async () => {
+    // The app can be downloading while the supervisor rolls back this
+    // release. Only a manual install should try a rejected version again.
+    if (automatic && rejected(version))
+      throw new Error(`Multibot's runtime ${version} could not start here.`);
     const release = join(versions, version);
     if (!existsSync(release)) {
       if (!archive)
@@ -191,7 +199,7 @@ export const install = async (version: string, archive?: string) => {
 };
 
 // Installs a downloaded archive, named as published; its version.
-export const installArchive = async (path: string) => {
+export const installArchive = async (path: string, automatic = false) => {
   const [name, prefix, suffix] = [
     basename(path),
     `${product}-`,
@@ -202,7 +210,7 @@ export const installArchive = async (path: string) => {
       `${name} is not named as a release of Multibot's runtime for this computer.`,
     );
   const version = name.slice(prefix.length, -suffix.length);
-  await install(version, path);
+  await install(version, path, automatic);
   return version;
 };
 
@@ -235,7 +243,7 @@ export const update = async (
     );
   if (!available || !apply) return { available, latest };
   if (existsSync(join(versions, latest))) {
-    await install(latest);
+    await install(latest, undefined, true);
     return { available, latest };
   }
   const name = `${product}-${latest}-${releaseTarget()}.tar.gz`;
@@ -254,7 +262,7 @@ export const update = async (
     for await (const chunk of createReadStream(archive)) hash.update(chunk);
     if (hash.digest("hex") !== asset.sha256)
       throw new Error(`${name} is not the one the catalog names.`);
-    await install(latest, archive);
+    await install(latest, archive, true);
   } finally {
     await rm(folder, { force: true, recursive: true });
   }
