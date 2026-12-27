@@ -328,18 +328,22 @@ pub async fn catch_up(
         return Ok(CatchUp::Current);
     }
     let versions = install_folder().join("versions");
-    let Some(linked) = linked(&versions) else {
-        return Ok(CatchUp::Unmanaged);
-    };
+    let linked = linked(&versions);
     // Match the app that's running. Picking a different channel for the
     // next app update mustn't move the service to that channel.
-    if linked > current && channel(&current) != channel(&linked) {
+    if linked
+        .as_ref()
+        .is_some_and(|next| next > &current && channel(&current) != channel(next))
+    {
         // Already switching channels. Recheck when that release takes over.
         return Ok(CatchUp::Staged);
     }
-    if linked <= version && rejected(app) {
+    if linked.as_ref().is_none_or(|next| next <= &version) && rejected(app) {
         return Ok(CatchUp::Rejected);
     }
+    let Some(linked) = linked else {
+        return Ok(CatchUp::Unmanaged);
+    };
     if linked >= version {
         return Ok(CatchUp::Staged);
     }
