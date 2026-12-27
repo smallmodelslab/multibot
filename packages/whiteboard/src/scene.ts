@@ -110,7 +110,7 @@ const containerOf = (element: BoardElement) =>
 // A line's or stroke's points on the board: relative to its first point,
 // then turned by its angle about their middle, as Excalidraw turns a
 // straight line (a curved one turns about its curve's middle, near this).
-export const boardPoints = (element: BoardElement): [number, number][] => {
+const boardPoints = (element: BoardElement): [number, number][] => {
   const points = (element.points as [number, number][]).map(
     ([x, y]) => [element.x + x, element.y + y] as [number, number],
   );
@@ -391,7 +391,8 @@ export const whiteboardEditSchema = object({
         height: size,
         text: label("A text's text, or a shape's or line's label."),
         fontSize: { type: "number", minimum: 8, maximum: 200 },
-        points: points(2000, "The new points of a line, arrow or freehand stroke"),
+        // An existing line can have more points than tools may add in one new line.
+        points: points(2000, "Replacement points for an existing line, arrow or freehand stroke"),
         strokeColor: colour,
         backgroundColor: colour,
       },
@@ -512,15 +513,17 @@ export const applyEdit = (
     lineHeight,
     autoResize: true,
   });
-  // A label sits in the middle of a shape, or of a line's first segment.
+  // A path's label goes at its middle point or halfway along its middle segment.
   const middleOf = (element: BoardElement) => {
     if (!Array.isArray(element.points))
       return {
         x: element.x + element.width / 2,
         y: element.y + element.height / 2,
       };
-    const [[x0, y0], [x1, y1]] = element.points as [[number, number], [number, number]];
-    return { x: element.x + (x0 + x1) / 2, y: element.y + (y0 + y1) / 2 };
+    const path = boardPoints(element);
+    const [x0, y0] = path[Math.floor((path.length - 1) / 2)]!;
+    const [x1, y1] = path[Math.floor(path.length / 2)]!;
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
   };
   const boundTo = (element: BoardElement) =>
     (element.boundElements ?? []) as { id: string; type: string }[];
@@ -533,6 +536,7 @@ export const applyEdit = (
     const size = measure(text, points);
     const middle = middleOf(container);
     return {
+      angle: container.type === "arrow" ? 0 : ((container.angle as number | undefined) ?? 0),
       x: middle.x - size.width / 2,
       y: middle.y - size.height / 2,
       ...size,
@@ -547,10 +551,11 @@ export const applyEdit = (
         text,
         originalText: text,
       });
+    const at = centred(container, text);
     const made = make(
       "text",
-      centred(container, text),
-      { strokeColor: container.strokeColor as string },
+      at,
+      { strokeColor: container.strokeColor as string, angle: at.angle },
       {
         ...textFields(text, fontSize),
         textAlign: "center",
@@ -645,6 +650,10 @@ export const applyEdit = (
       );
     if (change.fontSize !== undefined && element.type !== "text")
       throw new Error("Only text has a fontSize.");
+    if (change.fileId !== undefined && element.type !== "image")
+      throw new Error("Only images have a fileId.");
+    if (change.name !== undefined && element.type !== "frame")
+      throw new Error("Only frames have a name.");
     if (change.backgroundColor !== undefined && element.type === "text")
       throw new Error(`Text has no background; ${change.id} is text.`);
     const { id: _id, text, ...patch } = change;

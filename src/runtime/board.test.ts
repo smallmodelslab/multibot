@@ -125,7 +125,7 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
             await board.update(label.id, {fontSize:16})
             const current = await board.get(box.id)
             await board.update(box.id, {angle:current.angle, text:"Net growth", strokeColor:"#373737"})
-            const arrow = await board.add({type:"arrow", points:[[100,130],[140,130]], angle:90})
+            const arrow = await board.add({type:"arrow", points:[[100,130],[120,150],[140,130]], angle:90, text:"Total"})
             const {points} = await board.get(arrow.id)
             await board.update(arrow.id, {points:points.map(([x,y])=>[x+40,y])})`,
           );
@@ -173,13 +173,21 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
     assert.ok(Math.abs((box?.angle as number) - Math.PI / 6) < 1e-8);
     assert.equal(label?.text, "Net growth");
     assert.equal(label?.fontSize, 16);
+    assert.equal(label?.angle, box?.angle);
     assert.equal(label?.strokeColor, "#373737");
     const arrow = elements.find((e) => e.type === "arrow")!;
-    assert.deepEqual([arrow.x, arrow.y, arrow.angle], [160, 110, 0]);
+    assert.deepEqual([arrow.x, arrow.y, arrow.angle], [140, 130, Math.PI / 2]);
     assert.deepEqual(arrow.points, [
       [0, 0],
-      [0, 40],
+      [20, 20],
+      [40, 0],
     ]);
+    const total = elements.find((e) => e.containerId === arrow.id)!;
+    assert.equal(total.angle, 0);
+    assert.deepEqual(
+      [total.x + total.width / 2, total.y + total.height / 2],
+      [150, 140],
+    );
     assert.ok(asked[0]?.includes("attachments/growth.csv"));
     assert.ok(!asked[0]?.includes("board.typst("));
     assert.ok(!asked[0]?.includes("board.screenshot("));

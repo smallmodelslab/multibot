@@ -4279,8 +4279,10 @@ export class Threads {
         const reads = this.reads(thread);
         const [first] = reads;
         const onBoard = first?.startsWith(boardMessage) === true;
-        if (!onBoard) delete thread.board;
-        else if ((!begun && !waited) || thread.board?.prompt !== first) {
+        if (!onBoard) {
+          if (reads.some((id) => id.startsWith(ownMessage)))
+            delete thread.board;
+        } else if ((!begun && !waited) || thread.board?.prompt !== first) {
           thread.board = {
             prompt: first,
             edited: !!waited?.boardEdited,
@@ -4628,7 +4630,8 @@ export class Threads {
           thread.paused = [
             ...thread.paused,
             {
-              ...(thread.board?.edited && { boardEdited: true as const }),
+              ...(onBoard &&
+                thread.board?.edited && { boardEdited: true as const }),
               calls: asks.map(({ callId, cardId, input, tool }) => ({
                 callId,
                 cardId,

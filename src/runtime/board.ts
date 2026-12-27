@@ -2,7 +2,6 @@ import type { Typeset } from "@wrkrsh/multibots-runtime";
 import {
   applyEdit,
   boardBounds,
-  boardPoints,
   type BoardElement,
   type BoardFile,
   type WhiteboardEdit,
@@ -49,7 +48,7 @@ export const boardInstructions = `The user is working on this thread's whiteboar
 const guide = ({ typeset, screenshot }: BoardHost) =>
   [
     `Run JavaScript on the shared whiteboard. Top-level await and console.log work. Variables persist between calls in this run. Await each board method. The last expression is printed. Coordinates are in board units, x right, y down.
-await board.list() summarizes live elements in paint order. await board.bounds() gives their bounding box or null. await board.get(id) reads an element in full, including absolute points after rotation. Replacing points sets a new path, with no rotation unless you give a new angle.`,
+await board.list() summarizes live elements in paint order. await board.bounds() gives their bounding box or null. await board.get(id) reads an element in full. Coordinates and points are absolute, before the element's angle is applied about its centre. Replacing points keeps the angle. Set angle:0 for points already in their final positions.`,
     screenshot &&
       "Check your layout with await board.screenshot(). It returns a PNG to you. Pass an array of ids to zoom in.",
     'const note = await board.text("Open questions", {x:0,y:0,fontSize:26,strokeColor:"#215aca"})',
@@ -197,8 +196,13 @@ const summary = (element: BoardElement) => {
 const full = (element: BoardElement) => ({
   ...element,
   ...summary(element),
-  // Reads and edits both use absolute points, including the current rotation.
-  ...(Array.isArray(element.points) && { points: boardPoints(element) }),
+  // Keep rotation separate. Only the renderer knows the exact centre of a curve.
+  ...(Array.isArray(element.points) && {
+    points: element.points.map(([x, y]: [number, number]) => [
+      element.x + x,
+      element.y + y,
+    ]),
+  }),
   source: typstOf(element),
 });
 
@@ -409,8 +413,8 @@ export class BoardRepl {
         file,
       );
     }
-    if (change.name !== undefined && element.type !== "frame")
-      throw new Error("Only frames have a name.");
+    if (change.points && change.angle === undefined)
+      change.angle = (element.angle as number | undefined) ?? 0;
     if (
       change.text !== undefined &&
       ["image", "frame", "freedraw"].includes(element.type)
