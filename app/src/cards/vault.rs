@@ -249,7 +249,7 @@ impl Look for Form {
                 .child(says)
                 .into_any_element();
         }
-        let deciding = this.deciding.is_some();
+        let deciding = this.deciding(cx).is_some();
         let kept = unseen.map(|unseen| {
             format!(
                 "Goes straight into {}. {bot} isn't shown {unseen}.",
@@ -425,7 +425,7 @@ impl Look for Secret {
             .flex_1()
             .mx(px(-8.))
             .aria_label(data.description.clone())
-            .disabled(this.deciding.is_some())
+            .disabled(this.deciding(cx).is_some())
             .on_paste(move |item, window, cx| {
                 let Some(text) = item.text().filter(|text| text.contains('\n')) else {
                     return false;

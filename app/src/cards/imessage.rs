@@ -49,13 +49,13 @@ fn send_hold(draft: &Draft, hosts: &[Host]) -> Option<SharedString> {
 
 impl CardView<Texting> {
     fn answer(&mut self, send: bool, cx: &mut Context<Self>) {
-        self.deciding = Some(if send { "send" } else { "decline" });
+        let answered = self.decides(if send { "send" } else { "decline" }, cx);
         let (thread, message, at) = (self.thread().clone(), self.of.message.clone(), self.data.at);
         let args = json!({ "threadId": &*thread, "messageId": &*message, "send": send });
-        let decided = store::call::<Value>(command("draft.decide", args), cx);
-        cx.spawn(async move |this, cx| {
-            let decided = decided.await;
-            cx.update(|cx| match decided {
+        let done = store::call::<Value>(command("draft.decide", args), cx);
+        cx.spawn(async move |_, cx| {
+            let done = done.await;
+            cx.update(|cx| match done {
                 // It says so ahead of the servers, unless it moved on since.
                 Ok(_) => store::patch_thread(&thread, cx, |detail| {
                     for each in &mut detail.messages {
@@ -78,14 +78,9 @@ impl CardView<Texting> {
                     toast::error(&error, cx);
                 }
             });
-            this.update(cx, |this, cx| {
-                this.deciding = None;
-                cx.notify();
-            })
-            .ok();
+            cx.update(|cx| super::decided(&answered, cx));
         })
         .detach();
-        cx.notify();
     }
 }
 

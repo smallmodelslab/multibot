@@ -245,7 +245,7 @@ export default function Home() {
   useTeamsFresh();
   const now = Date.now();
   const typed = query.trim().toLowerCase();
-  const servers = hosts.filter(({ server }) => server);
+  const servers = hosts.filter(({ serves }) => serves);
   const usable = servers.some((host) => !outdated(host));
   const unread = ({ thread: { id, last } }: Chat) =>
     last?.role === "bot" && !last.known && seen[id] !== last.id;

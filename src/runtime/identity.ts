@@ -35,8 +35,10 @@ export const newIdentity = ({ createdAt, id }: Main): Identity => ({
   voice: defaultVoice,
 });
 
-// A thread as it was kept while the user had several bots, each with one.
+// A thread as it was kept while the user had several bots, each with one, and
+// when that last changed.
 export type BotBefore = Main & {
+  at: number;
   name: string;
   hue: number;
   instructions: string;
@@ -59,6 +61,7 @@ export const identityOf = (
     accessories: accessoriesSchema.parse(
       bot.accessories ?? defaultAccessories(bot.id),
     ),
+    at: bot.at,
     hue: bot.hue,
     instructions: bot.instructions,
     name: bot.name,

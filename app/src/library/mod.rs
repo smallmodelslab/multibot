@@ -521,6 +521,9 @@ fn entry(label: &'static str, mark: IconName, why: Option<&SharedString>) -> Pop
 
 impl Library {
     fn show(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if filter == self.filter {
+            return;
+        }
         self.filter = filter;
         self.shown.clear();
         cx.notify();

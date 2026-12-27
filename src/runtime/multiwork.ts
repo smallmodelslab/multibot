@@ -79,12 +79,14 @@ const shown = (text: string) =>
 
 // The bots this server writes, each with its hook, made the first time; the
 // hooks it listens to, which are also those of the threads that were bots of
-// their own, as the relay may still hold wakes for them; and how a wake reaches
-// one: in its inbox, from the account it came from, by an id the wake gives,
-// settling once every server has it.
+// their own, as the relay may still hold wakes for them; a thread's hook,
+// whichever server writes it; and how a wake reaches one: in its inbox, from
+// the account it came from, by an id the wake gives, settling once every server
+// has it.
 export type RosterSource = {
   roster: (account: string) => Promise<RosterBot[]>;
   hooks: () => Map<string, SavedWebhook>;
+  hook: (botId: string) => SavedWebhook | null | undefined;
   wake: (
     botId: string,
     wakeId: string,
@@ -738,7 +740,7 @@ export class Multiwork {
   ) {
     const saved = this.saved;
     const source = this.source;
-    const hook = source?.hooks().get(botId);
+    const hook = source?.hook(botId);
     if (!saved || !source || hook?.listen !== listen) return;
     const id = signedWake(hook.secret!, headers, body);
     let wake: Envelope | null = null;

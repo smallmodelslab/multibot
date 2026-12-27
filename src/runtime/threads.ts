@@ -989,18 +989,24 @@ export class Threads {
     if (this.options.bot) return;
     this.identity = await this.shared<Identity | null>(identityFile, null);
     if (this.identity) return;
+    const changedAt = (id: string, file: string) =>
+      this.options.replica.paths(id).find(([path]) => path === file)?.[1] ?? 0;
     const before = [...this.threads.values()].flatMap(({ saved }) =>
-      "name" in saved ? [saved as unknown as BotBefore] : [],
+      "name" in saved
+        ? [
+            {
+              ...(saved as unknown as Omit<BotBefore, "at">),
+              at: changedAt(saved.id, files.saved),
+            },
+          ]
+        : [],
     );
     if (!before.length) return;
     const { botId } = await this.shared<{ botId: string | null }>(
       "primary.json",
       { botId: null },
     );
-    const [, at = 0] =
-      this.options.replica
-        .paths(sharedId)
-        .find(([path]) => path === "primary.json") ?? [];
+    const at = changedAt(sharedId, "primary.json");
     await this.saveIdentity(identityOf(before, { at, botId }));
   }
 
@@ -1262,7 +1268,11 @@ export class Threads {
     ];
   }
 
-  // The Multiwork hooks of the threads this server writes.
+  // The Multiwork hook of a thread, and those of the ones this server writes.
+  hook(threadId: string) {
+    return this.threads.get(threadId)?.multiwork;
+  }
+
   hooks() {
     const hooks = new Map<string, SavedWebhook>();
     for (const [id, { multiwork }] of this.threads)
@@ -2995,20 +3005,16 @@ export class Threads {
     this.options.onChange(threadId);
   }
 
-  // This server listens to the webhooks of the threads it writes.
+  // This server listens to the webhooks of the routines it starts.
   private listen() {
     this.options.webhooks.listen(
       new Map(
-        this.started && !this.closed
-          ? [...this.threads]
-              .filter(([threadId]) => this.mine(threadId))
-              .flatMap(([, thread]) => {
-                const hooked = hookedIds(thread);
-                return Object.entries(thread.webhooks).filter(([id]) =>
-                  hooked.has(id),
-                );
-              })
-          : [],
+        [...this.threads].flatMap(([threadId, { routines, webhooks }]) => {
+          const hooked = hookedIds({
+            routines: routines.filter((each) => this.minds(threadId, each)),
+          });
+          return Object.entries(webhooks).filter(([id]) => hooked.has(id));
+        }),
       ),
     );
   }
@@ -3078,8 +3084,8 @@ export class Threads {
         thread.routines.includes(routine) &&
         (this.pauses.get(routine) ?? 0) === pauses;
       return this.exclusive(threadId, async () => {
-        // Another server writes the bot now: the relay sends it there.
-        if (!this.mine(threadId)) throw notMine();
+        // Another server starts it now: the relay sends it there.
+        if (!this.minds(threadId, routine)) throw notMine();
         if (thread.webhooks[routineId]?.listen !== listen) return;
         await this.takeRequest(
           threadId,
@@ -3458,7 +3464,7 @@ export class Threads {
             nextOf(routine, now) !== null,
         );
         // One-offs whose time passed while their routines were off.
-        const missed = thread.routines.some(
+        const missed = thread.routines.filter(
           (routine) => !routine.enabled && onceDue(routine, now),
         );
         if (fresh.length) {
@@ -3469,7 +3475,8 @@ export class Threads {
           }
           await this.save(threadId, thread);
         }
-        if (due.length || lost.length || missed) {
+        const moved = [...due, ...lost, ...missed];
+        if (moved.length) {
           for (const routine of [...due, ...lost]) {
             const next = nextOf(routine, now);
             routine.nextRunAt =
@@ -3491,7 +3498,11 @@ export class Threads {
             }
             return left !== null;
           });
-          await this.saveRoutines(threadId, thread);
+          // One left to an earlier release's server only moves on here: saved,
+          // it would be newer than what the user changed of it there since.
+          if (moved.some((routine) => !this.leaves(threadId, routine)))
+            await this.saveRoutines(threadId, thread);
+          else this.options.onChange(threadId);
         }
         await this.resume(threadId, thread);
       });

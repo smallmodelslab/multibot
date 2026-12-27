@@ -7,7 +7,7 @@ use image::{Frame, RgbaImage, imageops::FilterType};
 use multibot_client::protocol::Attachment;
 
 use super::formats::read_picture;
-use crate::files::{Written, bring, written};
+use crate::files::{Copy, Written, copies, copy, written};
 
 /// The least a side has, for the largest place one is shown in.
 const SIDE: f32 = 128.;
@@ -23,7 +23,11 @@ pub fn thumbs(cx: &mut App) -> Entity<Thumbs> {
     if let Some(known) = cx.try_global::<Handle>() {
         return known.0.clone();
     }
-    let thumbs = cx.new(|_| Thumbs::default());
+    let copies = copies(cx);
+    let thumbs = cx.new(|cx| {
+        cx.observe(&copies, |_, _, cx| cx.notify()).detach();
+        Thumbs::default()
+    });
     cx.set_global(Handle(thumbs.clone()));
     thumbs
 }
@@ -56,7 +60,7 @@ fn smaller(image: Arc<RenderImage>) -> Option<Arc<RenderImage>> {
     Some(Arc::new(RenderImage::new(vec![Frame::new(small)])))
 }
 
-/// One of a picture, or none until it is made or when it can't be.
+/// One of a picture, or none until it is here and made, or when it can't be.
 pub fn thumbnail(
     thread: &SharedString,
     file: &Attachment,
@@ -67,15 +71,14 @@ pub fn thumbnail(
     if let Some(known) = thumbs.read(cx).0.get(&key) {
         return known.clone();
     }
-    let brought = bring(thread, &file.path, cx);
+    let Copy::Here(path) = copy(thread, &file.path, cx) else {
+        return None;
+    };
     let name = file.name.clone();
     let svg = cx.svg_renderer();
     thumbs.update(cx, |thumbs, cx| {
         thumbs.0.insert(key.clone(), None);
         cx.spawn(async move |this, cx| {
-            let Ok(path) = brought.await else {
-                return;
-            };
             let made = cx
                 .background_spawn(async move {
                     smaller(read_picture(&name, fs::read(path).ok()?, svg).ok()?)

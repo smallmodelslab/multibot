@@ -880,6 +880,7 @@ export const serve = async (again: string[]) => {
     serving = true;
     made.start();
     multiwork.serve({
+      hook: (threadId) => made.hook(threadId),
       hooks: () => made.hooks(),
       roster: (account) => made.roster(account),
       wake: (threadId, wakeId, account, text) =>

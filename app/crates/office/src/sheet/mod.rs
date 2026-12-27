@@ -210,16 +210,16 @@ fn read(bytes: &Arc<[u8]>) -> Result<Vec<Grid>, Unreadable> {
         if text.trim_start().starts_with('<') {
             markup::read(&text, &mut book)?;
         } else {
-            delimited::read(&text, &mut book);
+            delimited::read(&text, None, &mut book);
         }
     }
     Ok(book.finish())
 }
 
-/// Reads text whose cells are parted by commas, tabs or the like.
-fn read_delimited(bytes: &Arc<[u8]>) -> Result<Vec<Grid>, Unreadable> {
+/// Reads text whose cells are parted by a sign: this one, or the likeliest.
+fn read_delimited(bytes: &[u8], sign: Option<char>) -> Result<Vec<Grid>, Unreadable> {
     let mut book = Book::new();
-    delimited::read(&bytes::decode(bytes)?, &mut book);
+    delimited::read(&bytes::decode(bytes)?, sign, &mut book);
     Ok(book.finish())
 }
 

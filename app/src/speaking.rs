@@ -1,10 +1,13 @@
 //! Speaking to the bot from the composer: voice chats, and dictation, which
 //! writes what the user says where their caret is.
 
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, SharedString,
+    App, AppContext as _, Context, Entity, Global, IntoElement, ParentElement as _, SharedString,
     Styled as _, Subscription, Task, Window, div, px,
 };
 use gpui_component::{button::Button, h_flex};
@@ -40,10 +43,18 @@ pub struct Speaking {
     chat: Option<(Entity<VoiceChat>, [Subscription; 2])>,
     /// A new thread is started for the voice chat first.
     starting: Option<Task<()>>,
-    dictation: Option<(SharedString, Entity<Dictation>, [Subscription; 2])>,
+    dictation: Option<Dictating>,
     /// When the keys that dictate were pressed, until they are let go.
     pressed: Option<Instant>,
 }
+
+/// The thread that hears it, and what the composer takes of it.
+type Dictating = (SharedString, Entity<Dictation>, [Subscription; 2]);
+
+/// What was still being written down in threads as the user left them.
+#[derive(Default)]
+struct Left(HashMap<SharedString, (SharedString, Entity<Dictation>, Subscription)>);
+impl Global for Left {}
 
 impl Default for Speaking {
     fn default() -> Self {
@@ -57,6 +68,39 @@ impl Default for Speaking {
             pressed: None,
         }
     }
+}
+
+impl Speaking {
+    /// In a thread the user comes to, with what is still being written down of
+    /// what they said there.
+    pub fn back(thread: &str, window: &mut Window, cx: &mut Context<Composer>) -> Self {
+        let left = cx.default_global::<Left>().0.remove(thread);
+        Self {
+            dictation: left.map(|(hears, dictation, _)| writes(hears, dictation, window, cx)),
+            ..Self::default()
+        }
+    }
+}
+
+/// Has the composer write what is dictated.
+fn writes(
+    hears: SharedString,
+    dictation: Entity<Dictation>,
+    window: &mut Window,
+    cx: &mut Context<Composer>,
+) -> Dictating {
+    let subscriptions = [
+        cx.observe(&dictation, |_, _, cx| cx.notify()),
+        cx.subscribe_in(
+            &dictation,
+            window,
+            |this, _, event, window, cx| match event {
+                DictationEvent::Words(words) => this.insert(words, window, cx),
+                DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+            },
+        ),
+    ];
+    (hears, dictation, subscriptions)
 }
 
 fn chats(host: Option<&Host>) -> Result<VoiceKind, SharedString> {
@@ -227,18 +271,7 @@ impl Composer {
         {
             let runtime = store::runtime(cx);
             let dictation = cx.new(|cx| Dictation::new(runtime, thread.clone(), cx));
-            let subscriptions = [
-                cx.observe(&dictation, |_, _, cx| cx.notify()),
-                cx.subscribe_in(
-                    &dictation,
-                    window,
-                    |this, _, event, window, cx| match event {
-                        DictationEvent::Words(words) => this.insert(words, window, cx),
-                        DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
-                    },
-                ),
-            ];
-            self.speaking.dictation = Some((thread, dictation, subscriptions));
+            self.speaking.dictation = Some(writes(thread, dictation, window, cx));
         }
         let microphone = kept(cx).microphone.clone();
         if let Some((_, dictation, _)) = &self.speaking.dictation {
@@ -288,21 +321,34 @@ impl Composer {
     /// Ends dictation as the user leaves the thread: what they said is still
     /// written there.
     pub fn leave(&mut self, cx: &mut App) {
-        let Some((_, dictation, _)) = self.speaking.dictation.take() else {
+        let Some((hears, dictation, _)) = self.speaking.dictation.take() else {
             return;
         };
         let thread = self.thread.clone();
-        let writes = cx.subscribe(&dictation, move |_, event, cx| match event {
-            DictationEvent::Words(words) => write_later(&thread, words, cx),
-            DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+        let writes = cx.subscribe(&dictation, {
+            let thread = thread.clone();
+            move |_, event, cx| match event {
+                DictationEvent::Words(words) => write_later(&thread, words, cx),
+                DictationEvent::Problem(problem) => toast::failed(problem.clone(), cx),
+            }
         });
         dictation.update(cx, |dictation, cx| dictation.stop(cx));
+        let left = (hears, dictation.clone(), writes);
+        cx.default_global::<Left>().0.insert(thread.clone(), left);
         cx.spawn(async move |cx| {
             while dictation.read_with(cx, |dictation, _| dictation.writing()) {
                 let while_written = Duration::from_millis(200);
                 cx.background_executor().timer(while_written).await;
             }
-            drop(writes);
+            cx.update(|cx| {
+                let left = &mut cx.default_global::<Left>().0;
+                if left
+                    .get(&thread)
+                    .is_some_and(|(_, each, _)| *each == dictation)
+                {
+                    left.remove(&thread);
+                }
+            });
         })
         .detach();
     }

@@ -125,13 +125,15 @@ impl Sheet {
         Self::new(bytes.into(), super::read, window, cx)
     }
 
-    /// Reads text whose cells are parted by a sign: `.csv` or `.tsv`.
+    /// Reads text whose cells are parted by a sign: this one, or the likeliest.
     pub fn delimited(
         bytes: impl Into<Arc<[u8]>>,
+        sign: Option<char>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::new(bytes.into(), super::read_delimited, window, cx)
+        let read = move |bytes: &Arc<[u8]>| super::read_delimited(bytes, sign);
+        Self::new(bytes.into(), read, window, cx)
     }
 
     fn new(

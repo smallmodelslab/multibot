@@ -26,7 +26,8 @@ type Memory = {
 };
 // What `memory.json` holds. One forgotten leaves only that it was, so that
 // another server's older copy doesn't bring it back, and the thread it was
-// forgotten in, which none has from while the user had several bots.
+// forgotten in, which one of all bots' has none of from while the user had
+// several.
 type Kept = Memory | { id: string; at: number; gone: true; by?: string };
 
 const file = "memory.json";
@@ -44,26 +45,34 @@ const inThread = (memory: Memory, title: string | null): Memory =>
     ? { ...memory, text: `In “${title}”: ${memory.text}` }
     : memory;
 
-// What each bot of the user's remembered alone, kept with its thread since they
-// are one, joins what all threads share, in place of what is older there, or
-// was forgotten there by those bots: what one moved to its own. Every server
-// finds the same.
+// What each bot of the user's remembered alone, or forgot, kept with its thread
+// since they are one, joins what all threads share, in place of what is older
+// there, or was forgotten there by those bots: what one moved to its own. What
+// one moved from its own to there, who the user is, stays. Every server finds
+// the same.
 const gather = async (host: FeatureHost) => {
   const main = host.threads.main();
-  const own: Memory[] = [];
+  const own: Kept[] = [];
   for (const { id, title } of host.threads.list())
     own.push(
-      ...(await read(host.thread(id))).map((memory) => ({
-        ...inThread(memory, id === main ? null : title),
+      ...(await host.thread(id).read<Kept[]>(file, [])).map((entry) => ({
+        ...("gone" in entry
+          ? entry
+          : inThread(entry, id === main ? null : title)),
         by: id,
       })),
     );
   if (!own.length) return;
   const lacking = (all: Kept[]) => {
     const there = new Map(all.map((entry) => [entry.id, entry]));
-    return own.filter(({ at, id }) => {
-      const had = there.get(id);
-      return !had || had.at < at || ("gone" in had && !had.by);
+    return own.filter((entry) => {
+      const had = there.get(entry.id);
+      if (!had) return true;
+      if ("gone" in entry)
+        return (
+          !("gone" in had) && had.kind !== "about_user" && had.at <= entry.at
+        );
+      return had.at < entry.at || ("gone" in had && !had.by);
     });
   };
   if (lacking(await host.shared.read<Kept[]>(file, [])).length)
@@ -388,6 +397,16 @@ export const memory = defineFeature({
     const byId = new Map((newer as Kept[]).map((entry) => [entry.id, entry]));
     for (const entry of older as Kept[])
       if (entry.at > (byId.get(entry.id)?.at ?? 0)) byId.set(entry.id, entry);
-    return [...byId.values()];
+    const all = [...byId.values()];
+    // A bot deleted while the user had several, whose id is among what was
+    // forgotten, took what it remembered with it.
+    const gone = new Map(
+      all.flatMap((entry) =>
+        "gone" in entry ? [[entry.id, entry.at] as const] : [],
+      ),
+    );
+    return all.filter(
+      (entry) => "gone" in entry || entry.at > (gone.get(entry.by ?? "") ?? 0),
+    );
   },
 });

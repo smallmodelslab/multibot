@@ -84,7 +84,7 @@ const unpaired = new Set<string>();
 // of those it cannot, the user's Multibot Cloud, which only their computers
 // reach, and the phone's pairing code.
 type Computers = {
-  cloud: Pick<Host, "id" | "name" | "online" | "server"> | null;
+  cloud: Pick<Host, "id" | "name" | "online" | "serves"> | null;
   code: string;
   hosts: Host[];
   offline: { address: string; unpaired: boolean }[];
@@ -103,6 +103,9 @@ export const outdated = ({
     : spoken > protocol
       ? `Update this app to use Multibot on ${name}.`
       : `Update Multibot on ${name} to use it from this phone.`;
+
+// Whether a computer is a server, which one to be updated says its own way.
+const isServer = ({ server, serves }: HostInfo) => serves || Boolean(server);
 
 // The servers it can ask, by id: the threads are read anew whenever they
 // change, such as when the first comes.
@@ -127,7 +130,12 @@ const publish = () => {
         }
       : null,
     code: formatCode(code) ?? "",
-    hosts: reached.map(({ info }) => ({ ...info, online: true, self: false })),
+    hosts: reached.map(({ info }) => ({
+      ...info,
+      online: true,
+      self: false,
+      serves: isServer(info),
+    })),
     offline: addresses
       .filter((address) => !reached.some((each) => each.address === address))
       .map((address) => ({ address, unpaired: unpaired.has(address) })),
@@ -306,7 +314,9 @@ export const call = async <K extends CommandName>(
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  const servers = [...connections.values()].filter(({ info }) => info.serves);
+  const servers = [...connections.values()].filter(({ info }) =>
+    isServer(info),
+  );
   const connection = hostId
     ? connections.get(hostId)
     : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);

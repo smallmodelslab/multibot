@@ -460,7 +460,7 @@ impl CardView<Outgoing> {
                         .h(px(22.))
                         .text_size(px(12.5))
                         .aria_label(name)
-                        .disabled(self.deciding.is_some()),
+                        .disabled(self.deciding(cx).is_some()),
                 ),
             )
         } else {
@@ -550,7 +550,7 @@ impl CardView<Outgoing> {
                             .size(px(22.))
                             .rounded(px(11.))
                             .tooltip("Remove")
-                            .disabled(self.deciding.is_some())
+                            .disabled(self.deciding(cx).is_some())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 remove(this, at);
                                 this.keep(cx);
@@ -730,7 +730,7 @@ impl Look for Outgoing {
                 .into_any_element();
         }
         let look = &this.look;
-        let deciding = this.deciding.is_some();
+        let deciding = this.deciding(cx).is_some();
         let lit = [&look.to, &look.cc, &look.bcc, &look.subject]
             .iter()
             .any(|field| field.focus_handle(cx).is_focused(window))
@@ -826,7 +826,7 @@ impl Look for Outgoing {
                 )
             })
         });
-        let sending = this.deciding == Some("send");
+        let sending = this.deciding(cx) == Some("send");
         let approval = this.approval(off, cx).into_any_element();
         frame()
             .width(WIDTH)

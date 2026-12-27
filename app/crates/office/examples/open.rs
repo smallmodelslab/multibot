@@ -124,7 +124,10 @@ async fn show(file: &PathBuf, options: &Options, cx: &mut AsyncApp) -> anyhow::R
             },
             move |window, cx| {
                 let view = match kind.as_str() {
-                    "csv" | "tsv" => View::Sheet(cx.new(|cx| Sheet::delimited(bytes, window, cx))),
+                    "csv" | "tsv" => {
+                        let sign = (kind == "tsv").then_some('\t');
+                        View::Sheet(cx.new(|cx| Sheet::delimited(bytes, sign, window, cx)))
+                    }
                     "ods" => View::Sheet(cx.new(|cx| Sheet::workbook(bytes, window, cx))),
                     kind if kind.starts_with("xl") => {
                         View::Sheet(cx.new(|cx| Sheet::workbook(bytes, window, cx)))

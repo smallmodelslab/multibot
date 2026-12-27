@@ -119,7 +119,11 @@ impl Composer {
             InputEvent::PressEnter { shift: false, .. } => this.send(window, cx),
             _ => cx.notify(),
         });
-        field.update(cx, |field, cx| field.focus(window, cx));
+        field.update(cx, |field, cx| {
+            let end = field.value().len();
+            field.set_selected_range(end..end, cx);
+            field.focus(window, cx);
+        });
         let commented = cx.observe(&comments::comments(cx), |_, _, cx| {
             cx.emit(ComposerEvent::Changed);
             cx.notify();
@@ -131,6 +135,7 @@ impl Composer {
         .detach();
         cx.observe_window_activation(window, |this, _, cx| this.drop_dictation(cx))
             .detach();
+        let speaking = Speaking::back(&thread, window, cx);
         Self {
             thread,
             field,
@@ -140,7 +145,7 @@ impl Composer {
             name,
             working: false,
             starts: false,
-            speaking: Speaking::default(),
+            speaking,
             hold: None,
             _subscriptions: [changes, commented],
         }
@@ -221,9 +226,13 @@ impl Composer {
 
     /// Writes what something else gives, never over what the user has there.
     pub fn offer(&mut self, words: Words, window: &mut Window, cx: &mut Context<Self>) {
+        let name = &self.name;
         match words {
-            Words::Message(_) if self.busy(cx) || matches!(self.draft, Some(Draft::Edit(_))) => {
-                let name = &self.name;
+            _ if matches!(self.draft, Some(Draft::Edit(_))) => toast::failed(
+                format!("You are editing a message in {name}. Send or cancel it first."),
+                cx,
+            ),
+            Words::Message(_) if self.busy(cx) => {
                 toast::failed(
                     format!("You have an unsent message in {name}. Send or clear it first."),
                     cx,
@@ -231,7 +240,6 @@ impl Composer {
             }
             Words::Message(words) => self.write(words, window, cx),
             Words::Start(start) => {
-                self.stop_editing(window, cx);
                 let had = self.text(cx);
                 let all = match had.trim() {
                     "" => start.to_string(),

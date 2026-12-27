@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { memory } from "./features/memory";
@@ -129,6 +129,76 @@ test("the bots of before are one bot's threads, the same on every server", async
       one.threads.handle({ threadId: "bob", type: "thread.delete" }),
       /The main thread stays/,
     );
+  } finally {
+    await one.threads.close();
+    await two.threads.close();
+    for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a server that was off brings back nothing the user changed or forgot since", async () => {
+  const dirs = [await folder(), await folder()];
+  const write = async (dir: string, files: { [path: string]: unknown }) => {
+    for (const [path, value] of Object.entries(files)) {
+      await mkdir(dirname(join(dir, path)), { recursive: true });
+      await writeFile(join(dir, path), JSON.stringify(value));
+    }
+  };
+  const bot = { createdAt: 1, hue: 30, id: "ada", instructions: "" };
+  const kept = (at: number, ...paths: string[]) =>
+    Object.fromEntries(
+      paths.map((path) => [path, { mtime: at, size: 1, v: [at, "one"] }]),
+    );
+  const fact = { kind: "fact", text: "The gate's code is 12." };
+  await write(dirs[0]!, {
+    "ada/.versions.json": kept(5, "bot.json", "memory.json"),
+    "ada/bot.json": { ...bot, name: "Ava" },
+    "ada/memory.json": [{ at: 5, gone: true, id: "code" }],
+    "shared/.versions.json": kept(5, "memory.json"),
+    "shared/memory.json": [{ at: 5, gone: true, id: "bob" }],
+  });
+  await write(dirs[1]!, {
+    "ada/.versions.json": kept(2, "bot.json", "memory.json"),
+    "ada/bot.json": { ...bot, name: "Ada" },
+    "ada/memory.json": [{ ...fact, at: 2, id: "code" }],
+    "bob/bot.json": { ...bot, createdAt: 2, id: "bob", name: "Bob" },
+    "bob/memory.json": [{ ...fact, at: 2, id: "his" }],
+  });
+  const all = new Map<string, Server>();
+  let online = false;
+  for (const [index, hostId] of ["one", "two"].entries())
+    all.set(
+      hostId,
+      server({
+        dir: dirs[index]!,
+        features: [memory],
+        hostId,
+        others: () =>
+          new Map(online ? [...all].filter(([id]) => id !== hostId) : []),
+      }),
+    );
+  const [one, two] = [all.get("one")!, all.get("two")!];
+  const remembered = (dir: string) =>
+    readFile(join(dir, "shared", "memory.json"), "utf8").catch(() => "");
+  try {
+    await started(one);
+    await started(two);
+    for (let tries = 0; ; tries += 1) {
+      const [changed, before] = await Promise.all(dirs.map(remembered));
+      if (changed!.includes("code") && before!.includes("his")) break;
+      assert.ok(tries < 200, "What the bots remembered isn't shared.");
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    online = true;
+    await one.replica.meet("two");
+    await two.replica.meet("one");
+    for (const { threads } of all.values())
+      assert.equal(
+        (await threads.handle({ type: "threads.list" })).bot.name,
+        "Ava",
+      );
+    for (const dir of dirs)
+      assert.ok(!(await remembered(dir)).includes("gate"), dir);
   } finally {
     await one.threads.close();
     await two.threads.close();

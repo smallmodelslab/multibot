@@ -7,10 +7,11 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::{StreamExt as _, channel::mpsc};
+#[cfg(any(windows, target_os = "macos"))]
+use gpui::{AnyElement, FocusHandle, InteractiveElement as _};
 use gpui::{
-    AnyElement, App, Bounds, Context, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Styled as _, Task, Window, div,
-    px,
+    App, Bounds, Context, EventEmitter, IntoElement, ParentElement as _, Pixels, Render,
+    SharedString, Styled as _, Task, Window, div, px,
 };
 use gpui_component::v_flex;
 use multibot_client::protocol::feature_command;
@@ -113,7 +114,9 @@ pub struct Frame {
     opened: bool,
     state: State,
     /// It has shown the page, which stays as another layout comes.
+    #[cfg(any(windows, target_os = "macos"))]
     came: bool,
+    #[cfg(any(windows, target_os = "macos"))]
     focus: FocusHandle,
     /// What the window has over it: a menu of its panel's, and a box at these
     /// bounds, with its corners this round.
@@ -145,7 +148,9 @@ impl Frame {
             view: View::Opening,
             opened: false,
             state: State::Loading(false),
+            #[cfg(any(windows, target_os = "macos"))]
             came: false,
+            #[cfg(any(windows, target_os = "macos"))]
             focus: cx.focus_handle(),
             covered: false,
             hole: None,
@@ -344,7 +349,10 @@ impl Frame {
         } else if let Some(Ok(from)) = said.said.map(serde_json::from_value::<FromPage>) {
             if matches!(from, FromPage::Ready) {
                 self.state = State::Shown;
-                self.came = true;
+                #[cfg(any(windows, target_os = "macos"))]
+                {
+                    self.came = true;
+                }
                 self.waits = Task::ready(());
                 cx.notify();
             }
@@ -365,7 +373,12 @@ impl Frame {
 
     /// The webview, or on Windows the picture in its place.
     #[cfg(any(windows, target_os = "macos"))]
-    fn embedded(&self, view: &web::View, seen: bool, cx: &Context<Self>) -> AnyElement {
+    fn embedded(&self, view: &web::View, cx: &Context<Self>) -> AnyElement {
+        let seen = match self.state {
+            State::Shown => true,
+            State::Loading(long) => self.came && !long,
+            State::Failed => false,
+        };
         let place = div().size_full().track_focus(&self.focus);
         #[cfg(target_os = "macos")]
         return {
@@ -483,14 +496,9 @@ pub fn document(
 
 impl Render for Frame {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let seen = match self.state {
-            State::Shown => true,
-            State::Loading(long) => self.came && !long,
-            State::Failed => false,
-        };
         let page = match &self.view {
             #[cfg(any(windows, target_os = "macos"))]
-            View::Web(view) => self.embedded(view, seen, cx),
+            View::Web(view) => self.embedded(view, cx),
             View::Browser(view) => {
                 let address = view.address();
                 v_flex()

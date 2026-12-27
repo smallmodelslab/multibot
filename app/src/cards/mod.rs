@@ -16,9 +16,9 @@ mod voice;
 use std::collections::HashMap;
 
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
-    ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Task, Window, div, prelude::FluentBuilder as _, px,
+    AnyElement, App, AppContext as _, Context, Entity, Global, InteractiveElement as _,
+    IntoElement, ParentElement, Render, RenderOnce, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::{
     Disableable as _, button::Button, h_flex, text::TextView, tooltip::Tooltip, v_flex,
@@ -199,8 +199,20 @@ struct CardView<L: Look> {
     of: Place,
     data: L::Data,
     look: L,
-    /// The answer on its way to the card's server.
-    deciding: Option<&'static str>,
+}
+
+/// The answers on their way to their cards' servers, by thread, message and
+/// card, as a card is made anew when its conversation is opened again.
+#[derive(Default)]
+struct Deciding(HashMap<Answered, &'static str>);
+impl Global for Deciding {}
+
+type Answered = (SharedString, SharedString, String);
+
+/// One of them came to its server, or failed to.
+fn decided(card: &Answered, cx: &mut App) {
+    cx.default_global::<Deciding>().0.remove(card);
+    cx.refresh_windows();
 }
 
 impl<L: Look> CardView<L> {
@@ -218,6 +230,26 @@ impl<L: Look> CardView<L> {
 
     fn thread(&self) -> &SharedString {
         &self.of.talk.id
+    }
+
+    /// The answer on its way.
+    fn deciding(&self, cx: &App) -> Option<&'static str> {
+        let deciding = cx.try_global::<Deciding>()?;
+        deciding.0.get(&self.answered()).copied()
+    }
+
+    fn answered(&self) -> Answered {
+        let Place { message, card, .. } = &self.of;
+        (self.thread().clone(), message.clone(), card.id.clone())
+    }
+
+    /// Says that an answer is on its way, until it is `decided`.
+    fn decides(&self, choice: &'static str, cx: &mut Context<Self>) -> Answered {
+        let answered = self.answered();
+        let deciding = cx.default_global::<Deciding>();
+        deciding.0.insert(answered.clone(), choice);
+        cx.notify();
+        answered
     }
 
     /// Why it can't be answered here now.
@@ -239,10 +271,10 @@ impl<L: Look> CardView<L> {
         input: Task<anyhow::Result<Option<Value>>>,
         cx: &mut Context<Self>,
     ) {
-        if self.deciding.is_some() {
+        if self.deciding(cx).is_some() {
             return;
         }
-        self.deciding = Some(choice);
+        let answered = self.decides(choice, cx);
         let mut args = json!({
             "threadId": &**self.thread(),
             "messageId": &*self.of.message,
@@ -250,8 +282,8 @@ impl<L: Look> CardView<L> {
             "choice": choice,
         });
         let key = Key::Thread(self.thread().clone());
-        cx.spawn(async move |this, cx| {
-            let decided = async {
+        cx.spawn(async move |_, cx| {
+            let done = async {
                 if let Some(input) = input.await? {
                     args["input"] = input;
                 }
@@ -260,20 +292,15 @@ impl<L: Look> CardView<L> {
             }
             .await;
             let loaded = cx.update(|cx| {
-                if let Err(error) = &decided {
+                if let Err(error) = &done {
                     toast::error(error, cx);
                 }
                 store::reload(&key, cx)
             });
             loaded.await.ok();
-            this.update(cx, |this, cx| {
-                this.deciding = None;
-                cx.notify();
-            })
-            .ok();
+            cx.update(|cx| decided(&answered, cx));
         })
         .detach();
-        cx.notify();
     }
 
     /// One of its buttons, which waits while an answer is on its way.
@@ -285,7 +312,7 @@ impl<L: Look> CardView<L> {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         quiet_button(id, label)
-            .disabled(self.deciding.is_some())
+            .disabled(self.deciding(cx).is_some())
             .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
     }
 
@@ -298,7 +325,7 @@ impl<L: Look> CardView<L> {
         run: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Button {
         main_button(id, label)
-            .disabled(self.deciding.is_some())
+            .disabled(self.deciding(cx).is_some())
             .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx)))
     }
 
@@ -444,7 +471,6 @@ fn show<L: Look>(of: Place, window: &mut Window, cx: &mut App) -> Box<dyn Shown>
         look: L::new(&data, &of, window, cx),
         of,
         data,
-        deciding: None,
     }))
 }
 

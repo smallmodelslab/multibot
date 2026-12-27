@@ -70,6 +70,8 @@ pub enum Read {
     Html(String),
     /// An Office file, which its view reads.
     Office(Format, Vec<u8>),
+    /// Rows as text, with the sign that parts their cells where its name says it.
+    Table(Vec<u8>, Option<char>),
     Email(Box<email::Letter>),
     Notebook(Vec<notebook::Cell>),
 }
@@ -86,8 +88,10 @@ fn read(
         Format::Pdf => pdf::read(data).map(Read::Pdf),
         Format::Markdown if data.len() <= LONGEST_MARKED => decode(&data).map(Read::Markdown),
         Format::Html => decode(&data).map(Read::Html),
-        Format::Word | Format::Table | Format::Sheet | Format::Slides => {
-            Ok(Read::Office(format, data))
+        Format::Word | Format::Sheet | Format::Slides => Ok(Read::Office(format, data)),
+        Format::Table => {
+            let sign = name.to_lowercase().ends_with(".tsv").then_some('\t');
+            Ok(Read::Table(data, sign))
         }
         Format::Email => email::read(&data).map(|letter| Read::Email(Box::new(letter))),
         Format::Notebook => notebook::read(&decode(&data)?).map(Read::Notebook),
@@ -150,9 +154,11 @@ impl Read {
             Self::Office(Format::Slides, data) => {
                 focused(cx.new(|cx| Pages::slides(data, window, cx)), window, cx)
             }
-            Self::Office(Format::Table, data) => {
-                focused(cx.new(|cx| Sheet::delimited(data, window, cx)), window, cx)
-            }
+            Self::Table(data, sign) => focused(
+                cx.new(|cx| Sheet::delimited(data, sign, window, cx)),
+                window,
+                cx,
+            ),
             Self::Office(_, data) => {
                 focused(cx.new(|cx| Sheet::workbook(data, window, cx)), window, cx)
             }
