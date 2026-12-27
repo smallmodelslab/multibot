@@ -62,6 +62,8 @@ export type RosterBot = {
   working: string | null;
   // How many texts in its mail there wait for the user to send them or not.
   drafts: number;
+  // The bots that became its threads, whose routines are its own now.
+  formerly: string[];
   hook: SavedWebhook;
 };
 
@@ -678,9 +680,19 @@ export class Multiwork {
       "publish_roster",
       {
         bots: bots.map(
-          ({ accessories, drafts, hook, hue, id, name, working }) => ({
+          ({
+            accessories,
+            drafts,
+            formerly,
+            hook,
+            hue,
+            id,
+            name,
+            working,
+          }) => ({
             ...(accessories ? { accessories } : {}),
             drafts,
+            formerly,
             hook: { secret: hook.secret, url: this.hooks.view(hook).url },
             hue: ((Math.round(hue) % 360) + 360) % 360,
             id,
@@ -761,6 +773,8 @@ export class Multiwork {
   // wake has no send_mail_to_user: its reply is the mail (`answer`).
   async forBot(
     botId: string,
+    // In a thread other than the one its wakes come to.
+    aside: boolean,
     wake: { account: string; id: string } | null,
     signal: AbortSignal,
     // Only the tools that read, for a run nobody asked for.
@@ -813,7 +827,7 @@ export class Multiwork {
       return {
         about: looks
           ? "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools read them."
-          : "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.",
+          : `This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.${aside ? " Both wake you in your main thread, not in this one, so say in them all you need to go on." : ""}`,
         tools,
       };
     } catch (error) {

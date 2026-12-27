@@ -1240,6 +1240,10 @@ export class Threads {
             draft?.multiwork?.mail &&
             draft.multiwork.account === account,
         ).length,
+        // Those that were bots of their own, which Multiwork may still name.
+        formerly: [...this.threads]
+          .filter(([id, { multiwork }]) => multiwork && id !== threadId)
+          .map(([id]) => id),
         hook: thread.multiwork,
         hue,
         id: threadId,
@@ -4024,7 +4028,9 @@ export class Threads {
             : null;
         const wake = wakeId === null ? null : (thread.wakes[wakeId] ?? null);
         const multiwork = await this.options.multiwork.forBot(
-          threadId,
+          // Which it knows the bot by, whichever thread asks.
+          this.main(),
+          threadId !== this.main(),
           wake && wakeId !== null
             ? { account: wake.account, id: wakeId }
             : null,
