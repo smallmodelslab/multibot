@@ -61,7 +61,7 @@ import {
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
-import { linkedName, Multiwork } from "./multiwork";
+import { inboxName, linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
 import { features } from "./features/index";
@@ -584,6 +584,7 @@ export const serve = async (again: string[]) => {
   let threads: Threads | null = null;
   let serving = false;
   const self = (): HostInfo => {
+    const linked = multiwork.state().linked;
     const chatgptIn = chatgpt.state().signedIn;
     const grokIn = grok.state().signedIn;
     const [calls] = own.voice(chatgptIn);
@@ -598,7 +599,7 @@ export const serve = async (again: string[]) => {
         ...canDo,
         boardName,
         ...(voice.hears() ? [hearsName] : []),
-        ...(multiwork.state().linked ? [linkedName] : []),
+        ...(linked ? [linkedName, inboxName(linked.userId)] : []),
       ],
       id: hostId,
       multiworkAccount: multiwork.account(),
@@ -625,10 +626,11 @@ export const serve = async (again: string[]) => {
   // of itself: all pick the same one to write a thread.
   const servers = (): ThreadServer[] =>
     [...(serving && threads ? [self()] : []), ...peers.servers()].map(
-      ({ can, cloud, id, model, name, running }) => ({
+      ({ can, cloud, id, model, multiworkAccount, name, running }) => ({
         can: can ?? [],
         cloud: cloud ?? false,
         id,
+        multiworkAccount,
         name,
         ready: model !== null,
         running,

@@ -79,6 +79,10 @@ const shown = (text: string) =>
 
 // What a computer linked to Multiwork says it can do (`Host.can`).
 export const linkedName = "multiwork";
+// Identify the WorkOS user that can receive an answer, including for a
+// wake stored before this computer joined. Keep the user id off Host.can.
+export const inboxName = (user: string) =>
+  `multiwork:${createHash("sha256").update(user).digest("hex")}`;
 
 // The bots this server writes, each with its hook, made the first time; the
 // hooks it listens to, which are also those of the threads that were bots of

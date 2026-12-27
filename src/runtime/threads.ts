@@ -107,6 +107,7 @@ import {
 } from "./identity";
 import type { Imessage } from "./imessage";
 import {
+  inboxName,
   linkedName,
   type MailDraft,
   type Multiwork,
@@ -215,6 +216,7 @@ const conversationOf = (saved: Partial<Conversation> | Message[]) =>
 // and what it can do by name, as a feature (`Host.can`).
 export type Server = {
   id: string;
+  multiworkAccount?: string;
   name: string;
   running: number;
   ready: boolean;
@@ -539,6 +541,14 @@ const kindOf = (id: string) =>
   alone.some((each) => id.startsWith(each)) ? id : "";
 // Multiwork keeps a wake 30 days, so one sent again is no older.
 const keepWakesMs = 30 * 24 * 3_600_000;
+// A request can still be waiting for a model or the user's answer when
+// Multiwork stops retrying it. Its account belongs to the run until it ends.
+const outstanding = (thread: Record) =>
+  new Set([
+    ...(thread.reading ?? []),
+    ...thread.inbox.map(({ id }) => id),
+    ...thread.paused.flatMap(({ reading }) => reading),
+  ]);
 // The answer of a thread that wrote texts for the user to send and whose run
 // ended with no reply.
 const wroteTexts = "Here’s what I wrote for you to send.";
@@ -1416,8 +1426,10 @@ export class Threads {
       // sent again to this one as Multiwork heard no answer.
       if ([...this.threads.values()].some(({ wakes }) => wakes[wakeId])) return;
       const now = Date.now();
+      const active = outstanding(thread);
       for (const [id, { at }] of Object.entries(thread.wakes))
-        if (at < now - keepWakesMs) delete thread.wakes[id];
+        if (at < now - keepWakesMs && !active.has(`${multiworkWake}${id}`))
+          delete thread.wakes[id];
       thread.wakes[wakeId] = { account, at: now, mail: null };
       if (
         !(await this.wake(threadId, thread, text, `${multiworkWake}${wakeId}`))
@@ -1455,11 +1467,7 @@ export class Threads {
         // Its run ended with no reply, which the text goes to the user in.
         thread.wakes[wake]?.mail === null &&
         due(wake, account) &&
-        ![
-          ...(thread.reading ?? []),
-          ...thread.inbox.map(({ id }) => id),
-          ...thread.paused.flatMap(({ reading }) => reading),
-        ].includes(`${multiworkWake}${wake}`)
+        !outstanding(thread).has(`${multiworkWake}${wake}`)
       )
         answers.set(wake, wroteTexts);
     }
@@ -1944,15 +1952,17 @@ export class Threads {
     // A former bot can have an answer waiting in its own thread. Let a
     // linked writer deliver it, even if the run finished on another
     // computer. Placement still honours the user's choice of where to run.
-    if (
-      thread &&
-      Object.values(thread.wakes).some(({ mail }) => mail !== null)
-    ) {
-      const sender = picked(
-        threadId,
-        servers.filter(({ can }) => can.includes(linkedName)),
-      );
-      if (sender) return sender;
+    if (thread) {
+      const waiting = new Set<string>();
+      for (const { mail, account } of Object.values(thread.wakes))
+        if (mail !== null) waiting.add(inboxName(account));
+      if (waiting.size) {
+        const sender = picked(
+          threadId,
+          servers.filter(({ can }) => can.some((name) => waiting.has(name))),
+        );
+        if (sender) return sender;
+      }
     }
     const pin = online(thread?.saved.runsOn?.id);
     if (pin) return pin;
@@ -2277,7 +2287,7 @@ export class Threads {
       const working =
         thread.working ??
         (this.waits(threadId, thread)
-          ? next?.startsWith(multiworkWake)
+          ? this.wakeFor(thread, next)
             ? thread.saved.runsOn
               ? `Waiting for Multiwork and a model on ${thread.saved.runsOn.name}`
               : "Waiting for a computer with Multiwork linked and a model"
@@ -4022,19 +4032,33 @@ export class Threads {
     thread.call?.close();
   }
 
+  // An answer to a card resumes the original request on the same account.
+  private wakeFor(thread: Record, id?: string) {
+    if (id?.startsWith(answered)) [id] = this.behind(thread, [id]);
+    if (id?.startsWith(multiworkWake))
+      return thread.wakes[id.slice(multiworkWake.length)];
+  }
+
   // A wake needs the user's Multiwork tools as well as a model. Leave it
   // in the inbox when no such server is ready, including after a restart.
-  private runners(thread: Record) {
-    const servers = this.options.servers();
-    const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
-    if (!next?.startsWith(multiworkWake)) return servers;
-    const wake = thread.wakes[next.slice(multiworkWake.length)];
+  private runners(
+    thread: Record,
+    next = thread.reading?.[0] ?? thread.inbox[0]?.id,
+    servers = this.options.servers(),
+  ) {
+    const wake = this.wakeFor(thread, next);
+    if (!wake) return servers;
+    // Multiwork withholds the tools while two links disagree.
+    const accounts = servers
+      .map(({ multiworkAccount }) => multiworkAccount)
+      .filter(Boolean);
+    if (new Set(accounts).size > 1) return [];
+    const inbox = inboxName(wake.account);
     return servers.filter(
       ({ id, ready, can }) =>
         ready &&
-        (id === this.options.hostId
-          ? wake && this.options.multiwork.answers(wake.account)
-          : can.includes(linkedName)),
+        (!thread.call || id === this.options.hostId) &&
+        can.includes(inbox),
     );
   }
 
@@ -4045,30 +4069,26 @@ export class Threads {
     if (
       where !== "later" ||
       thread.reading ||
-      !thread.inbox[0]?.id.startsWith(multiworkWake)
+      !this.wakeFor(thread, thread.inbox[0]?.id)
     )
       return where;
-    const available = thread.inbox.filter(
-      ({ id }) => !id.startsWith(multiworkWake),
-    );
-    if (!available.length) return where;
     const pin = thread.saved.runsOn?.id;
-    if (
-      !this.options
-        .servers()
-        .some(
-          ({ id, ready }) =>
-            ready &&
-            (!pin || pin === id) &&
-            !this.options.replica.behindOn(id, threadId),
-        )
-    )
-      return where;
+    const servers = this.options.servers();
+    const available: Record["inbox"] = [];
+    const waiting: Record["inbox"] = [];
+    for (const item of thread.inbox) {
+      const ready = this.runners(thread, item.id, servers).some(
+        ({ id, ready }) =>
+          ready &&
+          (!pin || pin === id) &&
+          !this.options.replica.behindOn(id, threadId),
+      );
+      (ready ? available : waiting).push(item);
+    }
+    if (!available.length) return where;
     // Keep both groups in order. A held wake between queued user messages
     // would otherwise split what the model can read as a single turn.
-    thread.inbox = available.concat(
-      thread.inbox.filter(({ id }) => id.startsWith(multiworkWake)),
-    );
+    thread.inbox = available.concat(waiting);
     return this.placement(threadId, thread);
   }
 
