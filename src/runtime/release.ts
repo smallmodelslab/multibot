@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync } from "node:fs";
+import { createWriteStream, existsSync } from "node:fs";
 import {
   mkdir,
   mkdtemp,
@@ -14,6 +14,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { protocol, type ChannelName } from "@wrkrsh/multibots-runtime";
@@ -221,6 +222,7 @@ export const installArchive = async (path: string, automatic = false) => {
 export const update = async (
   apply: boolean,
   request?: { channel: ChannelName; protocol: number },
+  progress?: (percent: number) => void,
 ) => {
   const from = request?.channel ?? channel;
   const response = await fetch(
@@ -231,7 +233,7 @@ export const update = async (
     throw new Error(`The release catalog answered ${response.status}.`);
   const catalog = (await response.json()) as {
     version: string;
-    assets: { name: string; url: string; sha256: string }[];
+    assets: { name: string; url: string; sha256: string; size: number }[];
   };
   if (!SEMVER.test(catalog.version))
     throw new Error(`The release catalog names no version: ${catalog.version}`);
@@ -255,12 +257,30 @@ export const update = async (
     const download = await fetch(asset.url, {
       signal: AbortSignal.timeout(15 * 60_000),
     });
-    if (!download.ok)
-      throw new Error(`${asset.url} answered ${download.status}.`);
-    await writeFile(archive, Buffer.from(await download.arrayBuffer()));
+    if (!download.ok || !download.body)
+      throw new Error(`The runtime's download answered ${download.status}.`);
     const hash = createHash("sha256");
-    for await (const chunk of createReadStream(archive)) hash.update(chunk);
-    if (hash.digest("hex") !== asset.sha256)
+    let received = 0;
+    let last = -1;
+    await pipeline(
+      download.body,
+      async function* (chunks) {
+        for await (const chunk of chunks) {
+          received += chunk.length;
+          if (received > asset.size)
+            throw new Error(`${name} is larger than the catalog says.`);
+          hash.update(chunk);
+          const percent = Math.floor((received * 100) / asset.size);
+          if (percent !== last) {
+            progress?.(percent);
+            last = percent;
+          }
+          yield chunk;
+        }
+      },
+      createWriteStream(archive, { flags: "wx" }),
+    );
+    if (received !== asset.size || hash.digest("hex") !== asset.sha256)
       throw new Error(`${name} is not the one the catalog names.`);
     await install(latest, archive, true);
   } finally {

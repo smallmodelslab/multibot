@@ -53,7 +53,7 @@ pub struct DragPrompt(pub gpui::SharedString);
 type Hold = dyn Fn(&App) -> Option<gpui::SharedString>;
 struct Prompts {
     thread: gpui::SharedString,
-    hold: Box<Hold>,
+    hold: Rc<Hold>,
 }
 
 pub struct Prompt {
@@ -218,7 +218,7 @@ impl Whiteboard {
     ) -> Self {
         self.prompts = Some(Prompts {
             thread,
-            hold: Box::new(hold),
+            hold: Rc::new(hold),
         });
         self
     }
@@ -1134,7 +1134,13 @@ impl Whiteboard {
                     let shown = if let Some(prompts) = &board.prompts {
                         let place = board.editor.view.to_board(at);
                         let ask = match (prompts.hold)(cx) {
-                            Some(why) => crate::controls::unavailable("Ask here", why),
+                            Some(_) => {
+                                let hold = prompts.hold.clone();
+                                crate::controls::unavailable("Ask here", move |cx| {
+                                    hold(cx)
+                                        .unwrap_or_else(|| "Reopen the menu to ask here.".into())
+                                })
+                            }
                             None => PopupMenuItem::new("Ask here").on_click(
                                 cx.listener(move |board, _, _, cx| board.prompt(place, false, cx)),
                             ),

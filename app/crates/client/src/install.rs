@@ -19,7 +19,7 @@ use serde_json::json;
 use tokio::{process::Command, time::sleep};
 
 use crate::{
-    catalog::{Release, check_signature, newest, output, published, quiet},
+    catalog::{Release, Transfer, check_signature, newest, output, published, quiet},
     connect::{Connection, Event, Mismatch, data_folder, set, user_home},
     protocol::PROTOCOL,
 };
@@ -60,9 +60,8 @@ pub struct Options {
     /// The channel to install from, and to update a runtime from that is older
     /// than the app needs.
     pub channel: &'static str,
-    /// Whether a downloaded runtime must carry our signature: in every release
-    /// of the app; builds from source take what the catalog has.
-    pub verify: bool,
+    /// The signed app's own release. Builds from source take the channel's latest.
+    pub release: Option<&'static str>,
     /// A runtime to run in place of the installed one, as development runs the
     /// source: its command, never installed or registered to start at login.
     pub runtime: Vec<String>,
@@ -197,8 +196,11 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
         return Ok(());
     }
     if installed().is_none() {
-        let release = newest(PRODUCT, options.channel).await?;
-        install(&release, options.verify, false, progress).await?;
+        let release = match options.release {
+            Some(app) => published(PRODUCT, &Version::parse(app)?).await?,
+            None => newest(PRODUCT, options.channel).await?,
+        };
+        install(&release, options.release.is_some(), progress).await?;
     }
     progress(Progress::Starting);
     let runtime = installed().ok_or_else(|| anyhow!("Multibot's runtime isn't installed."))?;
@@ -218,7 +220,17 @@ pub enum CatchUp {
 }
 
 pub fn interrupted(error: &anyhow::Error) -> bool {
-    error.is::<crate::catalog::Interrupted>()
+    matches!(
+        error.downcast_ref::<Transfer>(),
+        Some(Transfer::Interrupted(_))
+    )
+}
+
+pub fn failure_hint(error: &anyhow::Error) -> &'static str {
+    match error.downcast_ref::<Transfer>() {
+        Some(Transfer::InvalidSource(message)) => message,
+        _ => "Couldn't install the runtime. Check for a newer Multibot release.",
+    }
 }
 
 /// A newer window can need features (like board prompts) added within the
@@ -226,12 +238,14 @@ pub fn interrupted(error: &anyhow::Error) -> bool {
 /// to stop. The service switches over once all threads are idle.
 pub async fn catch_up(
     options: &Options,
-    app: &str,
     running: &str,
     change_channel: bool,
     progress: impl Fn(Progress),
 ) -> Result<CatchUp> {
-    if !options.verify || !options.runtime.is_empty() || running == "0.0.0" {
+    let Some(app) = options.release else {
+        return Ok(CatchUp::Unmanaged);
+    };
+    if !options.runtime.is_empty() || running == "0.0.0" {
         return Ok(CatchUp::Unmanaged);
     }
     let version = Version::parse(app)?;
@@ -272,18 +286,13 @@ pub async fn catch_up(
     }
     progress(Progress::Updating);
     let release = published(PRODUCT, &version).await?;
-    install(&release, true, true, &progress).await?;
+    install(&release, true, &progress).await?;
     Ok(CatchUp::Staged)
 }
 
 /// Check the archive's checksum, unpack and verify it, then have that runtime
 /// install itself. Its installer identifies the release by the archive name.
-async fn install(
-    release: &Release,
-    signed: bool,
-    automatic: bool,
-    progress: &impl Fn(Progress),
-) -> Result<()> {
+async fn install(release: &Release, signed: bool, progress: &impl Fn(Progress)) -> Result<()> {
     let target = TARGET.ok_or_else(|| {
         anyhow!(
             "Multibot's runtime has no release for {} on {} yet.",
@@ -315,10 +324,7 @@ async fn install(
     }
     verify(&unpacked, version, signed).await?;
     let mut command = quiet(unpacked.join(EXECUTABLE));
-    command.arg("install").arg(&archive);
-    if automatic {
-        command.arg("--automatic");
-    }
+    command.arg("install").arg(&archive).arg("--automatic");
     output(&mut command, Duration::from_secs(120)).await?;
     Ok(())
 }

@@ -12,7 +12,7 @@ fn main() -> anyhow::Result<()> {
     let options = install::Options {
         client: "Multibots example".into(),
         channel: "stable",
-        verify: false,
+        release: None,
         runtime: std::env::var("MULTIBOTS_RUNTIME")
             .unwrap_or_default()
             .split_whitespace()

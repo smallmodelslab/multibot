@@ -160,9 +160,13 @@ const main = async () => {
       // The running runtime installs it and moves to it at once; with none
       // running, it is installed here.
       const connection = await running();
+      const downloading = (percent: number) => {
+        if (process.stderr.isTTY && percent % 10 === 0)
+          console.error(`Downloading the Multibot runtime… ${percent}%`);
+      };
       const { latest, available } = connection
         ? await connection.call("update")
-        : await update(true);
+        : await update(true, undefined, downloading);
       connection?.close();
       console.log(
         available

@@ -516,7 +516,7 @@ impl Store {
                 let change_channel = switch_from.as_ref() == Some(&running);
                 let (doing, mut done) = mpsc::unbounded();
                 let task = io().spawn(async move {
-                    install::catch_up(&options, updates::VERSION, &from, change_channel, |progress| {
+                    install::catch_up(&options, &from, change_channel, |progress| {
                         doing.unbounded_send(progress).ok();
                     }).await
                 });
@@ -567,7 +567,7 @@ impl Store {
                                 json!({ "error": format!("{error:#}") }),
                             );
                             if !install::interrupted(&error) {
-                                this.runtime_update = Some(RuntimeUpdate::Failed("Couldn't install the runtime. Check for a newer Multibot release.".into()));
+                                this.runtime_update = Some(RuntimeUpdate::Failed(install::failure_hint(&error).into()));
                                 return None;
                             }
                             let delay = backoff.next();
@@ -722,8 +722,13 @@ const FEATURES: [&str; 19] = [
 fn options(cx: &App) -> install::Options {
     install::Options {
         client: format!("Multibot {}", updates::VERSION),
-        channel: updates::channel(cx).name(),
-        verify: updates::RELEASED,
+        channel: if updates::RELEASED {
+            updates::Channel::own()
+        } else {
+            updates::channel(cx)
+        }
+        .name(),
+        release: updates::RELEASED.then_some(updates::VERSION),
         runtime: std::env::var("MULTIBOTS_RUNTIME")
             .unwrap_or_default()
             .split_whitespace()

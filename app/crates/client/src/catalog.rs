@@ -14,19 +14,26 @@ use sha2::{Digest as _, Sha256};
 use tokio::process::Command;
 
 use crate::connect::hex;
+use Transfer::{Interrupted, InvalidSource};
 
 /// A failed transfer can be retried. A missing release, local I/O error or
 /// failed signature check shouldn't cause another download.
 #[derive(Debug)]
-pub(crate) struct Interrupted(String);
+pub(crate) enum Transfer {
+    Interrupted(String),
+    InvalidSource(&'static str),
+}
 
-impl std::fmt::Display for Interrupted {
+impl std::fmt::Display for Transfer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(match self {
+            Interrupted(message) => message,
+            InvalidSource(message) => message,
+        })
     }
 }
 
-impl std::error::Error for Interrupted {}
+impl std::error::Error for Transfer {}
 
 /// Where releases are, or `MULTIBOTS_DOWNLOADS`.
 fn origin() -> String {
@@ -68,7 +75,7 @@ pub async fn published(product: &str, version: &semver::Version) -> Result<Relea
 
 async fn catalog(url: String) -> Result<Release> {
     tokio::task::spawn_blocking(move || {
-        let bytes = match fetch(&url)?.read_to_vec() {
+        let bytes = match fetch(&url, 0)?.body_mut().read_to_vec() {
             Ok(bytes) => bytes,
             Err(error @ ureq::Error::BodyExceedsLimit(_)) => return Err(error.into()),
             Err(error) => {
@@ -108,16 +115,44 @@ impl Asset {
     }
 
     fn fetch(&self, file: &Path, received: impl Fn(u64)) -> Result<()> {
-        let mut body = fetch(&self.url)?.into_reader();
+        let response = fetch(&self.url, 0)?;
+        let resumable = response
+            .headers()
+            .get("Accept-Ranges")
+            .is_some_and(|v| v == "bytes");
+        let mut body = response.into_body().into_reader();
         let (mut hash, mut kept) = (Sha256::new(), fs::File::create(file)?);
         let mut chunk = vec![0; 128 * 1024];
-        let mut bytes = 0;
+        let (mut bytes, mut start, mut resumes) = (0, 0, 0);
         loop {
-            let length = body
-                .read(&mut chunk)
-                .with_context(|| Interrupted("The download was interrupted.".into()))?;
-            if length == 0 {
-                break;
+            let length = match body.read(&mut chunk) {
+                Ok(0) if bytes == self.size => break,
+                Ok(n) if n > 0 => n,
+                // The timeout applies to the whole request. Keep the downloaded
+                // prefix of a slow transfer, but only retry if it made progress.
+                _ if resumable && bytes > start && bytes < self.size && resumes < 2 => {
+                    start = bytes;
+                    resumes += 1;
+                    let response = fetch(&self.url, start)?;
+                    let range = format!("bytes {start}-{}/{}", self.size - 1, self.size);
+                    if response.status() != 206
+                        || !response
+                            .headers()
+                            .get("Content-Range")
+                            .is_some_and(|v| v == range.as_str())
+                    {
+                        bail!("The download didn't resume at the requested byte.");
+                    }
+                    body = response.into_body().into_reader();
+                    continue;
+                }
+                Err(error) => {
+                    return Err(error).context(Interrupted("The download was interrupted.".into()));
+                }
+                _ => bail!(Interrupted("The download ended early.".into())),
+            };
+            if bytes + length as u64 > self.size {
+                bail!("The download is larger than the release catalog says.");
             }
             hash.update(&chunk[..length]);
             kept.write_all(&chunk[..length])?;
@@ -131,15 +166,19 @@ impl Asset {
     }
 }
 
-fn fetch(url: &str) -> Result<ureq::Body> {
-    let response = ureq::get(url)
+fn fetch(url: &str, start: u64) -> Result<ureq::http::Response<ureq::Body>> {
+    let mut request = ureq::get(url).header("Accept-Encoding", "identity");
+    if start > 0 {
+        request = request.header("Range", format!("bytes={start}-"));
+    }
+    let response = request
         .config()
         .timeout_global(Some(Duration::from_secs(15 * 60)))
         .timeout_connect(Some(Duration::from_secs(30)))
         .build()
         .call();
     match response {
-        Ok(response) => Ok(response.into_body()),
+        Ok(response) => Ok(response),
         Err(ureq::Error::StatusCode(status)) => {
             let message = format!("The download answered {status}.");
             if status >= 500 || matches!(status, 408 | 429) {
@@ -147,10 +186,39 @@ fn fetch(url: &str) -> Result<ureq::Body> {
             }
             Err(anyhow!(message))
         }
-        Err(_) => Err(anyhow!(Interrupted(format!(
-            "Multibot couldn't reach {}. Check that this computer is online, then try again.",
-            origin().trim_start_matches("https://")
-        )))),
+        Err(ureq::Error::BadUri(_) | ureq::Error::Http(_) | ureq::Error::InvalidProxyUrl) => {
+            bail!(InvalidSource(
+                "Check the Multibot download address and proxy settings."
+            ))
+        }
+        Err(ureq::Error::Io(ref error))
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::InvalidData | std::io::ErrorKind::InvalidInput
+            ) =>
+        {
+            bail!(InvalidSource(
+                "Multibot couldn't verify the download connection."
+            ))
+        }
+        Err(
+            error @ (ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::BodyStalled),
+        ) => Err(error).context(Interrupted(
+            "Multibot couldn't reach the download server. Check your connection and try again."
+                .into(),
+        )),
+        Err(ureq::Error::Tls(_) | ureq::Error::Rustls(_)) => {
+            bail!(InvalidSource(
+                "Multibot couldn't verify the download connection."
+            ))
+        }
+        Err(_) => bail!(InvalidSource(
+            "The download server sent an invalid response."
+        )),
     }
 }
 

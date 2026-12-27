@@ -91,15 +91,17 @@ fn square(id: impl Into<ElementId>) -> Button {
 
 const EMPTY: &str = "There is nothing on the board";
 
-pub(super) fn unavailable(name: &'static str, why: impl Into<SharedString>) -> PopupMenuItem {
-    let why = why.into();
+pub(super) fn unavailable(
+    name: &'static str,
+    why: impl Fn(&App) -> SharedString + Clone + 'static,
+) -> PopupMenuItem {
     PopupMenuItem::element(move |_, _| {
         let why = why.clone();
         div()
             .id(name)
             .w_full()
             .child(name)
-            .tooltip(move |window, cx| Tooltip::new(why.clone()).build(window, cx))
+            .tooltip(move |window, cx| Tooltip::new(why(cx)).build(window, cx))
     })
     .disabled(true)
 }
@@ -113,7 +115,7 @@ fn entry(
 ) -> PopupMenuItem {
     let entry = match why {
         None => PopupMenuItem::new(name).action(Box::new(Do(command))),
-        Some(why) => unavailable(name, why),
+        Some(why) => unavailable(name, move |_| why.into()),
     };
     match icon {
         Some(icon) => entry.icon(icon),
