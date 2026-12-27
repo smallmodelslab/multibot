@@ -5,6 +5,7 @@ import {
   access,
   chmod,
   mkdir,
+  mkdtemp,
   open as openFile,
   readFile,
   readlink,
@@ -13,7 +14,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { createServer, type Server, type Socket } from "node:net";
-import { homedir, hostname, userInfo } from "node:os";
+import { homedir, hostname, tmpdir, userInfo } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -780,30 +781,52 @@ export const serve = async (again: string[]) => {
         "Update and reopen Multibot on this computer to typeset documents.",
       );
     const { command } = registered;
-    return new Promise<string>((done, fail) => {
-      const child = execFile(
-        command[0]!,
-        command.slice(1),
-        {
-          maxBuffer: (document ? 8 : 256) * 1024 * 1024,
-          signal,
-          timeout: document ? 15_000 : 60_000,
-          windowsHide: true,
-        },
-        (error, stdout, stderr) =>
-          error
-            ? fail(
-                new Error(
-                  document
-                    ? stderr.trim().slice(0, 1024) ||
-                        "The Typst document took too long or could not be rendered."
-                    : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
-                ),
-              )
-            : done(stdout.trim()),
-      );
-      child.stdin?.on("error", fail).end(JSON.stringify(input));
-    });
+    // In extraction mode AppImage reuses the same directory per image
+    // and removes it on exit. Keep each render separate from the window.
+    const folder =
+      process.platform === "linux" &&
+      (command.includes("--appimage-extract-and-run") ||
+        (process.env.APPIMAGE_EXTRACT_AND_RUN &&
+          command[0]!.endsWith(".AppImage")))
+        ? await mkdtemp(join(tmpdir(), "multibot-render-"))
+        : undefined;
+    try {
+      const output = await new Promise<string>((done, fail) => {
+        const child = execFile(
+          command[0]!,
+          command.slice(1),
+          {
+            env: folder ? { ...process.env, TMPDIR: folder } : undefined,
+            maxBuffer: (document ? 8 : 256) * 1024 * 1024,
+            signal,
+            timeout: document ? 15_000 : 60_000,
+            windowsHide: true,
+          },
+          (error, stdout, stderr) =>
+            error
+              ? fail(
+                  new Error(
+                    document
+                      ? stderr.trim().slice(0, 1024) ||
+                          "The Typst document took too long or could not be rendered."
+                      : `There's no image of the board: Multibot couldn't draw it (${stderr.trim() || error.message}).`,
+                  ),
+                )
+              : done(stdout.trim()),
+        );
+        child.stdin?.on("error", fail).end(JSON.stringify(input));
+      });
+      if (!folder) return output;
+      // The launcher also writes extracted paths to stdout, sometimes
+      // directly after the JSON from an older renderer.
+      const line = output
+        .split("\n")
+        .find((row) => row.startsWith(document ? "{" : "iVBOR"));
+      if (!line) throw new Error("The Multibot renderer returned no image.");
+      return line.split(join(folder, "appimage_extracted_"), 1)[0]!.trim();
+    } finally {
+      if (folder) await rm(folder, { recursive: true, force: true });
+    }
   };
   const typeset = async (typst: string, signal?: AbortSignal) =>
     JSON.parse(await render({ typst }, signal)) as ReturnType<

@@ -19,6 +19,7 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
       new Map(together ? [["two", two]] : []),
     multiwork: { answers: (account) => linked && account === "account" },
     says: [
+      "Chat works.",
       async () => {
         linked = false;
         one.can.splice(one.can.indexOf("multiwork"), 1);
@@ -52,13 +53,30 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
     await idle(one);
     assert.equal(asked.length, 0);
     const waiting = await one.threads.handle({ type: "thread.get", threadId });
-    assert.match(waiting!.thread.working!, /Waiting/);
+    assert.match(
+      waiting!.thread.working!,
+      /Waiting for Multiwork and a model on One/,
+    );
     assert.deepEqual(waiting!.messages, []);
     ready = true;
+    linked = false;
+    one.can.splice(one.can.indexOf("multiwork"), 1);
+    await one.threads.handle({
+      type: "thread.send",
+      threadId,
+      text: "A chat while the link is down",
+      uploads: [],
+    });
+    await idle(one);
+    const chatting = await one.threads.handle({ type: "thread.get", threadId });
+    assert.equal(chatting!.messages.at(-1)?.text, "Chat works.");
+    assert.equal(asked.length, 1);
+    linked = true;
+    one.can.push("multiwork");
     one.threads.tick();
     await one.threads.exclusive(threadId, async () => {});
     await idle(one);
-    assert.equal(asked.length, 1);
+    assert.equal(asked.length, 2);
     await started(two);
     together = true;
     await two.replica.meet("one");

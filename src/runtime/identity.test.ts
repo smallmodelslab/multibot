@@ -71,6 +71,9 @@ test("an older computer keeps webhook URLs for routines that arrive later", asyn
       nextRunAt: null,
     });
     await send("routines.json", [routine("first")]);
+    // An unrelated computer that failed to answer can't hold these up.
+    await one.replica.catchUp("away");
+    assert.equal(one.replica.caughtUp(), false);
     await one.threads.adopt(legacy);
     assert.deepEqual(JSON.parse(await readFile(legacy, "utf8")), {
       late: saved.late,

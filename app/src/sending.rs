@@ -280,10 +280,9 @@ pub fn take_unsent(
 ) -> Option<Outgoing> {
     sending(cx).update(cx, |sending, _| {
         let messages = sending.unsent.get_mut(thread)?;
-        let at = messages.iter().position(|message| message.board == board)?;
-        if !manual && messages[at].recovered {
-            return None;
-        }
+        let at = messages
+            .iter()
+            .position(|message| message.board == board && (manual || !message.recovered))?;
         let next = messages.remove(at);
         messages.extend(instead);
         Some(next)

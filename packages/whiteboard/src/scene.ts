@@ -253,6 +253,10 @@ const label = (description: string) => ({
 });
 const number = { type: "number" };
 const size = { type: "number", exclusiveMinimum: 0 };
+const frameId = {
+  anyOf: [{ type: "string", minLength: 1 }, { type: "null" }],
+  description: "The frame that contains it, or null to take it out of its frame.",
+};
 const points = (maxItems: number, description: string) => ({
   type: "array",
   items: { type: "array", items: number, minItems: 2, maxItems: 2 },
@@ -342,6 +346,7 @@ export const whiteboardEditSchema = object({
         object(
           {
             type: { type: "string", enum: shapes },
+            frameId,
             x: number,
             y: number,
             width: size,
@@ -355,6 +360,7 @@ export const whiteboardEditSchema = object({
         object(
           {
             type: { type: "string", const: "text" },
+            frameId,
             x: number,
             y: number,
             text: label("The text, from its top left."),
@@ -366,6 +372,7 @@ export const whiteboardEditSchema = object({
         object(
           {
             type: { type: "string", enum: linear },
+            frameId,
             points: points(100, "Its points in order"),
             text: label("A label on it."),
             strokeColor: colour,
@@ -375,6 +382,7 @@ export const whiteboardEditSchema = object({
         object(
           {
             type: { type: "string", const: "freedraw" },
+            frameId,
             points: points(2000, "The stroke's points in order"),
             strokeColor: colour,
           },
@@ -391,6 +399,7 @@ export const whiteboardEditSchema = object({
     items: object(
       {
         id: { type: "string" },
+        frameId,
         x: number,
         y: number,
         width: size,
@@ -734,11 +743,26 @@ export const applyEdit = (
       const dx = moved.x - element.x,
         dy = moved.y - element.y;
       const shift: Place = (x, y) => [x + dx, y + dy];
+      const unshift: Place = (x, y) => [x - dx, y - dy];
       for (const child of board.values()) {
         if (child.isDeleted || child.frameId !== element.id || containerOf(child)) continue;
         bump(child, { x: child.x + dx, y: child.y + dy });
         const label = labelOf(child);
         if (label) bump(label, { x: label.x + dx, y: label.y + dy });
+        // Only the end inside the frame travels with it. Both ends can
+        // share the same outside target, so follow each target once.
+        if (child.type === "arrow") {
+          const targets = new Set(
+            [child.startBinding, child.endBinding].map(
+              (binding) => (binding as { elementId?: string } | null)?.elementId,
+            ),
+          );
+          for (const id of targets) {
+            const target = id && board.get(id);
+            if (target && !target.isDeleted && target.frameId !== element.id)
+              follow(board.get(child.id), target.id, unshift);
+          }
+        }
         for (const { id, type } of boundTo(child)) {
           const arrow = board.get(id);
           if (type === "arrow" && arrow?.frameId !== element.id) follow(arrow, child.id, shift);

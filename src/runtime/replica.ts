@@ -251,7 +251,13 @@ export class Replica {
 
   // Whether this server has caught up with every other server it met.
   caughtUp() {
-    return !this.catchingUp && this.uncaught.size === 0;
+    return this.uncaught.size === 0;
+  }
+
+  // Are copies still arriving in this pass? A failed pass can leave a
+  // server behind for much longer than the actual transfer.
+  receiving() {
+    return this.catchingUp > 0;
   }
 
   // Sends no copies until `sendCopies`: what is going stops, and what

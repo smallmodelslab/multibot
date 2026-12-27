@@ -210,6 +210,77 @@ test("a file prompt uses the board, and a chat queued during it has a separate r
   }
 });
 
+test("a frame carries its end of an arrow and leaves the other end attached outside", async () => {
+  const dir = await folder();
+  const at = await started(
+    server({
+      dir,
+      features: [],
+      says: [cell('await board.update("frame", {x: 50, y: 25})'), "Moved."],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    const shape = {
+      version: 1,
+      versionNonce: 1,
+      index: null,
+      updated: Date.now(),
+      isDeleted: false,
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 200,
+    };
+    await at.threads.handle({
+      type: "whiteboard.save",
+      threadId,
+      elements: [
+        { ...shape, type: "frame", id: "frame" },
+        {
+          ...shape,
+          type: "rectangle",
+          id: "outside",
+          x: 400,
+          boundElements: [{ type: "arrow", id: "link" }],
+        },
+        {
+          ...shape,
+          type: "arrow",
+          id: "link",
+          frameId: "frame",
+          x: 100,
+          y: 100,
+          width: 300,
+          height: 0,
+          points: [
+            [0, 0],
+            [300, 0],
+          ],
+          endBinding: { elementId: "outside" },
+        },
+      ],
+    });
+    await send(at, threadId, "Move the frame");
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    const link = elements.find((e) => e.id === "link")!;
+    assert.deepEqual([link.x, link.y], [150, 125]);
+    assert.deepEqual(link.points, [
+      [0, 0],
+      [250, -25],
+    ]);
+    assert.deepEqual(link.endBinding, { elementId: "outside" });
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("board notes made offline on two computers survive reunion", async () => {
   const dirs = [await folder(), await folder()];
   const all = new Map<string, Server>();

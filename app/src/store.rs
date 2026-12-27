@@ -491,11 +491,23 @@ impl Store {
         // The AppImage, whose mount moves at each launch.
         let exe = std::env::var_os("APPIMAGE")
             .map_or_else(std::env::current_exe, |app| Ok(app.into()))?;
+        let mut command = vec![json!(exe)];
+        // The runtime can be a service without the window's environment.
+        // Preserve extraction mode on Linux computers without FUSE.
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("APPIMAGE").is_some()
+            && (std::env::var_os("APPIMAGE_EXTRACT_AND_RUN").is_some()
+                || std::env::var_os("APPDIR").is_some_and(|dir| {
+                    std::path::Path::new(&dir).file_name().is_some_and(|name| {
+                        name.as_encoded_bytes().starts_with(b"appimage_extracted_")
+                    })
+                }))
+        {
+            command.push(json!("--appimage-extract-and-run"));
+        }
+        command.push(json!("render-whiteboard"));
         connection
-            .ask::<Value>(
-                "registerRenderer",
-                json!([[exe, "render-whiteboard"], { "typst": true }]),
-            )
+            .ask::<Value>("registerRenderer", json!([command, { "typst": true }]))
             .await?;
         let flags = cx.update(|cx| flags::on(cx));
         connection.ask::<Value>("setFlags", json!([flags])).await?;

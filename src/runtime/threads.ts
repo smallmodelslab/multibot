@@ -2273,12 +2273,16 @@ export class Threads {
   private status(threadId: string, thread: Record): Status {
     const writer = this.writer(threadId);
     if (writer === this.options.hostId) {
+      const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
       const working =
         thread.working ??
         (this.waits(threadId, thread)
-          ? `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
+          ? next?.startsWith(multiworkWake)
+            ? thread.saved.runsOn
+              ? `Waiting for Multiwork and a model on ${thread.saved.runsOn.name}`
+              : "Waiting for a computer with Multiwork linked and a model"
+            : `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
           : null);
-      const next = thread.reading?.[0] ?? thread.inbox[0]?.id;
       const board = thread.board;
       return {
         call: thread.call?.id ?? null,
@@ -3230,7 +3234,7 @@ export class Threads {
 
   private async adoptArrivals() {
     const legacy = this.legacy;
-    if (!legacy || !this.options.replica.caughtUp()) return;
+    if (!legacy || this.options.replica.receiving()) return;
     const left = new Map(legacy.hooks);
     for (const [threadId, thread] of this.threads) {
       const ids = [...hookedIds(thread)].filter((id) => left.has(id));
@@ -3240,7 +3244,7 @@ export class Threads {
       await this.options.replica.write(threadId, files.webhooks, () => {
         if (
           this.threads.get(threadId) !== thread ||
-          !this.options.replica.caughtUp()
+          this.options.replica.receiving()
         )
           return;
         const hooked = hookedIds(thread);
@@ -3854,16 +3858,14 @@ export class Threads {
   private async resume(threadId: string, thread: Record) {
     if (thread.working) return;
     if (thread.reading || thread.inbox.length) {
-      if (this.placement(threadId, thread) === "later") {
+      const where = this.nextRun(threadId, thread);
+      if (where === "later") {
         // Told once it starts waiting, as a routine due does.
         if (this.status(threadId, thread).working !== this.shown.get(threadId))
           this.changed(threadId, thread);
         return;
       }
-      if (
-        thread.held === this.options.hostId &&
-        this.placement(threadId, thread) === "here"
-      )
+      if (thread.held === this.options.hostId && where === "here")
         this.run(threadId, thread);
       else await this.place(threadId, thread);
     } else if (thread.reply) await this.publish(threadId, thread);
@@ -3890,7 +3892,7 @@ export class Threads {
       return (await this.save(threadId, thread)).reached;
     // Kept where it is for a server with a model, once it has what it
     // missed.
-    if (this.placement(threadId, thread) === "later") {
+    if (this.nextRun(threadId, thread) === "later") {
       const { reached } = await this.save(threadId, thread);
       this.changed(threadId, thread);
       return reached;
@@ -4036,6 +4038,36 @@ export class Threads {
     );
   }
 
+  // An unopened wake waiting for a linked computer doesn't hold up a
+  // chat or board turn. Never move a turn the model has begun reading.
+  private nextRun(threadId: string, thread: Record) {
+    const where = this.placement(threadId, thread);
+    if (
+      where !== "later" ||
+      thread.reading ||
+      !thread.inbox[0]?.id.startsWith(multiworkWake)
+    )
+      return where;
+    const next = thread.inbox.findIndex(
+      ({ id }) => !id.startsWith(multiworkWake),
+    );
+    if (next < 0) return where;
+    const pin = thread.saved.runsOn?.id;
+    if (
+      !this.options
+        .servers()
+        .some(
+          ({ id, ready }) =>
+            ready &&
+            (!pin || pin === id) &&
+            !this.options.replica.behindOn(id, threadId),
+        )
+    )
+      return where;
+    thread.inbox.unshift(...thread.inbox.splice(next, 1));
+    return this.placement(threadId, thread);
+  }
+
   // Where the bot's next run belongs: here while this server has a model
   // to run it on, a voice chat holds it here, or no other server has one;
   // there, given to one, when another that copies of the bot reach has;
@@ -4113,7 +4145,7 @@ export class Threads {
         ) {
           // Given straight to that server, in one write; or kept here,
           // waiting for one with a model to have what it missed.
-          const where = this.placement(threadId, thread);
+          const where = this.nextRun(threadId, thread);
           if (where === "here") this.run(threadId, thread);
           else if (where === "there") {
             await this.place(threadId, thread);
@@ -4145,7 +4177,7 @@ export class Threads {
       !this.closed
     ) {
       // What it reads, a batch begun included, which its context carries.
-      if (this.placement(threadId, thread) !== "here") break;
+      if (this.nextRun(threadId, thread) !== "here") break;
       const abort = new AbortController();
       thread.abort = abort;
       setWorking("Thinking");

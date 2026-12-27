@@ -240,6 +240,7 @@ pub fn render() -> Result<()> {
         Request::Document { typst } => {
             let page = crate::typeset::render(&typst)?;
             serde_json::to_writer(io::stdout().lock(), &page)?;
+            println!();
         }
         Request::Scene { elements, files } => {
             let files: Vec<_> = files.into_iter().map(Into::into).collect();
