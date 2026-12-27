@@ -437,6 +437,8 @@ export class Repl {
           JSON.parse(given) as unknown[],
           signal,
         );
+        // Its cell gave up on it: its images aren't the next one's.
+        signal.throwIfAborted();
         return JSON.stringify(
           valueOf(result, (image) => this.cell?.images.push(image)) ?? null,
         );
