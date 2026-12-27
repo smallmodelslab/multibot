@@ -37,7 +37,7 @@ pub fn address(at: Point) -> String {
         let n = (v * 100.).round() as i64;
         (n.div_euclid(side), n.rem_euclid(side) as f64 / 100.)
     });
-    format!("{}  +{dx}, +{dy}", name(x, y))
+    format!("{} +{dx}, +{dy}", name(x, y))
 }
 
 /// Only draw the visible cells. Thin the labels at low zoom while keeping

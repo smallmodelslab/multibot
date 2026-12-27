@@ -238,7 +238,7 @@ export const describeBoard = (elements: readonly BoardElement[]) => {
     });
   const bounds = boardBounds(shown)!;
   return [
-    `The whiteboard's elements, back to front. Each grid cell is ${cellSize} units square. A1 starts at (0,0). dx and dy go right and down from the cell's top left. Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
+    `The whiteboard's elements, back to front, in board coordinates (x to the right, y down). Each grid cell is ${cellSize} units square. A1 starts at (0,0). dx and dy go right and down from the cell's top left. Angles are in degrees about the centre. For paths, x and y are the anchor before rotation. Move a path by adding an offset to these. Points and stroke bounds show where the path is drawn. The image covers x ${bounds.x} to ${bounds.x + bounds.width} and y ${bounds.y} to ${bounds.y + bounds.height}, with a small margin.`,
     ...(shown.some((element) => element.type === "frame")
       ? [
           "Moving a frame carries its members. Specify a member's position only to override where it lands, in board coordinates.",

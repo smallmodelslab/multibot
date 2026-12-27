@@ -175,10 +175,11 @@ impl Stage {
             outbox::save(&thread, elements, files, cx);
             drawn.update(cx, |_, cx| cx.notify());
         };
+        let field = composer.clone();
         let view = cx.new(|cx| {
             Whiteboard::new(elements, files, changed, window, cx)
                 .with_title_bar(crate::window::STRIP)
-                .with_prompts(owner)
+                .with_prompts(owner, move |cx| field.read(cx).pin_hold())
         });
         outbox::follow(&view, cx);
         let documents = cx.subscribe_in(&view, window, |_, view, opened, window, cx| {

@@ -50,6 +50,12 @@ impl gpui::EventEmitter<Document> for Whiteboard {}
 #[derive(Clone)]
 pub struct DragPrompt(pub gpui::SharedString);
 
+type Hold = dyn Fn(&App) -> Option<&'static str>;
+struct Prompts {
+    thread: gpui::SharedString,
+    hold: Box<Hold>,
+}
+
 pub struct Prompt {
     pub at: Point,
     pub send: bool,
@@ -62,7 +68,7 @@ pub struct Whiteboard {
     pub(crate) focus: FocusHandle,
     /// What is open beside the controls.
     pub(crate) picker: Option<Picker>,
-    thread: Option<gpui::SharedString>,
+    prompts: Option<Prompts>,
     pub(crate) placing: bool,
     dragging_prompt: bool,
     over_canvas: bool,
@@ -168,7 +174,7 @@ impl Whiteboard {
             editor: Editor::new(elements),
             focus,
             picker: None,
-            thread: None,
+            prompts: None,
             placing: false,
             dragging_prompt: false,
             over_canvas: false,
@@ -202,9 +208,22 @@ impl Whiteboard {
         self
     }
 
-    pub fn with_prompts(mut self, thread: gpui::SharedString) -> Self {
-        self.thread = Some(thread);
+    pub fn with_prompts(
+        mut self,
+        thread: gpui::SharedString,
+        hold: impl Fn(&App) -> Option<&'static str> + 'static,
+    ) -> Self {
+        self.prompts = Some(Prompts {
+            thread,
+            hold: Box::new(hold),
+        });
         self
+    }
+
+    fn accepts(&self, drag: &DragPrompt, cx: &App) -> bool {
+        self.prompts
+            .as_ref()
+            .is_some_and(|p| p.thread == drag.0 && (p.hold)(cx).is_none())
     }
 
     pub fn aim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1073,7 +1092,7 @@ impl Whiteboard {
                         && drag
                             .dragged_item()
                             .downcast_ref::<DragPrompt>()
-                            .is_some_and(|source| this.thread.as_ref() == Some(&source.0))
+                            .is_some_and(|source| this.accepts(source, cx))
                     {
                         this.dragging_prompt = true;
                         cx.notify();
@@ -1081,7 +1100,7 @@ impl Whiteboard {
                 },
             ))
             .on_drop(cx.listener(|this, drag: &DragPrompt, window, cx| {
-                if this.thread.as_ref() == Some(&drag.0) {
+                if this.accepts(drag, cx) {
                     let at = this.on_canvas(window.mouse_position());
                     this.prompt(this.editor.view.to_board(at), true, cx);
                 }
@@ -1095,13 +1114,15 @@ impl Whiteboard {
                     let at = board.on_canvas(window.mouse_position());
                     let has_any = board.editor.select_at(at);
                     board.touched(cx);
-                    let shown = if board.thread.is_some() {
+                    let shown = if let Some(prompts) = &board.prompts {
                         let place = board.editor.view.to_board(at);
-                        shown
-                            .item(PopupMenuItem::new("Ask here").on_click(
+                        let ask = match (prompts.hold)(cx) {
+                            Some(why) => crate::controls::unavailable("Ask here", why),
+                            None => PopupMenuItem::new("Ask here").on_click(
                                 cx.listener(move |board, _, _, cx| board.prompt(place, false, cx)),
-                            ))
-                            .separator()
+                            ),
+                        };
+                        shown.item(ask).separator()
                     } else {
                         shown
                     };

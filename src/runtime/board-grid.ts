@@ -72,20 +72,49 @@ export const promptLocation = (point: [number, number]) => {
 
 type Box = { x: number; y: number; width: number; height: number };
 
+// Reserve whole cells, even when a small object sits near the far corner.
+// Exact drops and explicit positions still work within a cell.
+const occupiedCells = (item: Box) => {
+  const x = Math.floor(item.x / cellSize) * cellSize;
+  const y = Math.floor(item.y / cellSize) * cellSize;
+  const edge = (end: number) => Math.ceil(end / cellSize) * cellSize;
+  return {
+    x,
+    y,
+    width: Math.max(cellSize, edge(item.x + item.width) - x),
+    height: Math.max(cellSize, edge(item.y + item.height) - y),
+  };
+};
+
 // Try the user's precise point first. Then use a six-column reading order
 // starting at their cell, skipping the full footprints of existing objects.
 // Jump past obstructions instead of iterating through empty rows on big boards.
 export function freePosition(
   scene: readonly BoardElement[],
   target?: [number, number],
-  box: Box = { x: 0, y: 0, width: spanSize(1), height: spanSize(1) },
+  size: Box = { x: 0, y: 0, width: spanSize(1), height: spanSize(1) },
+  fixed: { x?: number; y?: number } = {},
 ): { x: number; y: number } {
-  const taken = scene.flatMap((element) => boardBounds([element]) ?? []);
+  // With just y specified, scan across that row instead of down a column.
+  const sideways = fixed.y !== undefined;
+  const axis = fixed.x ?? fixed.y;
+  const turn = ({ x, y, width, height }: Box) =>
+    sideways
+      ? { x: y, y: x, width: height, height: width }
+      : { x, y, width, height };
+  const point = (x: number, y: number) =>
+    sideways ? { x: y, y: x } : { x, y };
+  const box = turn(size);
+  const taken = scene
+    .flatMap((element) => boardBounds([element]) ?? [])
+    .map(turn);
   const across = (x: number, item: Box) =>
     x + box.x + box.width + margin > item.x &&
     x + box.x < item.x + item.width + margin;
   if (target) {
-    const [x, y] = target;
+    const spot = point(...target);
+    const x = axis ?? spot.x;
+    const y = spot.y;
     if (
       !taken.some(
         (item) =>
@@ -94,20 +123,21 @@ export function freePosition(
           y + box.y < item.y + item.height + margin,
       )
     )
-      return { x, y };
+      return point(x, y);
   }
 
-  const start = target ? gridOrigin(addressOf(target).cell) : { x: 0, y: 0 };
-  const columns = Math.max(
-    1,
-    7 - Math.ceil((box.width + 2 * margin) / cellSize),
-  );
-  taken.sort((a, b) => a.y - b.y);
+  const origin = target ? gridOrigin(addressOf(target).cell) : { x: 0, y: 0 };
+  const start = point(origin.x, origin.y);
+  const columns =
+    axis !== undefined
+      ? 1
+      : Math.max(1, 7 - Math.ceil((box.width + 2 * margin) / cellSize));
+  const occupied = taken.map(occupiedCells).sort((a, b) => a.y - b.y);
   let best: { x: number; y: number } | undefined;
   for (let i = 0; i < columns; i++) {
-    const x = start.x + i * cellSize + margin;
+    const x = axis ?? start.x + i * cellSize + margin;
     let y = start.y + margin;
-    for (const item of taken) {
+    for (const item of occupied) {
       if (item.y >= y + box.y + box.height + margin) break;
       if (!across(x, item)) continue;
       const below = item.y + item.height + margin - box.y;
@@ -121,9 +151,9 @@ export function freePosition(
       best = { x, y };
     if (best?.y === start.y + margin) break;
   }
-  if (!best && target) return freePosition(scene, undefined, box);
+  if (!best && target) return freePosition(scene, undefined, size, fixed);
   if (!best) throw new Error("No space here. Choose a grid cell closer to A1.");
-  return best;
+  return point(best.x, best.y);
 }
 
 export function gridLayout(

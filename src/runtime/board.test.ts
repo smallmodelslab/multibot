@@ -203,7 +203,10 @@ test("a dropped prompt reaches the model, grid tools, edits and later prose at i
         text,
         uploads: [],
       });
-    await assert.rejects(drop("Invalid location", [Infinity, 0]));
+    await assert.rejects(
+      drop("Invalid location", [Infinity, 0]),
+      /outside the board/,
+    );
     const first = await drop("Place this here", [627.5, 242]);
     const second = await drop("A second spot", [5216, -438]);
     await idle(at);
@@ -294,6 +297,52 @@ test("automatic grid placement skips the full area of documents and spans", asyn
     );
     assert.equal(elements[0]?.width, 560);
     assert.equal(elements[0]?.height, 420);
+  } finally {
+    await at.threads.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("a drop near a corner reserves every touched cell for the next notes", async () => {
+  const dir = await folder();
+  const at = await started(
+    server({
+      dir,
+      features: [],
+      says: [
+        cell(`await board.add({type:"rectangle", width:60,height:50})
+      await board.text("Next")
+      await board.text("Fixed x", {x:1175})
+      await board.text("Fixed y", {y:786})`),
+        "Done.",
+      ],
+    }),
+  );
+  try {
+    await at.threads.welcome();
+    const threadId = at.threads.bot().main;
+    await at.threads.handle({
+      type: "thread.send",
+      threadId,
+      uploads: [],
+      text: "Here",
+      board: true,
+      boardAt: [1175.27, 786.27],
+    });
+    await idle(at);
+    const { elements } = await at.threads.handle({
+      type: "whiteboard.get",
+      threadId,
+    });
+    assert.deepEqual(
+      elements.map((e) => [e.x, e.y]),
+      [
+        [1175.27, 786.27], // A precise drop across F4, G4, F5 and G5.
+        [1420, 620], // H4, not another note in F4.
+        [1175, 1020],
+        [1620, 786],
+      ],
+    );
   } finally {
     await at.threads.close();
     await rm(dir, { recursive: true, force: true });

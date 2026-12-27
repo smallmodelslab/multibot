@@ -258,6 +258,12 @@ impl Composer {
         kept(cx).board_points.get(self.thread.as_ref()).copied()
     }
 
+    pub fn pin_hold(&self) -> Option<&'static str> {
+        self.editing
+            .as_ref()
+            .map(|_| "Finish editing the message to pin a new prompt")
+    }
+
     fn set_target(&self, target: Option<[f64; 2]>, cx: &mut Context<Self>) {
         if kept(cx).board_points.get(self.thread.as_ref()).copied() == target {
             return;
@@ -293,8 +299,14 @@ impl Composer {
         }
         self.set_target(Some(prompt.at), cx);
         self.field.update(cx, |field, cx| field.focus(window, cx));
-        if prompt.send && self.can_send(cx) {
-            self.send(window, cx);
+        if prompt.send {
+            if let Some(why) = &self.hold {
+                toast::failed(why.clone(), cx);
+            } else if self.writing_down(cx) {
+                toast::failed(WRITING_DOWN, cx);
+            } else {
+                self.send(window, cx);
+            }
         }
     }
 
@@ -519,6 +531,7 @@ impl Composer {
     fn restore(&mut self, manual: bool, window: &mut Window, cx: &mut Context<Self>) {
         let busy = !self.text(cx).is_empty()
             || !self.files.is_empty()
+            || self.target(cx).is_some()
             || self.replied.is_some()
             || !comments::of(&self.thread, cx).is_empty();
         if self.editing.is_some() || busy && !manual || self.writing_down(cx) {
@@ -539,7 +552,9 @@ impl Composer {
                 .restored
                 .insert(self.thread.clone(), view);
             self.write(back.text, window, cx);
-            self.set_target(back.board_at, cx);
+            if back.board {
+                self.set_target(back.board_at, cx);
+            }
             self.files = back.files;
             self.replied = back.replied;
             comments::change(&self.thread, cx, |all| *all = back.comments);
@@ -557,6 +572,7 @@ impl Composer {
         cx.notify();
         // An edit waits until they aren't writing.
         if !self.busy(cx)
+            && self.target(cx).is_none()
             && self.replied.is_none()
             && let Some((message, text)) = take_unedited(&self.thread, cx)
         {
@@ -750,6 +766,29 @@ impl Composer {
         chips
     }
 
+    fn pin_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let why = self.pin_hold();
+        div()
+            .id("drag-prompt")
+            .when(why.is_none(), |grip| {
+                grip.cursor_grab().on_drag(
+                    multibot_whiteboard::DragPrompt(self.thread.clone()),
+                    |_, _, _, cx| cx.new(|_| gpui::Empty),
+                )
+            })
+            .child(
+                icon_button(
+                    "place-prompt",
+                    IconName::MapPin,
+                    "Pick a spot or drag a draft onto the board to send it",
+                )
+                .size(px(30.))
+                .rounded_full()
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(ComposerEvent::Aim)))
+                .held(why),
+            )
+    }
+
     /// What ends the pill, the last of them filled: stop while the bot is at
     /// work, send once something is written, or else what a voice chat takes.
     fn actions(&self, cx: &mut Context<Self>) -> impl Iterator<Item = Button> + use<> {
@@ -853,34 +892,9 @@ impl Render for Composer {
                                     .rounded(px(15.))
                                     .on_click(cx.listener(|this, _, _, cx| this.pick(cx))),
                             )
-                            .when(
-                                self.board && !self.starts && self.editing.is_none(),
-                                |row| {
-                                    row.child(
-                                        div()
-                                            .id("drag-prompt")
-                                            .cursor_grab()
-                                            .on_drag(
-                                                multibot_whiteboard::DragPrompt(
-                                                    self.thread.clone(),
-                                                ),
-                                                |_, _, _, cx| cx.new(|_| gpui::Empty),
-                                            )
-                                            .child(
-                                                icon_button(
-                                                    "place-prompt",
-                                                    IconName::MapPin,
-                                                    "Pick a spot or drag a draft onto the board to send it",
-                                                )
-                                                .size(px(30.))
-                                                .rounded_full()
-                                                .on_click(cx.listener(|_, _, _, cx| {
-                                                    cx.emit(ComposerEvent::Aim)
-                                                })),
-                                            ),
-                                    )
-                                },
-                            )
+                            .when(self.board && !self.starts, |row| {
+                                row.child(self.pin_button(cx))
+                            })
                             .child(
                                 Textarea::new(&self.field)
                                     .appearance(false)

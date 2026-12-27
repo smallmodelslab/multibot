@@ -2980,10 +2980,12 @@ export class Threads {
     attach: () => Promise<Attachment[]>,
   ) {
     const thread = this.thread(command.threadId);
-    const boardAt =
-      command.board && command.boardAt !== undefined
-        ? boardPoint.parse(command.boardAt)
-        : undefined;
+    const point = boardPoint
+      .optional()
+      .safeParse(command.board ? command.boardAt : undefined);
+    if (!point.success)
+      throw new Error("The pinned point is outside the board.");
+    const boardAt = point.data;
     const replied =
       command.replyTo === undefined
         ? undefined

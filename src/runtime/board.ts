@@ -352,25 +352,22 @@ export class BoardRepl {
       shape: NonNullable<WhiteboardEdit["add"]>[number],
       file?: BoardFile,
     ) => {
-      if (input.x === undefined && input.y === undefined) {
+      if (input.x === undefined || input.y === undefined) {
         // Measure the actual label, rotation and typeset page before looking
         // for space. The temporary elements never enter the scene.
         const measured = applyEdit([], { add: [{ ...shape, frameId: null }] });
         const box = boardBounds(measured.changed)!;
         Object.assign(
           shape,
-          freePosition(this.host.scene(), this.host.target, box),
+          freePosition(this.host.scene(), this.host.target, box, input),
         );
-      } else if (input.x === undefined || input.y === undefined) {
-        const bounds = boardBounds(this.host.scene());
-        Object.assign(shape, {
-          x: input.x ?? bounds?.x ?? 0,
-          y: input.y ?? (bounds ? bounds.y + bounds.height + 32 : 0),
-        });
       }
       return this.write({ add: [shape] }, signal, file);
     };
-    const at = { x: input.x ?? 0, y: input.y ?? 0 };
+    const at =
+      input.x !== undefined && input.y !== undefined
+        ? { x: input.x, y: input.y }
+        : { x: 0, y: 0 };
     if (input.type === "typst") {
       const { source, ...style } = input;
       const { fields, file } = await this.document(

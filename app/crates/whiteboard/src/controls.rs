@@ -91,6 +91,17 @@ fn square(id: impl Into<ElementId>) -> Button {
 
 const EMPTY: &str = "There is nothing on the board";
 
+pub(super) fn unavailable(name: &'static str, why: &'static str) -> PopupMenuItem {
+    PopupMenuItem::element(move |_, _| {
+        div()
+            .id(name)
+            .w_full()
+            .child(name)
+            .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
+    })
+    .disabled(true)
+}
+
 /// An entry of a menu, whose hint says why where it can't be used.
 fn entry(
     name: &'static str,
@@ -100,14 +111,7 @@ fn entry(
 ) -> PopupMenuItem {
     let entry = match why {
         None => PopupMenuItem::new(name).action(Box::new(Do(command))),
-        Some(why) => PopupMenuItem::element(move |_, _| {
-            div()
-                .id(name)
-                .w_full()
-                .child(name)
-                .tooltip(move |window, cx| Tooltip::new(why).build(window, cx))
-        })
-        .disabled(true),
+        Some(why) => unavailable(name, why),
     };
     match icon {
         Some(icon) => entry.icon(icon),

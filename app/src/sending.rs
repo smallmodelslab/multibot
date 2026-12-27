@@ -442,14 +442,12 @@ async fn deliver(
         if let Some(at) = outgoing.board_at {
             // Remote writers are checked by the local runtime. Older local
             // runtimes have no such check and would silently lose the pin.
-            if cx.update(|cx| {
-                store::state(cx).is_some_and(|state| {
-                    state
-                        .hosts
-                        .iter()
-                        .any(|host| host.this && !host.can(crate::whiteboard::GRID))
-                })
-            }) {
+            let ready = cx.update(|cx| {
+                let state = store::state(cx)?;
+                let local = state.hosts.iter().find(|host| host.this)?;
+                Some(local.can(crate::whiteboard::GRID))
+            });
+            if !ready.context("Wait for Multibot to connect before sending a pinned prompt.")? {
                 anyhow::bail!("Update Multibot on this computer to send a pinned prompt.");
             }
             input["boardAt"] = json!(at);
