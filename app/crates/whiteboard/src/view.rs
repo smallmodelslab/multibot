@@ -69,6 +69,8 @@ pub struct Whiteboard {
     fitted: Option<View>,
     /// Space to leave for controls when fitting the drawing.
     bottom: f64,
+    /// When used as the whole window, a drag area underneath the tools.
+    title_bar: Option<Pixels>,
     /// The pointer's place on the canvas, and what was held with it.
     pointer: Point,
     keys: Keys,
@@ -163,6 +165,7 @@ impl Whiteboard {
             bounds: None,
             fitted: None,
             bottom: 64.,
+            title_bar: None,
             pointer: [0., 0.],
             keys: Keys::default(),
             space: false,
@@ -174,6 +177,11 @@ impl Whiteboard {
         // Text a bot wrote may just have been measured.
         board.settle(cx);
         board
+    }
+
+    pub fn with_title_bar(mut self, height: Pixels) -> Self {
+        self.title_bar = Some(height);
+        self
     }
 
     /// Takes elements and images others changed or added, leaving alone what
@@ -204,6 +212,7 @@ impl Whiteboard {
 
     /// Finish an open line or text edit before the model reads the board.
     pub fn finish(&mut self, cx: &mut Context<Self>) {
+        self.picker = None;
         self.editor.finish();
         self.flush(cx);
         cx.notify();
@@ -479,7 +488,11 @@ impl Whiteboard {
                 }
             }
             Command::Escape => {
-                if self.picker.take().is_none() && !editor.escape() {
+                if self.picker.is_some() {
+                    self.close_picker(window, cx);
+                    return;
+                }
+                if !editor.escape() {
                     cx.propagate();
                     return;
                 }
@@ -1024,6 +1037,20 @@ impl Render for Whiteboard {
             .text_color(cx.theme().foreground)
             .on_key_down(cx.listener(|this, event, window, cx| this.picker_key(event, window, cx)))
             .child(self.surface(cx))
+            .children(
+                self.title_bar
+                    .filter(|_| !window.is_fullscreen())
+                    .map(|height| {
+                        // Keep the strip above the canvas so a window drag cannot
+                        // leave a stroke, and below the tools so they stay clickable.
+                        div().absolute().top_0().left_0().right_0().occlude().child(
+                            gpui_component::TitleBar::new()
+                                .window_controls(false)
+                                .h(height)
+                                .bg(gpui::transparent_black()),
+                        )
+                    }),
+            )
             .children(self.controls(window, cx))
     }
 }
