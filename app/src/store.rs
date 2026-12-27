@@ -19,8 +19,8 @@ use futures::{
 };
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Global, SharedString, Task};
 use multibot_client::{
-    connect::{Connection, Event},
-    install::{self, Progress},
+    connect::{Connection, Event, Mismatch},
+    install::{self, CatchUp, Progress},
     io,
     protocol::{Change, RuntimeState, SHARED, ThreadDetail, Threads, command, feature_command},
 };
@@ -136,7 +136,10 @@ struct Entry {
 pub enum Status {
     Doing(Progress),
     Connected,
-    Failed(SharedString),
+    Failed {
+        error: SharedString,
+        update_app: bool,
+    },
 }
 
 /// The board's running commentary does not invalidate the thread or its files.
@@ -150,6 +153,9 @@ pub struct Store {
     entries: HashMap<Key, Entry>,
     /// Keeps the runtime connected.
     following: Task<()>,
+    /// One task for the whole app, including across reconnects.
+    staging: Option<Task<()>>,
+    runtime_update: Option<RuntimeUpdate>,
 }
 
 /// The connection there is now, for what outlives one of them.
@@ -181,6 +187,8 @@ pub fn init(cx: &mut App) {
         link: Link::default(),
         entries: HashMap::new(),
         following: Store::follow(cx),
+        staging: None,
+        runtime_update: None,
     });
     cx.set_global(Handle(store));
 }
@@ -202,6 +210,45 @@ pub fn status(cx: &App) -> Status {
 /// The runtime's state, once it told it.
 pub fn state(cx: &App) -> Option<Rc<RuntimeState>> {
     store(cx).read(cx).state.clone()
+}
+
+#[derive(Clone)]
+pub enum RuntimeUpdate {
+    Progress(SharedString),
+    Failed(SharedString),
+    Switch {
+        from: &'static str,
+        to: &'static str,
+    },
+}
+
+pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
+    store(cx).read(cx).runtime_update.clone()
+}
+
+/// Why an action requiring a newer local runtime is still waiting.
+pub fn runtime_hint(cx: &App) -> Option<SharedString> {
+    runtime_update(cx).map(|status| match status {
+        RuntimeUpdate::Progress(note) | RuntimeUpdate::Failed(note) => note,
+        RuntimeUpdate::Switch { from, to } => {
+            format!("To switch from {from}, choose “Use {to} runtime” in Settings → Updates.")
+                .into()
+        }
+    })
+}
+
+/// A managed runtime can be shared with Multiwork. Only change its channel
+/// when the user chooses the offered update for this particular release.
+pub fn switch_runtime(cx: &mut App) {
+    store(cx).update(cx, |this, cx| {
+        if let Some(connection) = &this.connection
+            && matches!(this.runtime_update, Some(RuntimeUpdate::Switch { .. }))
+        {
+            this.runtime_update = None;
+            this.stage_runtime(Some(connection.runtime.version.clone()), cx);
+            cx.notify();
+        }
+    });
 }
 
 /// Tries again to get the runtime going after it failed.
@@ -431,6 +478,13 @@ impl Store {
     }
 
     fn connect(&mut self, connection: Option<Connection>) {
+        if self.staging.is_none()
+            || connection
+                .as_ref()
+                .is_some_and(|c| c.runtime.version == updates::VERSION)
+        {
+            self.runtime_update = None;
+        }
         *self.link.0.lock().unwrap() = connection.clone();
         self.connection = connection;
     }
@@ -438,6 +492,102 @@ impl Store {
     fn set_status(&mut self, status: Status, cx: &mut Context<Self>) {
         self.status = status;
         cx.notify();
+    }
+
+    /// Leave the connection usable during the download and try again after
+    /// a network failure. Each attempt checks the release now running.
+    fn stage_runtime(&mut self, switch_from: Option<String>, cx: &mut Context<Self>) {
+        if self.staging.is_some() || !updates::RELEASED {
+            return;
+        }
+        self.staging = Some(cx.spawn(async move |this, cx| {
+            let mut backoff = [60, 300].into_iter();
+            loop {
+                let Ok(Some((running, options))) = this.update(cx, |this, cx| {
+                    let running = this.connection.as_ref()?.runtime.version.clone();
+                    if running == updates::VERSION {
+                        return None;
+                    }
+                    Some((running, options(cx)))
+                }) else {
+                    break;
+                };
+                let from = running.clone();
+                let change_channel = switch_from.as_ref() == Some(&running);
+                let (doing, mut done) = mpsc::unbounded();
+                let task = io().spawn(async move {
+                    install::catch_up(&options, updates::VERSION, &from, change_channel, |progress| {
+                        doing.unbounded_send(progress).ok();
+                    }).await
+                });
+                let mut last = None;
+                while let Some(progress) = done.next().await {
+                    let hint: SharedString = match progress {
+                        Progress::Downloading { received, total } => {
+                            let percent = received.saturating_mul(100) / total.max(1);
+                            if last == Some(percent) {
+                                continue;
+                            }
+                            last = Some(percent);
+                            format!("Downloading the Multibot runtime… {percent}%").into()
+                        }
+                        Progress::Updating => "Checking for a compatible Multibot runtime…".into(),
+                        Progress::Installing => "Installing the Multibot runtime…".into(),
+                        _ => continue,
+                    };
+                    this.update(cx, |this, cx| {
+                        if this.connection.as_ref().is_some_and(|c| c.runtime.version == running) {
+                            this.runtime_update = Some(RuntimeUpdate::Progress(hint));
+                            cx.notify();
+                        }
+                    }).ok();
+                }
+                let result = task
+                    .await
+                    .unwrap_or_else(|error| Err(error.into()));
+                let Ok(Some(delay)) = this.update(cx, |this, cx| {
+                    if this.connection.as_ref()?.runtime.version != running {
+                        return Some(0);
+                    }
+                    cx.notify();
+                    match result {
+                        Ok(outcome) => {
+                            this.runtime_update = match outcome {
+                                CatchUp::Current | CatchUp::Unmanaged => None,
+                                CatchUp::AnotherChannel { from, to } => Some(RuntimeUpdate::Switch { from, to }),
+                                CatchUp::Rejected => Some(RuntimeUpdate::Failed("This runtime couldn't start. Install a newer Multibot release.".into())),
+                                CatchUp::Staged => Some(RuntimeUpdate::Progress("Multibot will finish updating once all threads are idle.".into())),
+                            };
+                            None
+                        }
+                        Err(error) => {
+                            client_log::warn(
+                                "runtime",
+                                "Couldn't download the runtime for this version of Multibot.",
+                                json!({ "error": format!("{error:#}") }),
+                            );
+                            if !install::interrupted(&error) {
+                                this.runtime_update = Some(RuntimeUpdate::Failed("Couldn't install the runtime. Check for a newer Multibot release.".into()));
+                                return None;
+                            }
+                            let delay = backoff.next();
+                            this.runtime_update = Some(RuntimeUpdate::Failed(if delay.is_some() {
+                                "Download interrupted. Multibot will try again automatically."
+                            } else {
+                                "Download failed. Check your connection. Multibot will retry when it reconnects or reopens."
+                            }.into()));
+                            delay
+                        }
+                    }
+                }) else {
+                    break;
+                };
+                cx.background_executor()
+                    .timer(Duration::from_secs(delay))
+                    .await;
+            }
+            this.update(cx, |this, _| this.staging = None).ok();
+        }));
     }
 
     /// Gets the runtime going and stays connected to it: one that ends, as on
@@ -459,7 +609,16 @@ impl Store {
                             "Multibot's runtime could not be reached.",
                             json!({ "error": format!("{error:#}") }),
                         );
-                        this.set_status(Status::Failed(error.to_string().into()), cx);
+                        let update_app = error
+                            .downcast_ref::<Mismatch>()
+                            .is_some_and(|m| !m.runtime_older());
+                        this.set_status(
+                            Status::Failed {
+                                error: error.to_string().into(),
+                                update_app,
+                            },
+                            cx,
+                        );
                     } else {
                         this.set_status(Status::Doing(Progress::Connecting), cx);
                     }
@@ -520,6 +679,7 @@ impl Store {
             this.connect(Some(connection));
             this.state = Some(Rc::new(state));
             this.status = Status::Connected;
+            this.stage_runtime(None, cx);
             this.changed(&Change::default(), cx);
         })?;
         while let Some(event) = events.next().await {

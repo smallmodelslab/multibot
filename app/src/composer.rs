@@ -153,7 +153,7 @@ pub struct Composer {
     pub speaking: Speaking,
     /// Why nothing can be sent.
     pub hold: Option<SharedString>,
-    pub grid_hold: Option<&'static str>,
+    pub grid_hold: Option<SharedString>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -260,11 +260,11 @@ impl Composer {
         kept(cx).board_points.get(self.thread.as_ref()).copied()
     }
 
-    pub fn pin_hold(&self) -> Option<&'static str> {
+    pub fn pin_hold(&self) -> Option<SharedString> {
         self.editing
             .as_ref()
-            .map(|_| "Finish editing the message to pin a new prompt")
-            .or(self.grid_hold)
+            .map(|_| "Finish editing the message to pin a new prompt".into())
+            .or_else(|| self.grid_hold.clone())
     }
 
     fn set_target(&self, target: Option<[f64; 2]>, cx: &mut Context<Self>) {
@@ -586,6 +586,7 @@ impl Composer {
     fn send_hold(&self, cx: &App) -> Option<SharedString> {
         self.hold.clone().or_else(|| {
             self.grid_hold
+                .as_ref()
                 .filter(|_| {
                     self.target(cx).is_some()
                         || self
@@ -593,7 +594,7 @@ impl Composer {
                             .as_ref()
                             .is_some_and(|message| message.board_at.is_some())
                 })
-                .map(Into::into)
+                .cloned()
         })
     }
 

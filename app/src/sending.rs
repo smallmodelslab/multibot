@@ -443,7 +443,7 @@ async fn deliver(
             // Remote writers are checked by the local runtime. Older local
             // runtimes have no such check and would silently lose the pin.
             if let Some(why) = cx.update(|cx| crate::whiteboard::grid_hold(None, cx)) {
-                anyhow::bail!(why);
+                anyhow::bail!("{why}");
             }
             input["boardAt"] = json!(at);
         }

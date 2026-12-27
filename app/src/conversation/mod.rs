@@ -571,6 +571,19 @@ impl Conversation {
                 .text_color(cx.palette().text_secondary)
         };
         if let Some(hold) = self.hold(cx) {
+            if self.on_board
+                && let Some(store::RuntimeUpdate::Switch { from, to }) = store::runtime_update(cx)
+                && store::runtime_hint(cx).as_ref() == Some(&hold)
+            {
+                return Some(
+                    line(cx)
+                        .child(div().min_w_0().child(format!(
+                            "Board prompts need {to}. Switching from {from} also affects Multiwork."
+                        )))
+                        .child(crate::settings::runtime_button(to))
+                        .into_any_element(),
+                );
+            }
             return Some(
                 line(cx)
                     .child(div().min_w_0().child(hold))

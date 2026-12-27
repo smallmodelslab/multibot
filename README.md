@@ -90,7 +90,11 @@ detail:
   the bot running with every window closed. The app installs it from the release
   catalog the first time it opens, showing what it is doing, and the runtime
   then updates itself as the monorepo's `docs/self-update.md` describes, moving
-  to a new release once no thread is running. Its commands: `multibots up`
+  to a new release once no thread is running. A newer app also stages its
+  matching runtime on the same channel, since features such as board prompts
+  can arrive without a protocol change. When channels differ, Settings →
+  Updates offers to switch the shared runtime. Only a manual `multibots install`
+  retries a release that failed to start. Its commands: `multibots up`
   registers it as a login service (a LaunchAgent, a systemd user unit, or a
   Windows logon task) and starts it; `down` stops and removes that; `status`;
   `update [--check]`; `run`, which the service runs. Windows reach it over a

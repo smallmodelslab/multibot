@@ -60,27 +60,57 @@ fn release(cx: &App) -> impl IntoElement + use<> {
         .child(button)
 }
 
+/// Also available before Settings can open, when the runtime needs a newer app.
+pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
+    let channel = updates::channel(cx);
+    let releases = match channel {
+        Channel::Stable => "Releases that ran on nightly first",
+        Channel::Nightly => "A new build most days, with features still in progress",
+    };
+    let followed = pick(
+        Button::new("channel"),
+        "Update channel",
+        vec![
+            (Channel::Stable, "Stable".into()),
+            (Channel::Nightly, "Nightly".into()),
+        ],
+        &channel,
+        None,
+        |channel, window, cx| {
+            updates::follow(channel, cx);
+            window.refresh();
+        },
+    );
+    let runtime = store::runtime_update(cx).map(|status| {
+        let title = "Multibot runtime";
+        let runtime = match status {
+            store::RuntimeUpdate::Progress(note) => row(stands(title, note, None, cx)),
+            store::RuntimeUpdate::Failed(problem) => row(stands(title, "", Some(&problem), cx)),
+            store::RuntimeUpdate::Switch { from, to } => {
+                let note =
+                    format!("Switching from {from} also affects Multiwork on this computer.");
+                row(stands(title, note, None, cx)).child(runtime_button(to))
+            }
+        };
+        runtime.icon(icon(IconName::Server))
+    });
+    boxed()
+        .child(release(cx))
+        .child(
+            row(stands("Channel", releases, None, cx))
+                .icon(icon(IconName::GitBranch))
+                .child(followed),
+        )
+        .children(runtime)
+}
+
+pub(crate) fn runtime_button(channel: &str) -> Button {
+    quiet_button("switch-runtime", format!("Use {channel} runtime"))
+        .on_click(|_, _, cx| store::switch_runtime(cx))
+}
+
 impl Render for AppSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let channel = updates::channel(cx);
-        let releases = match channel {
-            Channel::Stable => "Releases that ran on nightly first",
-            Channel::Nightly => "A new build most days, with features still in progress",
-        };
-        let followed = pick(
-            Button::new("channel"),
-            "Update channel",
-            vec![
-                (Channel::Stable, "Stable".into()),
-                (Channel::Nightly, "Nightly".into()),
-            ],
-            &channel,
-            None,
-            |channel, window, cx| {
-                updates::follow(channel, cx);
-                window.refresh();
-            },
-        );
         let flags = FLAGS.iter().map(|flag| {
             row(stands(flag.name, flag.description, None, cx))
                 .icon(icon(IconName::Flag))
@@ -109,15 +139,7 @@ impl Render for AppSettings {
         });
         v_flex()
             .gap(px(28.))
-            .child(
-                section("Updates").child(
-                    boxed().child(release(cx)).child(
-                        row(stands("Channel", releases, None, cx))
-                            .icon(icon(IconName::GitBranch))
-                            .child(followed),
-                    ),
-                ),
-            )
+            .child(section("Updates").child(update_controls(cx)))
             .child(section("Flags").child(boxed().children(flags)))
             .child(
                 section("Privacy").child(

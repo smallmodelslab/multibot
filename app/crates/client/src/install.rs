@@ -13,12 +13,13 @@ use std::{
 use anyhow::{Context as _, Result, anyhow, bail};
 use flate2::read::GzDecoder;
 use futures::channel::mpsc;
+use semver::Version;
 use serde::Deserialize;
 use serde_json::json;
 use tokio::{process::Command, time::sleep};
 
 use crate::{
-    catalog::{check_signature, newest, output, quiet},
+    catalog::{Release, check_signature, newest, output, published, quiet},
     connect::{Connection, Event, Mismatch, data_folder, set, user_home},
     protocol::PROTOCOL,
 };
@@ -95,6 +96,17 @@ fn installed() -> Option<PathBuf> {
     found.exists().then_some(found)
 }
 
+/// The command may already point to a release between the one running
+/// and this app's. Match linked() in the runtime's release.ts.
+fn linked(versions: &Path) -> Option<Version> {
+    let target = fs::canonicalize(installed()?).ok()?;
+    let folder = target.parent()?;
+    if target.file_name()? != EXECUTABLE || folder.parent()? != fs::canonicalize(versions).ok()? {
+        return None;
+    }
+    Version::parse(folder.file_name()?.to_str()?).ok()
+}
+
 /// Why the runtime failed to start since `since`, or 10 seconds after it, by
 /// which one that failed before has had time to start.
 fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<String> {
@@ -127,7 +139,7 @@ async fn reach(
             Err(error) => error,
         };
         if let Some(reason) = failed_since(home, since, started.elapsed()) {
-            bail!("Multibots' runtime didn't start: {reason}");
+            bail!("Multibot's runtime didn't start: {reason}");
         }
         if started.elapsed() > limit {
             return Err(error);
@@ -185,20 +197,96 @@ async fn start(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
         return Ok(());
     }
     if installed().is_none() {
-        install(options, progress).await?;
+        let release = newest(PRODUCT, options.channel).await?;
+        install(&release, options.verify, false, progress).await?;
     }
     progress(Progress::Starting);
-    let runtime = installed().ok_or_else(|| anyhow!("Multibots' runtime isn't installed."))?;
+    let runtime = installed().ok_or_else(|| anyhow!("Multibot's runtime isn't installed."))?;
     output(quiet(runtime).arg("up"), Duration::from_secs(120)).await?;
     Ok(())
 }
 
-/// Installs the catalog's newest release: checks the archive's checksum,
-/// unpacks and checks it, then has that runtime install itself from it.
-async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
+pub enum CatchUp {
+    Current,
+    Unmanaged,
+    AnotherChannel {
+        from: &'static str,
+        to: &'static str,
+    },
+    Rejected,
+    Staged,
+}
+
+pub fn interrupted(error: &anyhow::Error) -> bool {
+    error.is::<crate::catalog::Interrupted>()
+}
+
+/// A newer window can need features (like board prompts) added within the
+/// same protocol. Stage its matching runtime without asking the running one
+/// to stop. The service switches over once all threads are idle.
+pub async fn catch_up(
+    options: &Options,
+    app: &str,
+    running: &str,
+    change_channel: bool,
+    progress: impl Fn(Progress),
+) -> Result<CatchUp> {
+    if !options.verify || !options.runtime.is_empty() || running == "0.0.0" {
+        return Ok(CatchUp::Unmanaged);
+    }
+    let version = Version::parse(app)?;
+    let current = Version::parse(running)?;
+    if version <= current {
+        return Ok(CatchUp::Current);
+    }
+    let versions = install_folder().join("versions");
+    let Some(linked) = linked(&versions) else {
+        return Ok(CatchUp::Unmanaged);
+    };
+    // Match the app that's running. Picking a different channel for the
+    // next app update mustn't move the service to that channel.
+    let channel = |v: &Version| {
+        if v.pre.starts_with("nightly.") {
+            "Nightly"
+        } else {
+            "Stable"
+        }
+    };
+    if linked > current && channel(&current) != channel(&linked) {
+        // Already switching channels. Recheck when that release takes over.
+        return Ok(CatchUp::Staged);
+    }
+    if linked <= version && versions.join(format!("{app}.rejected")).exists() {
+        return Ok(CatchUp::Rejected);
+    }
+    if linked >= version {
+        return Ok(CatchUp::Staged);
+    }
+    let to = channel(&version);
+    if !change_channel
+        && let Some(from) = [channel(&current), channel(&linked)]
+            .into_iter()
+            .find(|from| *from != to)
+    {
+        return Ok(CatchUp::AnotherChannel { from, to });
+    }
+    progress(Progress::Updating);
+    let release = published(PRODUCT, &version).await?;
+    install(&release, true, true, &progress).await?;
+    Ok(CatchUp::Staged)
+}
+
+/// Check the archive's checksum, unpack and verify it, then have that runtime
+/// install itself. Its installer identifies the release by the archive name.
+async fn install(
+    release: &Release,
+    signed: bool,
+    automatic: bool,
+    progress: &impl Fn(Progress),
+) -> Result<()> {
     let target = TARGET.ok_or_else(|| {
         anyhow!(
-            "Multibots' runtime has no release for {} on {} yet.",
+            "Multibot's runtime has no release for {} on {} yet.",
             std::env::consts::OS,
             std::env::consts::ARCH
         )
@@ -206,15 +294,14 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
     let folder = tempfile::Builder::new()
         .prefix("multibots-runtime-")
         .tempdir()?;
-    let (archive, unpacked) = (
-        folder.path().join("release.tar.gz"),
-        folder.path().join("release"),
-    );
-    let release = newest(PRODUCT, options.channel).await?;
     let version = release.version.as_str();
+    Version::parse(version)?;
+    let name = format!("{PRODUCT}-{version}-{target}.tar.gz");
+    let archive = folder.path().join(&name);
+    let unpacked = folder.path().join("release");
     let asset = release
-        .asset(&format!("{PRODUCT}-{version}-{target}.tar.gz"))
-        .ok_or_else(|| anyhow!("Multibots' runtime {version} has no release for this computer."))?;
+        .asset(&name)
+        .ok_or_else(|| anyhow!("Multibot's runtime {version} has no release for this computer."))?;
     asset
         .download(&archive, |received, total| {
             progress(Progress::Downloading { received, total });
@@ -226,14 +313,13 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
         let (archive, unpacked, version) = (archive.clone(), unpacked.clone(), version.to_owned());
         tokio::task::spawn_blocking(move || unpack(&archive, &unpacked, &version)).await??;
     }
-    verify(&unpacked, version, options.verify).await?;
-    output(
-        quiet(unpacked.join(EXECUTABLE))
-            .arg("install")
-            .arg(&archive),
-        Duration::from_secs(120),
-    )
-    .await?;
+    verify(&unpacked, version, signed).await?;
+    let mut command = quiet(unpacked.join(EXECUTABLE));
+    command.arg("install").arg(&archive);
+    if automatic {
+        command.arg("--automatic");
+    }
+    output(&mut command, Duration::from_secs(120)).await?;
     Ok(())
 }
 
@@ -241,7 +327,7 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
 /// only, each inside it. Anything else, such as a link, refuses the whole
 /// archive before a file is written.
 fn unpack(archive: &Path, folder: &Path, version: &str) -> Result<()> {
-    let refuse = |why: String| anyhow!("Multibots' runtime {version} can't be installed: {why}");
+    let refuse = |why: String| anyhow!("Multibot's runtime {version} can't be installed: {why}");
     let open = || -> Result<_> { Ok(tar::Archive::new(GzDecoder::new(fs::File::open(archive)?))) };
     let mut paths = HashSet::new();
     for entry in open()?.entries()? {
@@ -281,7 +367,7 @@ async fn verify(folder: &Path, version: &str, signed: bool) -> Result<()> {
         .await
         .unwrap_or_else(|error| error.to_string());
     if reported != format!("multibots {version}") {
-        bail!("Multibots' runtime {version} cannot run here: {reported}");
+        bail!("Multibot's runtime {version} cannot run here: {reported}");
     }
     Ok(())
 }

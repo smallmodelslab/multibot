@@ -174,7 +174,7 @@ const main = async () => {
     case "install": {
       if (!args[0]) throw new Error(usage);
       console.log(
-        `Multibot's runtime ${await installArchive(args[0])} is installed.`,
+        `Multibot's runtime ${await installArchive(args[0], args[1] === "--automatic")} is installed.`,
       );
       return;
     }

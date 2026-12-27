@@ -15,6 +15,19 @@ use tokio::process::Command;
 
 use crate::connect::hex;
 
+/// A failed transfer can be retried. A missing release, local I/O error or
+/// failed signature check shouldn't cause another download.
+#[derive(Debug)]
+pub(crate) struct Interrupted(String);
+
+impl std::fmt::Display for Interrupted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Interrupted {}
+
 /// Where releases are, or `MULTIBOTS_DOWNLOADS`.
 fn origin() -> String {
     std::env::var("MULTIBOTS_DOWNLOADS")
@@ -37,11 +50,34 @@ pub struct Asset {
 
 /// What a product's channel has released last.
 pub async fn newest(product: &str, channel: &str) -> Result<Release> {
-    let url = format!("{}/{product}/channels/{channel}.json", origin());
+    catalog(format!("{}/{product}/channels/{channel}.json", origin())).await
+}
+
+/// The release shipped alongside a particular app, even if the channel has moved on.
+pub async fn published(product: &str, version: &semver::Version) -> Result<Release> {
+    let release = catalog(format!(
+        "{}/{product}/releases/{version}/release.json",
+        origin()
+    ))
+    .await?;
+    if release.version != version.to_string() {
+        bail!("The catalog doesn't name {product} {version}.");
+    }
+    Ok(release)
+}
+
+async fn catalog(url: String) -> Result<Release> {
     tokio::task::spawn_blocking(move || {
-        fetch(&url)?
-            .read_json()
-            .context("The release catalog can't be read")
+        let bytes = match fetch(&url)?.read_to_vec() {
+            Ok(bytes) => bytes,
+            Err(error @ ureq::Error::BodyExceedsLimit(_)) => return Err(error.into()),
+            Err(error) => {
+                return Err(error).context(Interrupted(
+                    "The release catalog download was interrupted.".into(),
+                ));
+            }
+        };
+        serde_json::from_slice(&bytes).context("The release catalog can't be read")
     })
     .await?
 }
@@ -55,6 +91,7 @@ impl Release {
 impl Asset {
     /// Downloads it to `file`, telling how much of how much it has.
     pub async fn download(&self, file: &Path, progress: impl Fn(u64, u64)) -> Result<()> {
+        progress(0, self.size);
         let (told, mut received) = tokio::sync::watch::channel(0);
         let (asset, file) = (self.clone(), file.to_owned());
         let mut download = tokio::task::spawn_blocking(move || {
@@ -76,7 +113,9 @@ impl Asset {
         let mut chunk = vec![0; 128 * 1024];
         let mut bytes = 0;
         loop {
-            let length = body.read(&mut chunk)?;
+            let length = body
+                .read(&mut chunk)
+                .with_context(|| Interrupted("The download was interrupted.".into()))?;
             if length == 0 {
                 break;
             }
@@ -101,11 +140,17 @@ fn fetch(url: &str) -> Result<ureq::Body> {
         .call();
     match response {
         Ok(response) => Ok(response.into_body()),
-        Err(ureq::Error::StatusCode(status)) => Err(anyhow!("The download answered {status}.")),
-        Err(_) => Err(anyhow!(
+        Err(ureq::Error::StatusCode(status)) => {
+            let message = format!("The download answered {status}.");
+            if status >= 500 || matches!(status, 408 | 429) {
+                bail!(Interrupted(message));
+            }
+            Err(anyhow!(message))
+        }
+        Err(_) => Err(anyhow!(Interrupted(format!(
             "Multibot couldn't reach {}. Check that this computer is online, then try again.",
             origin().trim_start_matches("https://")
-        )),
+        )))),
     }
 }
 
