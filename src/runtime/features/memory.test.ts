@@ -81,7 +81,8 @@ test("what is remembered in one thread is known in every other", async () => {
   const { all, stop, talk } = await servers(["one"]);
   const { threads } = all.get("one")!;
   try {
-    const ada = (await threads.handle(thread("Ada"))).id;
+    await threads.welcome();
+    const ada = threads.bot().main;
     const bob = (await threads.handle(thread("Bob"))).id;
     await talk("one", ada, "remember", {
       memories: [

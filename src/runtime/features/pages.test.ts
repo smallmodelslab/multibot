@@ -155,7 +155,7 @@ test("a shared page's link follows its changes, says when it is behind, and dies
   const one = await started(server({ dir, relay: relay.ask, says }));
   try {
     // Its main thread, which stays.
-    await one.threads.handle(thread("Main"));
+    await one.threads.welcome();
     const { id: threadId } = await one.threads.handle(thread("Ada"));
     const page = ask(one, threadId);
     await say(one, threadId, "Make a page", 2);
