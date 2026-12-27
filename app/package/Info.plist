@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.multibots</string>
+    <key>CFBundleName</key>
+    <string>Multibot</string>
+    <key>CFBundleDisplayName</key>
+    <string>Multibot</string>
+    <key>CFBundleExecutable</key>
+    <string>Multibot</string>
+    <key>CFBundleIconFile</key>
+    <string>icon.icns</string>
+    <key>CFBundleIconName</key>
+    <string>icon</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.0.0</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+      <dict>
+        <key>CFBundleURLName</key>
+        <string>Multibot</string>
+        <key>CFBundleURLSchemes</key>
+        <array>
+          <string>multibot</string>
+          <string>multibots</string>
+        </array>
+      </dict>
+    </array>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Multibot talks to Multibot on your other computers over your tailnet.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Multibot listens while you talk with it in a voice chat or dictate to it.</string>
+  </dict>
+</plist>

@@ -30,6 +30,7 @@ use crate::{
     theme::{ActivePalette as _, DISPLAY, MEDIUM, SEMIBOLD, bot_color},
     time::{list_time, now},
     ui::{IconName, confirm, failure, icon, icon_button},
+    updates::{self, State},
     words::thread_preview,
 };
 
@@ -126,6 +127,7 @@ impl Sidebar {
             _subscriptions: vec![
                 cx.observe(&store::store(cx), |_, _, cx| cx.notify()),
                 cx.observe(&nav(cx), |_, _, cx| cx.notify()),
+                cx.observe(&updates::updates(cx), |_, _, cx| cx.notify()),
             ],
             _ticking: cx.spawn(async |this, cx| {
                 loop {
@@ -463,6 +465,41 @@ impl Sidebar {
     }
 }
 
+/// An update on its way or waiting for the user, if any.
+fn newer(cx: &App) -> Option<AnyElement> {
+    let colors = cx.palette();
+    let row = |name: IconName| {
+        h_flex()
+            .w_full()
+            .gap_2()
+            .child(icon(name).text_color(colors.text_secondary))
+    };
+    match updates::state(cx) {
+        State::Downloading(part) => Some(
+            row(IconName::ArrowDown)
+                .h(px(34.))
+                .px(px(10.))
+                .text_color(colors.text_secondary)
+                .child(div().flex_1().child("Downloading update"))
+                .child(format!("{:.0}%", part * 100.))
+                .into_any_element(),
+        ),
+        State::Ready(ready) => Some(
+            Button::new("update")
+                .ghost()
+                .w_full()
+                .h(px(34.))
+                .px(px(10.))
+                .rounded(px(10.))
+                .tooltip(format!("Install Multibot {}", ready.version))
+                .child(row(IconName::RefreshCw).child("Restart to update"))
+                .on_click(|_, _, cx| updates::install(cx))
+                .into_any_element(),
+        ),
+        _ => None,
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = cx.palette();
@@ -554,6 +591,7 @@ impl Render for Sidebar {
                         .children(team_rows)
                     }),
             )
+            .children(newer(cx).map(|update| div().flex_shrink_0().px_2().child(update)))
             .child(
                 h_flex()
                     .flex_shrink_0()

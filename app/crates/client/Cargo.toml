@@ -13,6 +13,7 @@ flate2 = "1"
 futures.workspace = true
 getrandom = "0.4"
 hmac = "0.13"
+semver = "1"
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

@@ -217,7 +217,7 @@ pub struct Card {
     pub data: Value,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DraftState {
     Waiting,
@@ -230,7 +230,7 @@ pub enum DraftState {
 
 /// A text to send from the user's Messages, which leaves only once they press
 /// Send.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Draft {
     pub to: String,

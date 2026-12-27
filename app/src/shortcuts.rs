@@ -32,7 +32,12 @@ actions!(
         FullScreen,
         CloseWindow,
         Minimize,
-        ShowWindow,
+        CheckForUpdates,
+        RestartToUpdate,
+        ReportProblem,
+        HideApp,
+        HideOthers,
+        ShowAll,
         Quit,
     ]
 );

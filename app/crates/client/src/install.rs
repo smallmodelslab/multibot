@@ -5,7 +5,6 @@
 use std::{
     collections::HashSet,
     fs,
-    io::{Read as _, Write as _},
     path::{Component, Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -16,10 +15,10 @@ use flate2::read::GzDecoder;
 use futures::channel::mpsc;
 use serde::Deserialize;
 use serde_json::json;
-use sha2::{Digest as _, Sha256};
 use tokio::{process::Command, time::sleep};
 
 use crate::{
+    catalog::{check_signature, newest, output, quiet},
     connect::{Connection, Event, data_folder, set, user_home},
     protocol::PROTOCOL,
 };
@@ -96,32 +95,6 @@ fn installed() -> Option<PathBuf> {
     found.exists().then_some(found)
 }
 
-fn quiet(program: impl AsRef<std::ffi::OsStr>) -> Command {
-    let mut command = Command::new(program);
-    command.stdin(Stdio::null()).kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
-    command
-}
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-/// What a program printed; one that fails throws with what it said.
-async fn output(command: &mut Command, limit: Duration) -> Result<String> {
-    let output = tokio::time::timeout(limit, command.output())
-        .await
-        .map_err(|_| anyhow!("It took longer than {} seconds.", limit.as_secs()))??;
-    if output.status.success() {
-        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned());
-    }
-    let said = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Err(if said.is_empty() {
-        anyhow!("It ended with {}.", output.status)
-    } else {
-        anyhow!(said)
-    })
-}
-
 /// Why the runtime failed to start since `since`, or 10 seconds after it, by
 /// which one that failed before has had time to start.
 fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<String> {
@@ -190,7 +163,7 @@ pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Co
             .stdout(Stdio::null())
             .stderr(Stdio::null());
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.creation_flags(crate::catalog::CREATE_NO_WINDOW);
         #[cfg(unix)]
         command.process_group(0);
         command
@@ -207,19 +180,6 @@ pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Co
     reach(&home, &options.client, minute).await
 }
 
-#[derive(Deserialize)]
-struct Catalog {
-    version: String,
-    assets: Vec<Asset>,
-}
-#[derive(Clone, Deserialize)]
-struct Asset {
-    name: String,
-    url: String,
-    sha256: String,
-    size: u64,
-}
-
 /// Installs the catalog's newest release: checks the archive's checksum,
 /// unpacks and checks it, then has that runtime install itself from it.
 async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
@@ -230,8 +190,6 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
             std::env::consts::ARCH
         )
     })?;
-    let downloads = std::env::var("MULTIBOTS_DOWNLOADS")
-        .unwrap_or_else(|_| "https://downloads.wrkrsh.com".to_owned());
     let folder = tempfile::Builder::new()
         .prefix("multibots-runtime-")
         .tempdir()?;
@@ -239,80 +197,23 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
         folder.path().join("release.tar.gz"),
         folder.path().join("release"),
     );
-
-    let catalog = {
-        let url = format!("{downloads}/{PRODUCT}/channels/{}.json", options.channel);
-        let downloads = downloads.clone();
-        tokio::task::spawn_blocking(move || {
-            fetch(&url)
-                .map_err(|error| offline(error, &downloads))?
-                .read_json::<Catalog>()
-                .context("The release catalog can't be read")
+    let release = newest(PRODUCT, options.channel).await?;
+    let version = release.version.as_str();
+    let asset = release
+        .asset(&format!("{PRODUCT}-{version}-{target}.tar.gz"))
+        .ok_or_else(|| anyhow!("Multibots' runtime {version} has no release for this computer."))?;
+    asset
+        .download(&archive, |received, total| {
+            progress(Progress::Downloading { received, total });
         })
-        .await??
-    };
-    let name = format!("{PRODUCT}-{}-{target}.tar.gz", catalog.version);
-    let asset = catalog
-        .assets
-        .iter()
-        .find(|asset| asset.name == name)
-        .cloned()
-        .ok_or_else(|| {
-            anyhow!(
-                "Multibots' runtime {} has no release for this computer.",
-                catalog.version
-            )
-        })?;
-
-    let total = asset.size;
-    let (told, mut received) = tokio::sync::watch::channel(0);
-    let mut download = {
-        let archive = archive.clone();
-        tokio::task::spawn_blocking(move || -> Result<()> {
-            let mut body = fetch(&asset.url)
-                .map_err(|error| offline(error, &downloads))?
-                .into_reader();
-            let (mut hash, mut kept) = (Sha256::new(), fs::File::create(&archive)?);
-            let mut chunk = vec![0; 128 * 1024];
-            let mut received = 0;
-            loop {
-                let length = body.read(&mut chunk)?;
-                if length == 0 {
-                    break;
-                }
-                hash.update(&chunk[..length]);
-                kept.write_all(&chunk[..length])?;
-                received += length as u64;
-                told.send_replace(received);
-            }
-            let found: String = hash
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            if found != asset.sha256 {
-                bail!("The runtime's download is not the one released. Try again.");
-            }
-            Ok(())
-        })
-    };
-    loop {
-        tokio::select! {
-            done = &mut download => break done??,
-            Ok(()) = received.changed() => {
-                let received = *received.borrow_and_update();
-                progress(Progress::Downloading { received, total });
-            }
-        }
-    }
+        .await?;
 
     progress(Progress::Installing);
     {
-        let (archive, unpacked, version) =
-            (archive.clone(), unpacked.clone(), catalog.version.clone());
+        let (archive, unpacked, version) = (archive.clone(), unpacked.clone(), version.to_owned());
         tokio::task::spawn_blocking(move || unpack(&archive, &unpacked, &version)).await??;
     }
-    verify(&unpacked, &catalog.version, options.verify).await?;
+    verify(&unpacked, version, options.verify).await?;
     output(
         quiet(unpacked.join(EXECUTABLE))
             .arg("install")
@@ -321,26 +222,6 @@ async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> 
     )
     .await?;
     Ok(())
-}
-
-fn fetch(url: &str) -> Result<ureq::Body, ureq::Error> {
-    ureq::get(url)
-        .config()
-        .timeout_global(Some(Duration::from_secs(15 * 60)))
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .build()
-        .call()
-        .map(|response| response.into_body())
-}
-
-fn offline(error: ureq::Error, downloads: &str) -> anyhow::Error {
-    match error {
-        ureq::Error::StatusCode(status) => anyhow!("The runtime's download answered {status}."),
-        _ => anyhow!(
-            "Multibots couldn't reach {} to install its runtime. Check that this computer is online, then try again.",
-            downloads.trim_start_matches("https://")
-        ),
-    }
 }
 
 /// Unpacks a release into `folder`, which it makes: plain files and folders
@@ -381,53 +262,13 @@ fn unpack(archive: &Path, folder: &Path, version: &str) -> Result<()> {
 async fn verify(folder: &Path, version: &str, signed: bool) -> Result<()> {
     let file = folder.join(EXECUTABLE);
     if signed {
-        verify_signature(&file).await?;
+        check_signature(&file).await?;
     }
     let reported = output(quiet(&file).arg("--version"), Duration::from_secs(60))
         .await
         .unwrap_or_else(|error| error.to_string());
     if reported != format!("multibots {version}") {
         bail!("Multibots' runtime {version} cannot run here: {reported}");
-    }
-    Ok(())
-}
-
-/// Our Developer ID team on macOS; on Windows a valid, timestamped signature by
-/// the publisher that signed this app. Linux has only the catalog's checksum.
-async fn verify_signature(file: &Path) -> Result<()> {
-    let limit = Duration::from_secs(120);
-    let ours = if cfg!(target_os = "macos") {
-        let ours = r#"-R=anchor apple generic and certificate leaf[subject.OU] = "XXNRV4ZNU8""#;
-        output(
-            quiet("codesign")
-                .args(["--verify", "--strict", ours])
-                .arg(file),
-            limit,
-        )
-        .await
-        .is_ok()
-    } else if cfg!(windows) {
-        let script = [
-            "$name = { param($s) $s.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) }",
-            "$theirs = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNED",
-            "$ours = Get-AuthenticodeSignature -LiteralPath $env:MULTIBOTS_SIGNER",
-            "if ($theirs.Status -eq 'Valid' -and $ours.Status -eq 'Valid' -and $theirs.TimeStamperCertificate -and [string]::Equals((& $name $theirs), (& $name $ours), [StringComparison]::Ordinal)) { 'ours' }",
-        ]
-        .join("; ");
-        output(
-            quiet("powershell.exe")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &script])
-                .env("MULTIBOTS_SIGNED", file)
-                .env("MULTIBOTS_SIGNER", std::env::current_exe()?),
-            limit,
-        )
-        .await
-        .is_ok_and(|said| said == "ours")
-    } else {
-        true
-    };
-    if !ours {
-        bail!("The downloaded runtime does not carry Multibots' signature.");
     }
     Ok(())
 }

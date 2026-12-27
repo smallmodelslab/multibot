@@ -2,10 +2,12 @@
 //! the user's bot and runs its threads. The runtime's side, which Multiwork's
 //! apps and the phone speak too, is `packages/multibots-runtime`.
 
+mod catalog;
 pub mod connect;
 pub mod install;
 pub mod protocol;
 pub mod single;
+pub mod update;
 
 use std::sync::OnceLock;
 

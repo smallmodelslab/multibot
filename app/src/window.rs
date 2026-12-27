@@ -19,8 +19,8 @@ use crate::{
     plugins::Plugins,
     settings::Settings,
     shortcuts::{
-        Back, CycleThreads, CycleThreadsBack, FocusComposer, Forward, FullScreen, NewThread,
-        NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, SendMessage,
+        Back, CloseWindow, CycleThreads, CycleThreadsBack, FocusComposer, Forward, FullScreen,
+        Minimize, NewThread, NextThread, OpenLibrary, OpenNth, OpenPlugins, OpenSettings, PreviousThread, SendMessage,
         ShowShortcuts, ThreadSettings, ToggleDetails, ToggleSidebar, show,
     },
     sidebar::{Sidebar, order},
@@ -319,6 +319,8 @@ impl Render for MainView {
                 }
             })
             .on_action(|_: &FullScreen, window, _| window.toggle_fullscreen())
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(|_: &Minimize, window, _| window.minimize_window())
             .on_mouse_move(cx.listener(Self::drag))
             .on_mouse_up(
                 MouseButton::Left,
