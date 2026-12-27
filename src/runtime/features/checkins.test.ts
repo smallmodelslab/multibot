@@ -4,12 +4,9 @@ import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
 import type { Message, Plugin } from "@wrkrsh/multibots-runtime";
-import type {
-  PrimaryCommands,
-  SuggestedRoutine,
-} from "../../shared/features/primary";
+import type { SuggestedRoutine } from "../../shared/features/checkins";
 import {
-  bot,
+  thread,
   folder,
   idle,
   noPlugins,
@@ -19,13 +16,11 @@ import {
   type Said,
 } from "../rig";
 
-// The user's primary bot, on a server of ../rig.ts.
-
 const hour = 3_600_000;
 // A Thursday's morning in the rig's time zone.
 const morning = Date.UTC(2026, 11, 10, 9, 30);
 
-test("the primary bot hands work on, and checks in only to offer", async (t) => {
+test("the main thread checks in, only to offer", async (t) => {
   const dir = await folder();
   const asked: string[] = [];
   const says: Said[] = [];
@@ -73,18 +68,16 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
     tool: runner,
   };
   const one = await started(server({ asked, dir, plugins, says }));
-  const { bots } = one;
+  const { threads } = one;
   let now = morning;
   t.mock.method(Date, "now", () => now);
-  const command = <K extends keyof PrimaryCommands>(name: K, botId?: string) =>
-    bots.handle({ botId, feature: "primary", name, type: "feature" });
-  const detail = async (botId: string) =>
-    (await bots.handle({ botId, type: "bot.get" }))!;
-  const send = (botId: string, text: string) =>
-    bots.handle({ botId, text, type: "bot.send", uploads: [] });
-  const decide = (botId: string, message: Message, choice: string) =>
-    bots.handle({
-      botId,
+  const detail = async (threadId: string) =>
+    (await threads.handle({ threadId, type: "thread.get" }))!;
+  const send = (threadId: string, text: string) =>
+    threads.handle({ threadId, text, type: "thread.send", uploads: [] });
+  const decide = (threadId: string, message: Message, choice: string) =>
+    threads.handle({
+      threadId,
       cardId: message.cards![0]!.id,
       choice,
       messageId: message.id,
@@ -92,13 +85,13 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
     });
   // Looks at what is due `hours` later, and settles once the model answered
   // `times` and the bot rests.
-  const later = async (botId: string, hours: number, times: number) => {
+  const later = async (threadId: string, hours: number, times: number) => {
     now += hours * hour;
     const before = asked.length;
-    bots.tick();
+    threads.tick();
     await idle(one);
     assert.equal(asked.length, before + times);
-    return detail(botId);
+    return detail(threadId);
   };
   // The tools the model was given the last time, by name.
   const given = () =>
@@ -106,39 +99,18 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
       ?.map(({ name }) => name)
       .toSorted() ?? [];
   try {
-    const ada = await bots.handle(bot("Ada"));
-    const bob = await bots.handle({
-      ...bot("Bob"),
-      instructions: "Books travel.",
-    });
-    assert.equal(await command("get"), null);
+    const ada = await threads.handle({ type: "thread.create" });
+    await threads.welcome();
+    const bob = await threads.handle(thread("Travel"));
 
-    // Picked with nothing said yet, it greets the user.
-    says.push("Hi, I'm Ada.");
-    await command("pick", ada.id);
+    // None as soon as there is a bot: Multibots Cloud wakes for its first.
+    await later(ada.id, 0, 0);
+    assert.equal(await threads.next(now), morning + 4 * hour);
+
+    // Another thread can't suggest, and what it learns is news to this one.
+    says.push("Hi.");
+    await send(ada.id, "Hello");
     await rested(one, ada.id, 1);
-    assert.equal(await command("get"), ada.id);
-    // Multibots Cloud wakes for its first check-in.
-    await idle(one);
-    assert.equal(await bots.next(now), morning + 4 * hour);
-
-    // It knows how Bob is doing, and may hand them work. Bob can't suggest.
-    says.push(
-      {
-        input: { text: "Book a train to Ottawa.", to: "Bob" },
-        tool: "message_bot",
-      },
-      "Bob has it.",
-      "Booked.",
-    );
-    await send(ada.id, "Get me to Ottawa");
-    await rested(one, ada.id, 2);
-    assert.ok(asked.some((each) => each.includes("How they are doing")));
-    const [passed] = (await rested(one, bob.id, 1)).messages;
-    assert.deepEqual(
-      [passed!.text, passed!.from],
-      ["Book a train to Ottawa.", { botId: ada.id, name: "Ada" }],
-    );
     says.push(
       {
         input: { memories: [{ kind: "about_user", text: "Lives in Ottawa." }] },
@@ -147,24 +119,29 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
       "Noted.",
     );
     await send(bob.id, "I live in Ottawa now");
-    await rested(one, bob.id, 2);
+    await rested(one, bob.id, 1);
     assert.ok(!given().includes("suggest_routine"));
     assert.ok(given().includes("shell"));
 
     // A check-in that finds nothing says nothing, has only tools that change
     // nothing, and leaves nothing in what the model reads next, which then
     // says again what was new in it.
-    const news = "The user told another of their bots about themselves";
+    const news = "In your other threads you learned";
     const quiet = await detail(ada.id);
     says.push("");
     const after = await later(ada.id, 4, 1);
     assert.deepEqual(after.messages, quiet.messages);
-    assert.deepEqual(given(), [runner, "search_memory", "suggest_routine"]);
+    assert.deepEqual(given(), [
+      runner,
+      "read_thread",
+      "search_memory",
+      "suggest_routine",
+    ]);
     assert.ok(asked.at(-1)!.includes("Check in:"));
     assert.ok(asked.at(-1)!.includes(news));
     says.push("Fine.");
     await send(ada.id, "How are you?");
-    await rested(one, ada.id, 3);
+    await rested(one, ada.id, 2);
     assert.ok(!asked.at(-1)!.includes("Check in:"));
     assert.ok(asked.at(-1)!.includes(news));
 
@@ -178,13 +155,13 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
         );
       }),
     );
-    bots.tick();
+    threads.tick();
     await stopped;
     assert.ok(asked.at(-1)!.includes("Check in:"));
-    await bots.handle({ botId: ada.id, type: "bot.stop" });
+    await threads.handle({ threadId: ada.id, type: "thread.stop" });
     says.push("Still fine.");
     await send(ada.id, "And now?");
-    await rested(one, ada.id, 4);
+    await rested(one, ada.id, 3);
     assert.ok(!asked.at(-1)!.includes("Check in:"));
 
     // Not before its next, nor at night.
@@ -210,7 +187,7 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
       "Morning brief",
     );
     assert.deepEqual(suggested.routines, []);
-    assert.equal(suggested.bot.waiting, 1);
+    assert.equal(suggested.thread.waiting, 1);
     says.push("");
     await decide(ada.id, card, "add");
     await idle(one);
@@ -224,18 +201,18 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
       [[true, "Morning brief", ["schedule", "webhook"]]],
     );
     assert.ok(asked.at(-1)!.includes("how to have its webhook called"));
-    await bots.handle({
-      botId: ada.id,
+    await threads.handle({
+      threadId: ada.id,
       enabled: false,
       routineId: added.routines[0]!.id,
       type: "routine.enable",
     });
-    assert.equal(added.bot.waiting, undefined);
+    assert.equal(added.thread.waiting, 0);
 
     // With drafts off, what the user asks for goes out at once once its
     // review allows it; what a check-in writes still waits for them.
-    await bots.handle({
-      botId: ada.id,
+    await threads.handle({
+      threadId: ada.id,
       feature: "drafts",
       input: { off: true },
       name: "setOff",
@@ -243,7 +220,7 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
     });
     says.push(email, JSON.stringify({ verdict: "allow" }), "Sent.");
     await send(ada.id, "Email Ada");
-    await rested(one, ada.id, 6);
+    await rested(one, ada.id, 5);
     assert.deepEqual(sent, ["GMAIL_SEND_EMAIL"]);
     says.push(email, "");
     const drafted = await later(ada.id, 4, 2);
@@ -261,28 +238,15 @@ test("the primary bot hands work on, and checks in only to offer", async (t) => 
     const again = await later(ada.id, 4, 1);
     assert.equal(again.messages.length, told.messages.length);
     await decide(ada.id, told.messages.at(-1)!, "reconnect");
-    assert.equal((await detail(ada.id)).bot.waiting, 1);
+    assert.equal((await detail(ada.id)).thread.waiting, 1);
     gmail.status = "connected";
     await decide(ada.id, told.messages.at(-1)!, "reconnect");
     assert.equal(
       (await detail(ada.id)).messages.at(-1)!.text,
       "Gmail is connected again.",
     );
-
-    // Replaced, it checks in no more, and what it told of an app is Bob's to.
-    gmail.status = "needsReconnecting";
-    says.push("");
-    assert.equal((await later(ada.id, 14, 1)).bot.waiting, 1);
-    await command("pick", bob.id);
-    assert.equal(await command("get"), bob.id);
-    says.push("");
-    assert.equal((await later(bob.id, 4, 1)).bot.waiting, 1);
-    assert.ok(asked.at(-1)!.includes("You are Bob"));
-    assert.equal((await detail(ada.id)).bot.waiting, undefined);
-    await bots.handle({ botId: bob.id, type: "bot.delete" });
-    assert.equal(await command("get"), null);
   } finally {
-    await bots.close();
+    await threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

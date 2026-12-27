@@ -11,7 +11,7 @@ import type { ProviderOptions } from "@ai-sdk/provider-utils";
 
 import { streamed } from "./streamed";
 
-// The user's ChatGPT subscription as a bot's model: Codex's sign-in
+// The user's ChatGPT subscription as a thread's model: Codex's sign-in
 // (OpenAI's device-code flow) and its Responses endpoint, which takes the
 // system prompt as instructions and keeps nothing (store: false). Fetch only.
 
@@ -354,8 +354,8 @@ const codexStream: LanguageModelMiddleware = {
     ),
 };
 
-// A bot's model: what the bot is told it runs on, how many tokens it
-// reads, and the tools its provider runs itself.
+// A thread's model: what the bot is told it runs on, how many tokens it reads,
+// and the tools its provider runs itself.
 export type CallableModel = {
   about: string;
   contextWindow: number;
@@ -370,7 +370,7 @@ export type CallableModel = {
   keep?: (messages: ModelMessage[]) => ModelMessage[];
 };
 
-// A model of the account's, for a bot: one prompt cache per bot.
+// A model of the account's, for a thread: one prompt cache per bot.
 export const chatgptModel = (
   getTokens: () => Promise<Pick<Tokens, "access" | "accountId">>,
   model: ChatgptModel,

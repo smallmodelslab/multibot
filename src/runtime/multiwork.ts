@@ -419,7 +419,7 @@ export class Multiwork {
         "Update Multiwork to link this computer: it must name the account it's signed in as.",
       );
     if (this.unlinking)
-      throw new Error("Wait for your bots to come off Multiwork first.");
+      throw new Error("Wait for your bot to come off Multiwork first.");
     this.linking?.cancel();
     const attempt = (this.attempt += 1);
     this.error = null;
@@ -508,7 +508,7 @@ export class Multiwork {
       );
     } catch (error) {
       if (!(error instanceof Dropped))
-        logError("multiwork", "The old link's bots stayed on Multiwork.", {
+        logError("multiwork", "The old link's bot stayed on Multiwork.", {
           error,
         });
     }
@@ -551,7 +551,7 @@ export class Multiwork {
       this.unlinking = false;
     }
     if (failed) {
-      this.error = `Your bots couldn't be taken off Multiwork: ${failure(failed)} Unlink again to try once more.`;
+      this.error = `Your bot couldn't be taken off Multiwork: ${failure(failed)} Unlink again to try once more.`;
       this.options.onChange();
       this.publish();
       throw new Error(this.error);
@@ -595,7 +595,7 @@ export class Multiwork {
       if (this.saved === saved) {
         this.forget();
         this.error =
-          "Multiwork disconnected this computer. Link it again for Multiwork to wake your bots.";
+          "Multiwork disconnected this computer. Link it again for Multiwork to wake your bot.";
         await this.write();
         this.options.onChange();
       }
@@ -650,9 +650,9 @@ export class Multiwork {
     this.publishing = this.publishNow()
       .catch((error: unknown) => {
         if (error instanceof Dropped || !this.saved) return;
-        this.publishError = `Your bots couldn't be added to Multiwork: ${failure(error)}`;
+        this.publishError = `Your bot couldn't be added to Multiwork: ${failure(error)}`;
         this.options.onChange();
-        logError("multiwork", "The bots could not be published to Multiwork.", {
+        logError("multiwork", "The bot could not be published to Multiwork.", {
           error,
         });
       })
@@ -872,7 +872,7 @@ export class Multiwork {
     );
     const { took } = JSON.parse(answer) as { took?: string[] };
     if (!drafts.every(({ id }) => took?.includes(id)))
-      throw new Error("Multiwork didn't take the texts a bot wrote.");
+      throw new Error("Multiwork didn't take the texts the bot wrote.");
   }
 
   private linkedTo(account: string) {

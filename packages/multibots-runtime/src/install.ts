@@ -414,7 +414,7 @@ export const verifyRelease = async (
     );
 };
 
-// That the Multidesktop client a release carries, through which bots use the
+// That the Multidesktop client a release carries, through which the bot uses the
 // screen, is whole, and when `signed`, ours: its programs, its bridge and
 // the libraries they load. The runtime checks it again before it runs it,
 // as a runtime of before the client came with it installed this release

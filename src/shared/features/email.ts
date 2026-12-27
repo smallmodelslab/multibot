@@ -1,4 +1,4 @@
-// The bots' email address (src/runtime/features/email.ts), as the runtime,
+// The threads' email address (src/runtime/features/email.ts), as the runtime,
 // the window and the relay (relay/src/mail.ts) share it.
 
 // What a name may be, before the @: small letters, digits, dots, hyphens and

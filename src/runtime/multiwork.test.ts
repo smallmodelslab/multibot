@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
-import { bot, folder, idle, server, started } from "./rig";
+import { folder, idle, server, started, thread } from "./rig";
 
 test("a request from Multiwork the user stops is answered that it stopped", async () => {
   const dir = await folder();
@@ -13,7 +13,7 @@ test("a request from Multiwork the user stops is answered that it stopped", asyn
     server({
       dir,
       multiwork: {
-        answer: async (_botId, _wakeId, _account, text) => {
+        answer: async (_threadId, _wakeId, _account, text) => {
           answered.push(text);
           return "mail-1";
         },
@@ -31,16 +31,21 @@ test("a request from Multiwork the user stops is answered that it stopped", asyn
     }),
   );
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await one.bots.wakeFromMultiwork(botId, "w1", "ada@example.com", "Hi");
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await one.threads.wakeFromMultiwork(
+      threadId,
+      "w1",
+      "ada@example.com",
+      "Hi",
+    );
     await read;
-    await one.bots.handle({ botId, type: "bot.stop" });
+    await one.threads.handle({ threadId, type: "thread.stop" });
     await idle(one);
     for (let tries = 0; !answered.length && tries < 200; tries += 1)
       await new Promise((wait) => setTimeout(wait, 10));
     assert.deepEqual(answered, ["You stopped me before I answered this."]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import type { BotDetail, Card } from "@wrkrsh/multibots-runtime";
+import type { ThreadDetail, Card } from "@wrkrsh/multibots-runtime";
 import type {
   Connector,
   NewConnector,
@@ -16,7 +16,7 @@ import { patience } from "./connectors/renewing";
 import { connectors } from "./features/connectors";
 import { draftsFeature } from "./features/drafts";
 import {
-  bot,
+  thread,
   folder,
   rested,
   server,
@@ -216,15 +216,15 @@ const code = (text: string, place?: string): Said => ({
 });
 // Says it to a new bot, and what its model was asked once it rests.
 const told = async (one: Server, asked: string[], replies: number) => {
-  const { id: botId } = await one.bots.handle(bot("Ada"));
-  await one.bots.handle({
-    botId,
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
+  await one.threads.handle({
+    threadId,
     text: "Hello",
-    type: "bot.send",
+    type: "thread.send",
     uploads: [],
   });
-  await rested(one, botId, replies);
-  return { botId, last: asked.at(-1)! };
+  await rested(one, threadId, replies);
+  return { threadId, last: asked.at(-1)! };
 };
 
 test("a bot's code uses an app the user signed in to, and what a cell leaves lasts", async () => {
@@ -265,7 +265,7 @@ test("a bot's code uses an app the user signed in to, and what a cell leaves las
     assert.equal(await listed(one, "mail"), undefined);
   } finally {
     close();
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { recursive: true });
   }
 });
@@ -279,7 +279,9 @@ test("one server renews a sign-in for them all, and another takes over once it i
   let online = true;
   const reach = (other: () => Server) => () =>
     new Map(
-      online ? [[other().bots === one.bots ? "one" : "two", other()]] : [],
+      online
+        ? [[other().threads === one.threads ? "one" : "two", other()]]
+        : [],
     );
   const one: Server = server({
     dir: dirs[0]!,
@@ -341,8 +343,8 @@ test("one server renews a sign-in for them all, and another takes over once it i
   } finally {
     patience.outOfSightMs = outOfSightMs;
     close();
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { recursive: true });
   }
 });
@@ -379,20 +381,20 @@ test("a message a bot's code sends waits for the user, and goes out through the 
       signIn: SignIn;
     };
     await fetch(signIn.url);
-    const { botId, last } = await told(two, asked, 3);
+    const { threadId, last } = await told(two, asked, 3);
     assert.match(last, /Not sent\./);
     assert.deepEqual(seen.calls, []);
 
     const waiting = async () =>
       (
-        (await two.ask({ botId, type: "bot.get" })) as BotDetail
+        (await two.ask({ threadId, type: "thread.get" })) as ThreadDetail
       ).messages.flatMap(({ cards = [], id }) =>
         (cards as Card<DraftCard>[]).map((card) => ({ card, id })),
       );
     const send = async (n: number, edit?: Partial<DraftEdit>) => {
       const { card, id } = (await waiting())[n]!;
       await two.ask({
-        botId,
+        threadId,
         cardId: card.id,
         choice: "send",
         input: edit,
@@ -419,8 +421,8 @@ test("a message a bot's code sends waits for the user, and goes out through the 
     ]);
   } finally {
     close();
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { recursive: true });
   }
 });
@@ -459,11 +461,12 @@ test("a bot requests a new MCP address and resumes after the user signs in", asy
     }),
   );
   try {
-    const { botId } = await told(one, asked, 2);
+    const { threadId } = await told(one, asked, 2);
     const card = async () =>
-      (await one.bots.handle({ botId, type: "bot.get" }))!.messages.find(
-        ({ cards }) => cards,
-      )!.cards![0]!;
+      (await one.threads.handle({
+        threadId,
+        type: "thread.get",
+      }))!.messages.find(({ cards }) => cards)!.cards![0]!;
     assert.deepEqual((await card()).data, {
       connector: endpoint,
       name: "Mail",
@@ -481,13 +484,13 @@ test("a bot requests a new MCP address and resumes after the user signs in", asy
     const reopened = await accept();
     assert.equal(reopened.id, added.id);
     await fetch(reopened.signIn.url);
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     assert.equal((await card()).state, "done");
     assert.deepEqual(seen.calls, [{ query: "threads" }]);
   } finally {
     globalThis.fetch = original;
     close();
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { recursive: true });
   }
 });
@@ -518,12 +521,13 @@ test("a bot asks for an app with a card, and goes on once the user connects it",
     }),
   );
   try {
-    const { botId } = await told(one, asked, 2);
+    const { threadId } = await told(one, asked, 2);
     assert.ok(!asked[0]!.includes("run_code"));
     const card = async () =>
-      (await one.bots.handle({ botId, type: "bot.get" }))!.messages.find(
-        ({ cards }) => cards,
-      )!.cards![0]!;
+      (await one.threads.handle({
+        threadId,
+        type: "thread.get",
+      }))!.messages.find(({ cards }) => cards)!.cards![0]!;
     assert.deepEqual(
       [(await card()).state, (await card()).text],
       ["waiting", "Connect T3 Code?"],
@@ -531,7 +535,7 @@ test("a bot asks for an app with a card, and goes on once the user connects it",
 
     const signIn = (await ask(one, "connect", { id: "t3" })) as SignIn;
     await fetch(signIn.url);
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     assert.deepEqual(
       [(await card()).state, (await card()).text],
       ["done", "T3 Code is connected."],
@@ -541,7 +545,7 @@ test("a bot asks for an app with a card, and goes on once the user connects it",
   } finally {
     delete process.env.T3CODE_HOME;
     close();
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { recursive: true });
   }
 });
@@ -596,7 +600,7 @@ lines.on("line", (line) => {
       ),
     );
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { recursive: true });
   }
 });

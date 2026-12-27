@@ -1,6 +1,5 @@
 import { isSender } from "@wrkrsh/webhooks";
 
-import { templateLimit } from "../../src/shared/features/templates";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
@@ -60,17 +59,13 @@ export { Template } from "./template";
 //               and every request there is signed as between computers.
 // /team, /join  Team bots (./team.ts).
 //
-// /mail         The bots' email addresses (./mail.ts).
+// /mail         The bot's email addresses (./mail.ts).
 //
 // /page/<id>    A page shared from Multibots (./pages.ts).
 //
-// PUT /templates/<id>     A bot its user shares as a copy (./template.ts), as
-//               JSON of at most 256 KiB, kept in place of the one before:
-//               204; 400 when it is no template; and 413 for a larger one.
-//               Its id comes from a secret as a webhook's does, sent as
-//               Authorization: Bearer <secret>.
-// GET /templates/<id>     What anyone with its link reads: {"template",
-//               "avatar", "when"}; 404 when it is shared no more.
+// GET /templates/<id>     A bot its user shared as a copy (./template.ts), for
+//               anyone with its link: {"template", "avatar", "starts"}; 404
+//               when it is shared no more.
 // DELETE /templates/<id>  Authorization: Bearer <secret>: 204, forgotten.
 //
 // Listening, sharing and deleting answer 429 past 60 a minute from one
@@ -147,14 +142,9 @@ const shared = async (request: Request, env: Env, id: string) => {
   }
   const refusal = await refused(request, env, id);
   if (refusal) return refusal;
-  if (request.method === "DELETE") {
-    await template.forget();
-    return answer(204);
-  }
-  if (request.method !== "PUT") return answer(400);
-  const body = await readBody(request, templateLimit);
-  if (body === null) return answer(413);
-  return answer((await template.put(body)) ? 204 : 400);
+  if (request.method !== "DELETE") return answer(400);
+  await template.forget();
+  return answer(204);
 };
 
 export default {

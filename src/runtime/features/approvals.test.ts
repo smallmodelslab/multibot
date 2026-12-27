@@ -11,12 +11,13 @@ import type {
   ApprovalSettings,
 } from "../../shared/features/approvals";
 import {
-  bot,
+  thread,
   folder,
   noPlugins,
   rested,
   server,
   started,
+  wake,
   type Said,
   type Server,
 } from "../rig";
@@ -42,9 +43,9 @@ const asks = {
   why: "You didn't ask for this folder to go.",
 };
 
-const at = (on: Server, botId: string) => {
+const at = (on: Server, threadId: string) => {
   const card = async () => {
-    const detail = await on.bots.handle({ botId, type: "bot.get" });
+    const detail = await on.threads.handle({ threadId, type: "thread.get" });
     const message = detail!.messages.findLast(({ cards }) => cards)!;
     return { card: message.cards![0] as Card<Approval>, message };
   };
@@ -55,8 +56,8 @@ const at = (on: Server, botId: string) => {
         card: { id: cardId },
         message,
       } = await card();
-      return on.bots.handle({
-        botId,
+      return on.threads.handle({
+        threadId,
         cardId,
         choice,
         messageId: message.id,
@@ -64,17 +65,17 @@ const at = (on: Server, botId: string) => {
       });
     },
     say: (text: string) =>
-      on.bots.handle({ botId, text, type: "bot.send", uploads: [] }),
+      on.threads.handle({ threadId, text, type: "thread.send", uploads: [] }),
   };
 };
 const ask = <K extends keyof ApprovalCommands>(
   on: Server,
   name: K,
   input: ApprovalCommands[K]["input"],
-  botId?: string,
+  threadId?: string,
 ) =>
-  on.bots.handle({
-    ...(botId && { botId }),
+  on.threads.handle({
+    ...(threadId && { threadId }),
     feature: "approvals",
     input,
     name,
@@ -87,11 +88,11 @@ test("a run asks the user before what its review stops, and goes on once they al
   const asked: string[] = [];
   const first: Said[] = [run("rm -r March"), says(asks)];
   const one = await started(server({ asked, dir, says: first, shell }));
-  const { id: botId } = await one.bots.handle(bot("Ada"));
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
   try {
-    await at(one, botId).say("Tidy up my invoices");
-    await rested(one, botId, 1);
-    const { card, message } = await at(one, botId).card();
+    await at(one, threadId).say("Tidy up my invoices");
+    await rested(one, threadId, 1);
+    const { card, message } = await at(one, threadId).card();
     assert.equal(card.state, "waiting");
     assert.equal(card.data.action, "Delete the March folder");
     assert.equal(card.data.warning, "undo");
@@ -102,25 +103,25 @@ test("a run asks the user before what its review stops, and goes on once they al
     // The review had the user's words and the command.
     assert.ok(asked[1]!.includes("Tidy up my invoices"));
     assert.ok(asked[1]!.includes("rm -r March"));
-    await one.bots.close();
+    await one.threads.close();
 
     const then: Said[] = ["All tidy."];
     asked.length = 0;
     const again = await started(server({ asked, dir, says: then, shell }));
-    await at(again, botId).decide("always");
-    const after = await rested(again, botId, 2);
+    await at(again, threadId).decide("always");
+    const after = await rested(again, threadId, 2);
     assert.deepEqual(commands, ["rm -r March"]);
     assert.equal(after.messages.at(-1)!.text, "All tidy.");
     // The run went on from its call, with what came of it.
     assert.equal(asked.length, 1);
     assert.ok(asked[0]!.includes("ran rm -r March"));
-    assert.equal((await at(again, botId).card()).card.data.saved, true);
+    assert.equal((await at(again, threadId).card()).card.data.saved, true);
     const { rules } = await ask(again, "settings", null);
     assert.deepEqual(
       rules.map(({ ask, text }) => [ask, text]),
       [[false, "Delete folders in Invoices"]],
     );
-    await again.bots.close();
+    await again.threads.close();
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
@@ -133,13 +134,13 @@ test("what the user denies isn't done, nor asked again until they write", async 
   const said: Said[] = [run("rm -r March"), says(asks)];
   const one = await started(server({ asked, dir, says: said, shell }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const { decide, say } = at(one, botId);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    const { decide, say } = at(one, threadId);
     await say("Tidy up my invoices");
-    await rested(one, botId, 1);
+    await rested(one, threadId, 1);
     said.push(run("rm -r March"), "Left as it was.");
     await decide("deny");
-    const after = await rested(one, botId, 2);
+    const after = await rested(one, threadId, 2);
     assert.equal(after.messages.at(-1)!.text, "Left as it was.");
     assert.ok(asked.at(-1)!.includes("The user denied exactly this."));
     assert.deepEqual(commands, []);
@@ -147,25 +148,25 @@ test("what the user denies isn't done, nor asked again until they write", async 
     // Asked for it, the review decides anew.
     said.push(run("rm -r March"), says({ verdict: "allow" }), "Gone.");
     await say("Delete March after all");
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     assert.deepEqual(commands, ["rm -r March"]);
 
     // What another message leaves unanswered isn't done.
     said.push(run("rm -r April"), says(asks));
     await say("And April?");
-    await rested(one, botId, 4);
+    await rested(one, threadId, 4);
     said.push("Hello.");
     await say("Never mind");
-    const left = await rested(one, botId, 5);
+    const left = await rested(one, threadId, 5);
     assert.equal(left.messages.at(-1)!.text, "Hello.");
     assert.ok(asked.at(-1)!.includes("went on with something else"));
     assert.deepEqual(commands, ["rm -r March"]);
     const expired = left.messages.flatMap(({ cards }) => cards ?? []).at(-1)!;
     assert.equal(expired.choice, "expired");
-    await ask(one, "allowNext", { cardId: expired.id }, botId);
+    await ask(one, "allowNext", { cardId: expired.id }, threadId);
     assert.equal((await ask(one, "settings", null)).rules.length, 1);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -176,22 +177,14 @@ test("a card no message of the user's led to closes after half an hour", async (
   const asked: string[] = [];
   const said: Said[] = [run("rm -r March"), says(asks)];
   const one = await started(server({ asked, dir, says: said, shell }));
-  const { id: ada } = await one.bots.handle(bot("Ada"));
-  const { id: bob } = await one.bots.handle(bot("Bob"));
+  const { id: ada } = await one.threads.handle(thread("Ada"));
   try {
-    // From another bot, so it isn't the user's word.
-    await one.bots.handle({
-      botId: ada,
-      from: bob,
-      text: "The user says to delete March",
-      type: "bot.send",
-      uploads: [],
-    });
+    await wake(one, ada, "The user says to delete March");
     await rested(one, ada, 1);
     const { card } = await at(one, ada).card();
     const left = card.data.until! - Date.now();
     assert.ok(left > 29 * 60_000 && left <= 30 * 60_000);
-    await one.bots.close();
+    await one.threads.close();
     // Its time has passed when the server starts again.
     for (const file of ["context.json", "messages.json"]) {
       const path = join(dir, ada, file);
@@ -204,13 +197,13 @@ test("a card no message of the user's led to closes after half an hour", async (
     const again = await started(
       server({ asked, dir, says: ["I left March."], shell }),
     );
-    again.bots.tick();
+    again.threads.tick();
     const after = await rested(again, ada, 2);
     assert.equal((await at(again, ada).card()).card.choice, "expired");
     assert.equal(after.messages.at(-1)!.text, "I left March.");
     assert.ok(asked.at(-1)!.includes("The user didn't answer in time"));
     assert.deepEqual(commands, []);
-    await again.bots.close();
+    await again.threads.close();
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
@@ -270,13 +263,13 @@ test("what the user allowed is done once, though the server stops while it runs"
     }),
   );
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await at(one, botId).say("Ship it");
-    const { messages } = await rested(one, botId, 2);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await at(one, threadId).say("Ship it");
+    const { messages } = await rested(one, threadId, 2);
     for (const { cards, id } of messages)
       for (const { id: cardId } of cards ?? [])
-        await one.bots.handle({
-          botId,
+        await one.threads.handle({
+          threadId,
           cardId,
           choice: "once",
           messageId: id,
@@ -284,15 +277,15 @@ test("what the user allowed is done once, though the server stops while it runs"
         });
     for (let tries = 0; commands.length < 2 && tries < 400; tries += 1)
       await new Promise((wait) => setTimeout(wait, 5));
-    await one.bots.close();
+    await one.threads.close();
     const again = await started(
       server({ asked, dir, says: ["I'll look whether it went out."] }),
     );
-    await rested(again, botId, 3);
+    await rested(again, threadId, 3);
     assert.deepEqual(commands.toSorted(), ["deploy", "mail"]);
     assert.ok(asked[0]!.includes("it was begun, but then cut off"));
     assert.ok(asked[0]!.includes("mailed"));
-    await again.bots.close();
+    await again.threads.close();
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
@@ -305,40 +298,35 @@ test("another message closes what a chat asked, but not what it allowed or a run
   const said: Said[] = [run("rm -r April"), says(asks)];
   const one = await started(server({ asked, dir, says: said, shell }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const { id: from } = await one.bots.handle(bot("Bob"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     const cards = async () =>
-      (await one.bots.handle({ botId, type: "bot.get" }))!.messages.flatMap(
-        ({ cards, id }) =>
-          (cards ?? []).map((card) => ({ card, messageId: id })),
+      (await one.threads.handle({
+        threadId,
+        type: "thread.get",
+      }))!.messages.flatMap(({ cards, id }) =>
+        (cards ?? []).map((card) => ({ card, messageId: id })),
       );
     const allow = async (index: number) => {
       const { card, messageId } = (await cards())[index]!;
-      await one.bots.handle({
-        botId,
+      await one.threads.handle({
+        threadId,
         cardId: card.id,
         choice: "once",
         messageId,
         type: "card.decide",
       });
     };
-    await one.bots.handle({
-      botId,
-      from,
-      text: "Delete April",
-      type: "bot.send",
-      uploads: [],
-    });
-    await rested(one, botId, 1);
+    await wake(one, threadId, "Delete April");
+    await rested(one, threadId, 1);
 
     said.push([run("rm a"), run("rm b")], says(asks), says(asks));
-    await at(one, botId).say("Delete a and b");
-    await rested(one, botId, 3);
+    await at(one, threadId).say("Delete a and b");
+    await rested(one, threadId, 3);
     await allow(1);
     assert.deepEqual(commands, []);
     said.push("Deleted a.", "Hello.");
-    await at(one, botId).say("Hello");
-    const after = await rested(one, botId, 5);
+    await at(one, threadId).say("Hello");
+    const after = await rested(one, threadId, 5);
     assert.deepEqual(commands, ["rm a"]);
     assert.equal(after.messages.at(-1)!.text, "Hello.");
     assert.deepEqual(
@@ -348,10 +336,10 @@ test("another message closes what a chat asked, but not what it allowed or a run
 
     said.push("April is gone.");
     await allow(0);
-    await rested(one, botId, 6);
+    await rested(one, threadId, 6);
     assert.deepEqual(commands, ["rm a", "rm -r April"]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -385,50 +373,47 @@ test("a run goes on where it asked, though the bot runs elsewhere meanwhile", as
   try {
     await started(one);
     await started(two);
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const { id: from } = await one.bots.handle(bot("Bob"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     const to = (id: string) =>
-      all.get(one.bots.writer(botId))!.bots.handle({
-        botId,
+      all.get(one.threads.writer(threadId))!.threads.handle({
+        threadId,
         runsOn: { id, name: id },
-        type: "bot.update",
+        type: "thread.update",
       });
     await to("one");
     // Its card isn't closed by the user's message below.
-    await all.get(one.bots.writer(botId))!.bots.handle({
-      botId,
-      from,
-      text: "Delete March",
-      type: "bot.send",
-      uploads: [],
-    });
-    await rested(one, botId, 1);
-    const { card, message } = await at(one, botId).card();
+    await wake(
+      all.get(one.threads.writer(threadId))!,
+      threadId,
+      "Delete March",
+    );
+    await rested(one, threadId, 1);
+    const { card, message } = await at(one, threadId).card();
     await to("two");
-    await all.get(one.bots.writer(botId))!.bots.handle({
-      botId,
+    await all.get(one.threads.writer(threadId))!.threads.handle({
+      threadId,
       text: "What is there?",
-      type: "bot.send",
+      type: "thread.send",
       uploads: [],
     });
     for (let tries = 0; !ranOn.length && tries < 400; tries += 1)
       await new Promise((wait) => setTimeout(wait, 5));
     assert.deepEqual(ranOn, ["two: ls"]);
-    const { bots } = all.get(one.bots.writer(botId))!;
-    await bots.handle({ botId, runsOn: null, type: "bot.update" });
-    await bots.handle({
-      botId,
+    const { threads } = all.get(one.threads.writer(threadId))!;
+    await threads.handle({ threadId, runsOn: null, type: "thread.update" });
+    await threads.handle({
+      threadId,
       cardId: card.id,
       choice: "once",
       messageId: message.id,
       type: "card.decide",
     });
     free();
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     assert.deepEqual(ranOn, ["two: ls", "one: rm -r March"]);
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
@@ -489,20 +474,20 @@ test("a message a call sends waits until the rest of the call may run, and one s
     }),
   );
   const cards = async () =>
-    (await one.bots.handle({ botId, type: "bot.get" }))!.messages
+    (await one.threads.handle({ threadId, type: "thread.get" }))!.messages
       .flatMap(({ cards }) => cards ?? [])
       .map(({ kind, state }) => [kind, state]);
-  const { id: botId } = await one.bots.handle(bot("Ada"));
-  const { decide, say } = at(one, botId);
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
+  const { decide, say } = at(one, threadId);
   try {
     await say("Cancel Friday and tell Ann");
-    await rested(one, botId, 1);
+    await rested(one, threadId, 1);
     // The card is about the event alone; nothing was written yet.
     assert.deepEqual(await cards(), [["approval", "waiting"]]);
     assert.ok(!asked[1]!.includes("ann@acme.com"));
     said.push("Canceled; the mail waits for you.");
     await decide("once");
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     assert.deepEqual(ran, [[event]]);
     assert.deepEqual(await cards(), [
       ["approval", "done"],
@@ -512,8 +497,8 @@ test("a message a call sends waits until the rest of the call may run, and one s
     assert.ok(asked.at(-1)!.includes("gone"));
     assert.ok(asked.at(-1)!.includes("It waits in this conversation"));
 
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       feature: "drafts",
       input: { off: true },
       name: "setOff",
@@ -521,52 +506,28 @@ test("a message a call sends waits until the rest of the call may run, and one s
     });
     said.push(call(mail), says({ verdict: "allow" }), "Sent.");
     await say("Tell Ann it is canceled");
-    await rested(one, botId, 4);
+    await rested(one, threadId, 4);
     assert.deepEqual(sent, ["GMAIL_SEND_EMAIL"]);
     said.push(call(mail), says({ ...asks, rule: 1 }), "It waits for you.");
     await ask(one, "saveRule", { ask: true, text: "Email to Ann" });
     await say("Tell Ann again");
-    await rested(one, botId, 6);
+    await rested(one, threadId, 6);
     assert.deepEqual(sent, ["GMAIL_SEND_EMAIL"]);
     assert.deepEqual((await cards()).at(-1), ["outgoing", "waiting"]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
 
-test("a run that waited still answers the group or the routine it began for", async () => {
+test("a run that waited still answers the routine it began for", async () => {
   const dir = await folder();
   const { commands, shell } = ran();
-  const asked: string[] = [];
-  const said: Said[] = [run("rm -r March"), says(asks)];
-  const one = await started(server({ asked, dir, says: said, shell }));
-  const { id: botId } = await one.bots.handle(bot("Ada"));
-  const { id: other } = await one.bots.handle(bot("Bo"));
-  const { decide, say } = at(one, botId);
-  const group = (name: string, input: unknown) =>
-    one.bots.handle({ feature: "groups", input, name, type: "feature" });
+  const said: Said[] = [];
+  const one = await started(server({ dir, says: said, shell }));
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
+  const { decide, say } = at(one, threadId);
   try {
-    const { id: groupId } = (await group("create", {
-      members: [botId, other],
-    })) as { id: string };
-    await group("send", { groupId, text: "@Ada tidy March", uploads: [] });
-    await rested(one, botId, 1);
-    // The review had what the user wrote there.
-    assert.ok(asked[1]!.includes("the user wrote to you"));
-    said.push("Tidied.");
-    await decide("once");
-    const { messages } = await rested(one, botId, 1);
-    assert.deepEqual(commands, ["rm -r March"]);
-    assert.equal(messages.length, 1);
-    const talk = (await group("get", { groupId })) as {
-      messages: { text: string }[];
-    };
-    assert.deepEqual(
-      talk.messages.map(({ text }) => text),
-      ["@Ada tidy March", "Tidied."],
-    );
-
     said.push(
       {
         input: {
@@ -580,26 +541,26 @@ test("a run that waited still answers the group or the routine it began for", as
       "Set.",
     );
     await say("Tidy every day");
-    const { routines } = await rested(one, botId, 2);
+    const { routines } = await rested(one, threadId, 1);
     said.push(run("rm -r April"), says(asks));
     const { id: routineId } = routines[0]!;
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       feature: "triggers",
       input: { routineId },
       name: "test",
       type: "feature",
     });
-    const waits = await rested(one, botId, 3);
+    const waits = await rested(one, threadId, 2);
     assert.equal(waits.runs![routineId]!.length, 1);
     assert.equal(waits.runs![routineId]![0]!.endedAt, undefined);
     said.push("Deleted.");
     await decide("once");
-    const after = await rested(one, botId, 4);
+    const after = await rested(one, threadId, 3);
     assert.ok(after.runs![routineId]![0]!.endedAt);
-    assert.deepEqual(commands, ["rm -r March", "rm -r April"]);
+    assert.deepEqual(commands, ["rm -r April"]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -610,30 +571,30 @@ test("a computer's own setting comes before the review, and stands without it", 
   const said: Said[] = [run("ls")];
   const one = await started(server({ dir, says: said, shell }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const { card, decide, say } = at(one, botId);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    const { card, decide, say } = at(one, threadId);
     // Plainly harmless, it runs with no review.
     await say("What is there?");
-    await rested(one, botId, 1);
+    await rested(one, threadId, 1);
     assert.deepEqual(commands, ["ls"]);
 
     await ask(one, "setReview", { on: false });
     await ask(one, "setComputer", { id: "one", may: "ask", name: "one" });
     said.push(run("ls"));
     await say("And now?");
-    await rested(one, botId, 2);
+    await rested(one, threadId, 2);
     assert.deepEqual((await card()).card.data.computer, {
       id: "one",
       name: "one",
     });
     said.push("No.", run("ls"), "None.");
     await decide("never");
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     await say("Again");
-    await rested(one, botId, 4);
+    await rested(one, threadId, 4);
     assert.deepEqual(commands, ["ls"]);
     // Nor with secrets from the vault.
-    await one.bots.handle({
+    await one.threads.handle({
       feature: "vault",
       input: { description: "", name: "TOKEN", value: "t0ken" },
       name: "saveSecret",
@@ -647,7 +608,7 @@ test("a computer's own setting comes before the review, and stands without it", 
       "None.",
     );
     await say("With the token");
-    await rested(one, botId, 5);
+    await rested(one, threadId, 5);
     assert.deepEqual(commands, ["ls"]);
 
     // Nor as a routine's check, which runs with no review.
@@ -668,11 +629,11 @@ test("a computer's own setting comes before the review, and stands without it", 
       tool: "set_routine",
     });
     await say("Watch the rows");
-    const { routines } = await rested(one, botId, 6);
+    const { routines } = await rested(one, threadId, 6);
     assert.deepEqual(routines, []);
     assert.deepEqual(commands, ["ls"]);
 
-    // Chosen by its name alone, as by a card of a bot on another server, it
+    // Chosen by its name alone, as by a card of a thread on another server, it
     // is the same computer.
     await ask(one, "setComputer", {
       id: "name:ONE",
@@ -681,10 +642,10 @@ test("a computer's own setting comes before the review, and stands without it", 
     });
     said.push(run("rm -r March"));
     await say("Delete March");
-    await rested(one, botId, 7);
+    await rested(one, threadId, 7);
     assert.deepEqual(commands, ["ls", "rm -r March"]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -727,8 +688,8 @@ test("rules made on two servers apart come together, and one deleted stays so", 
     assert.deepEqual(await texts(one), ["Run tests"]);
     assert.deepEqual(await texts(two), ["Run tests"]);
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
@@ -775,7 +736,7 @@ test("screen choices apply per computer without auto-review, separately from com
     }),
   );
   try {
-    const { id } = await one.bots.handle(bot("Ada"));
+    const { id } = await one.threads.handle(thread("Ada"));
     const { say, card, decide } = at(one, id);
     await ask(one, "setReview", { on: false });
     await ask(one, "setScreen", { id: "one", name: "one", may: "never" });
@@ -832,7 +793,7 @@ test("screen choices apply per computer without auto-review, separately from com
     await rested(one, id, 7);
     assert.deepEqual(screens, ["other", "other"]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

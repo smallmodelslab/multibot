@@ -5,7 +5,7 @@ import {
   chatAsks,
   readInvitation,
   teamAddress,
-  teamBotId,
+  teamThreadId,
   teamOf,
   type ChatCommand,
   type NewTeam,
@@ -29,9 +29,9 @@ import { relay } from "../relay";
 import { checkSize } from "../route";
 import { signedSocket } from "../signedSocket";
 
-// The team bots the user is in, their own and others' (relay/src/team.ts).
-// The bots themselves are at the relay: the user's servers keep which they
-// are, and the code the user signs with in each, so every one of the user's
+// The team bots the user is in, their own and others' (relay/src/team.ts). The
+// threads themselves are at the relay: the user's servers keep which they are,
+// and the code the user signs with in each, so every one of the user's
 // computers reaches them, and pass on what a window asks of one.
 
 // One try at making or joining a team bot, by who the user is there. It is
@@ -245,7 +245,7 @@ const isGone = async (host: FeatureHost, { id, team }: In) => {
     newly = !joined.gone;
     return { ...joined, gone: true };
   });
-  if (newly) host.changed(teamBotId(team));
+  if (newly) host.changed(teamThreadId(team));
 };
 
 // Asks one the user is in.
@@ -277,7 +277,7 @@ const keepView = async (host: FeatureHost, id: string, view: TeamView) => {
 // Hears from one of them from now on, telling the windows what changes. Once
 // the link drops they are told too, and ask again, which opens it again.
 const hear = (host: FeatureHost, joined: In, live: Live) => {
-  const botId = teamBotId(joined.team);
+  const threadId = teamThreadId(joined.team);
   live.link ??= signedSocket(addressOf(joined), joined.code, {
     onDrop: () => {
       live.link = null;
@@ -289,11 +289,11 @@ const hear = (host: FeatureHost, joined: In, live: Live) => {
       const event = said as TeamEvent;
       live.wait = 1000;
       if ("whiteboard" in event)
-        return host.changed(botId, { whiteboard: true });
+        return host.changed(threadId, { whiteboard: true });
       if ("gone" in event) return void isGone(host, joined).catch(() => {});
       live.view = event.view;
       void keepView(host, joined.id, event.view).catch(() => {});
-      host.changed(botId);
+      host.changed(threadId);
       host.changed();
     },
   });
@@ -424,13 +424,13 @@ export const team = defineFeature<TeamCommands>({
       return Promise.all(joined.map((each) => look(host, hearing, each)));
     },
   },
-  // A window asks a team bot what it asks any bot: it answers from the user's
-  // own chat with it, but for whether they keep it, and pinned.
-  elsewhere: async ({ botId, ...command }, { host }) => {
-    const team = teamOf(botId)!;
-    if (command.type === "bot.delete") return remove(host, team);
+  // A window asks a team bot what it asks any thread: it answers from the
+  // user's own chat with it, but for whether they keep it, and pinned.
+  elsewhere: async ({ threadId, ...command }, { host }) => {
+    const team = teamOf(threadId)!;
+    if (command.type === "thread.delete") return remove(host, team);
     const joined = await one(host, team);
-    if (command.type === "bot.update") {
+    if (command.type === "thread.update") {
       const { pinned, type: _, ...rest } = command;
       if (pinned !== undefined && !Object.keys(rest).length) {
         const pinnedAt = pinned ? Date.now() : null;
@@ -443,10 +443,10 @@ export const team = defineFeature<TeamCommands>({
     const { name } = joined.view;
     checkSize({ largest: hostedLargest, name }, {
       ...command,
-      botId,
+      threadId,
     } as Command);
     // Files take as long as they take to go, while its signature is good.
-    const timeoutMs = command.type === "bot.send" ? skewMs : undefined;
+    const timeoutMs = command.type === "thread.send" ? skewMs : undefined;
     return askOf(host, joined, "/chat", command as ChatCommand, timeoutMs);
   },
   // Each server's tries, and that one came to nothing, was left or is gone.

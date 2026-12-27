@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { after, test } from "node:test";
 
-import { bot, folder, rested, server, started } from "../../rig";
+import { thread, folder, rested, server, started } from "../../rig";
 import { approvals } from "../approvals";
 import { email } from "../email";
 
-// The bots' email at a domain of the user's own that Resend has, from linking
-// it to answering what came, with a stand-in for Resend's API.
+// The threads' email at a domain of the user's own that Resend has, from
+// linking it to answering what came, with a stand-in for Resend's API.
 
 const key = "re_test";
 const sent: { [field: string]: unknown }[] = [];
@@ -89,9 +89,9 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
   const at = await started(
     server({ asked, dir: await folder(), features: [email, approvals], says }),
   );
-  const { id: botId } = await at.bots.handle(bot("Rose"));
+  const { id: threadId } = await at.threads.handle(thread("Rose"));
   const link = (input: { address: string; key: string }) =>
-    at.bots.handle({
+    at.threads.handle({
       feature: "email",
       input,
       name: "linkResend",
@@ -105,20 +105,20 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
   await link({ address: "bots@rose.example", key });
 
   arrives("lunch", "Lunch");
-  // Mail to another address at the domain isn't the bots', but what they
+  // Mail to another address at the domain isn't the threads', but what they
   // were Bcc'd on is.
   arrives("other", "Support");
   arrives("hidden", "Secret");
-  at.bots.tick();
+  at.threads.tick();
   await new Promise((done) => setTimeout(done, 200));
 
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     text: "Any mail?",
-    type: "bot.send",
+    type: "thread.send",
     uploads: [],
   });
-  await rested(at, botId, 1);
+  await rested(at, threadId, 1);
   const prompt = asked.at(-1)!;
   assert.equal(prompt.includes("Mail waits at your address"), true);
   assert.equal(prompt.includes("Lunch"), true);
@@ -133,13 +133,13 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
     JSON.stringify({ verdict: "allow" }),
     "Sent.",
   );
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     text: "Tell Bob yes.",
-    type: "bot.send",
+    type: "thread.send",
     uploads: [],
   });
-  await rested(at, botId, 2);
+  await rested(at, threadId, 2);
   assert.deepEqual(
     sent.map(({ from, headers, subject, text, to }) => ({
       from,
@@ -161,5 +161,5 @@ test("the bots take mail at a Resend address, keep it open, and answer through R
       },
     ],
   );
-  await at.bots.close();
+  await at.threads.close();
 });

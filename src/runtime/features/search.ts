@@ -14,10 +14,10 @@ import {
 import { describeOne, triggersOf } from "../../shared/routines";
 import { defineFeature, type FeatureHost } from "../features";
 
-// Finds what was said, sent and linked to in every bot's chat, and their
+// Finds what was said, sent and linked to in every thread's chat, and their
 // files and routines. It reads what the server has in memory anyway and keeps
-// no index: half a million messages take it a tenth of a second, in turns
-// short enough that what the server does meanwhile isn't held up.
+// no index: half a million messages take it a tenth of a second, in turns short
+// enough that what the server does meanwhile isn't held up.
 
 // How many messages a search goes through before the user asks for older
 // ones, and how many of each kind it answers.
@@ -35,16 +35,15 @@ const walk = async <T extends Found>(
   host: FeatureHost,
   before: Reached,
   { budget, cap }: { budget: number; cap: number },
-  find: (botId: string, message: Message, found: T[]) => void,
+  find: (threadId: string, message: Message, found: T[]) => void,
 ): Promise<{ found: T[]; reached: Reached }> => {
-  const bots = host.bots.list();
-  const here = new Set(bots.map(({ id }) => id));
-  let chats = bots.map(({ id }) => {
-    const messages = host.bots.messages(id);
+  const threads = host.threads.list();
+  let chats = threads.map(({ id }) => {
+    const messages = host.threads.messages(id);
     let next = messages.length - 1;
     if (before !== null)
       while (next >= 0 && messages[next]!.at >= before) next -= 1;
-    return { botId: id, messages, next };
+    return { threadId: id, messages, next };
   });
   const found: T[] = [];
   let read = 0;
@@ -69,12 +68,9 @@ const walk = async <T extends Found>(
         read += 1;
         if (
           message.role !== "error" &&
-          // What a bot sent another is in both chats: it is found in the
-          // other's, unless that bot is gone.
-          !(message.to && here.has(message.to.botId)) &&
           (before === null || message.at < before)
         )
-          find(chat.botId, message, now);
+          find(chat.threadId, message, now);
       }
       if (performance.now() - began > turnMs) {
         await pause();
@@ -102,12 +98,12 @@ const around = (line: string, found: Matcher) => {
 
 const inMessages =
   (words: Matcher) =>
-  (botId: string, message: Message, found: FoundMessage[]) => {
+  (threadId: string, message: Message, found: FoundMessage[]) => {
     const line = lineWith(message, words);
     if (line)
       found.push({
         at: message.at,
-        botId,
+        threadId,
         messageId: message.id,
         role: message.role,
         text: around(line, words),
@@ -123,17 +119,17 @@ const link =
 // The links whose address or name has the words, each where it was last sent.
 const inLinks = (words: Matcher) => {
   const seen = new Set<string>();
-  return (botId: string, message: Message, found: FoundLink[]) => {
+  return (threadId: string, message: Message, found: FoundLink[]) => {
     const text = textOf(message);
     if (!text.includes("://")) return;
     for (const [, title, address] of text.matchAll(link)) {
       const url = address!.replace(/[.,;:!?*_]+$/, "");
-      const key = `${botId} ${url}`;
+      const key = `${threadId} ${url}`;
       if (seen.has(key) || !words.in(`${title ?? ""} ${url}`)) continue;
       seen.add(key);
       found.push({
         at: message.at,
-        botId,
+        threadId,
         messageId: message.id,
         url,
         ...(title && title !== url && { title }),
@@ -142,7 +138,7 @@ const inLinks = (words: Matcher) => {
   };
 };
 
-// Where a file came up last in its bot's chat: the message it was sent with,
+// Where a file came up last in its thread: the message it was sent with,
 // else the newest that names it.
 const messageWith = (
   messages: readonly Message[],
@@ -159,19 +155,19 @@ const messageWith = (
 };
 
 const inFiles = (host: FeatureHost, found: Matcher): FoundFile[] =>
-  host.bots
+  host.threads
     .list()
-    .flatMap(({ id: botId }) =>
-      host.bots.files(botId).flatMap(([path, at]) =>
+    .flatMap(({ id: threadId }) =>
+      host.threads.files(threadId).flatMap(([path, at]) =>
         // macOS may write an accent after its letter.
-        found.in(path.normalize("NFC")) ? [{ at, botId, path }] : [],
+        found.in(path.normalize("NFC")) ? [{ at, threadId, path }] : [],
       ),
     )
     .sort((a, b) => b.at - a.at)
     .slice(0, most.files)
     .map((file) => ({
       ...file,
-      messageId: messageWith(host.bots.messages(file.botId), file.path),
+      messageId: messageWith(host.threads.messages(file.threadId), file.path),
     }));
 
 // What a routine is called and does, and all that starts it, as its details
@@ -223,13 +219,13 @@ export const search = defineFeature<SearchCommands>({
         links: links.found,
         messages: messages.found,
         reached: { links: links.reached, messages: messages.reached },
-        routines: host.bots
+        routines: host.threads
           .list()
-          .flatMap(({ id: botId }) =>
+          .flatMap(({ id: threadId }) =>
             host.routines
-              .of(botId)
+              .of(threadId)
               .filter((routine) => found.in(wordsOf(routine)))
-              .map(({ id, title }) => ({ botId, id, title })),
+              .map(({ id, title }) => ({ threadId, id, title })),
           )
           .slice(0, most.routines),
       };

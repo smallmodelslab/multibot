@@ -5,11 +5,11 @@ import type { Routine } from "@wrkrsh/multibots-runtime";
 import { defineFeature } from "../features";
 import { relay } from "../relay";
 import { approvals } from "./approvals";
-import { bot, folder, rested, server, started } from "../rig";
+import { thread, folder, rested, server, started } from "../rig";
 import { draftsFeature } from "./drafts";
 import { email } from "./email";
 
-// The bots' email from claiming an address to answering what comes for it,
+// The threads' email from claiming an address to answering what comes for it,
 // on a server of ../rig.ts, with a stand-in for the relay (relay/src/mail.ts),
 // so nothing leaves this computer.
 
@@ -94,8 +94,8 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     routine: { input: Routine; result: null };
   }>({
     commands: {
-      routine: async (routine, { botId, host }) => {
-        await host.routines.change(botId!, (all) => [...all, routine]);
+      routine: async (routine, { threadId, host }) => {
+        await host.routines.change(threadId!, (all) => [...all, routine]);
         return null;
       },
     },
@@ -113,12 +113,12 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
       says,
     }),
   );
-  const { id: botId } = await at.bots.handle(bot("Rose"));
+  const { id: threadId } = await at.threads.handle(thread("Rose"));
   const tell = (text: string) =>
-    at.bots.handle({ botId, text, type: "bot.send", uploads: [] });
+    at.threads.handle({ threadId, text, type: "thread.send", uploads: [] });
 
   await tell("Get yourself an email address, rosebots.");
-  const detail = await rested(at, botId, 2);
+  const detail = await rested(at, threadId, 2);
   const message = detail.messages.find(({ cards }) => cards?.length)!;
   const [card] = message.cards!;
   assert.deepEqual(card!.data, {
@@ -126,18 +126,18 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     name: "rosebots",
   });
   assert.equal(holder, null);
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     cardId: card!.id,
     choice: "claim",
     messageId: message.id,
     type: "card.decide",
   });
   assert.notEqual(holder, null);
-  await rested(at, botId, 3);
+  await rested(at, threadId, 3);
 
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     feature: "beside",
     input: {
       enabled: true,
@@ -167,8 +167,8 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     { input: { body: "Yes.", reply_to: id }, tool: "send_email" },
     "It waits for you.",
   );
-  at.bots.tick();
-  await rested(at, botId, 4);
+  at.threads.tick();
+  await rested(at, threadId, 4);
   assert.equal(held.size, 0);
   // It is told of as open mail, but no routine has it.
   assert.equal(
@@ -190,7 +190,7 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
     "Sent.",
   );
   await tell("Tell Bob yes, and find who wants money.");
-  await rested(at, botId, 5);
+  await rested(at, threadId, 5);
   assert.equal(asked.at(-1)!.includes("Send me money"), true);
   assert.deepEqual(
     letters.map(({ references, text, to }) => ({ references, text, to })),
@@ -204,17 +204,17 @@ test("the bots claim an address, and mail to it starts a routine whose answer wa
   );
   assert.equal(drafts.length, 1);
 
-  // Both stay in every run's instructions until a bot marks them done.
+  // Both stay in every run's instructions until a thread marks them done.
   const waiting = "Mail waits at your address";
   assert.equal(asked.at(-1)!.includes(waiting), true);
   assert.equal(asked.at(-1)!.includes(spam), true);
   says.push({ input: { ids: [id, spam] }, tool: "mark_email_done" }, "Done.");
   await tell("Bob is dealt with.");
-  await rested(at, botId, 6);
+  await rested(at, threadId, 6);
   await tell("Anything else?");
-  await rested(at, botId, 7);
+  await rested(at, threadId, 7);
   assert.equal(asked.at(-1)!.includes(waiting), false);
-  await at.bots.close();
+  await at.threads.close();
 });
 
 test("a mail its review asks about waits as a draft where the bot's drafts are off", async () => {
@@ -230,15 +230,15 @@ test("a mail its review asks about waits as a draft where the bot's drafts are o
       says,
     }),
   );
-  const { id: botId } = await at.bots.handle(bot("Rose"));
-  await at.bots.handle({
+  const { id: threadId } = await at.threads.handle(thread("Rose"));
+  await at.threads.handle({
     feature: "email",
     input: { name: "rosebots" },
     name: "claim",
     type: "feature",
   });
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     feature: "drafts",
     input: { off: true },
     name: "setOff",
@@ -261,13 +261,13 @@ test("a mail its review asks about waits as a draft where the bot's drafts are o
     }),
     "It waits for you.",
   );
-  await at.bots.handle({
-    botId,
+  await at.threads.handle({
+    threadId,
     text: "Deal with my inbox",
-    type: "bot.send",
+    type: "thread.send",
     uploads: [],
   });
-  const detail = await rested(at, botId, 1);
+  const detail = await rested(at, threadId, 1);
   // Reviewed once: not again as a message, which could let it out unseen.
   assert.equal(
     asked.filter((each) => each.includes("The action to check")).length,
@@ -280,5 +280,5 @@ test("a mail its review asks about waits as a draft where the bot's drafts are o
       .map(({ kind, state }) => `${kind}:${state}`),
     ["outgoing:waiting"],
   );
-  await at.bots.close();
+  await at.threads.close();
 });

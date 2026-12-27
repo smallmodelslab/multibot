@@ -11,7 +11,7 @@ import { readSealed, writeSealed } from "./seal";
 // The provider identity owns existing OAuth connections across the rename.
 const userId = "openbots";
 
-// Bots have this computer's shell, so they need no Composio sandbox.
+// Threads have this computer's shell, so they need no Composio sandbox.
 const sessionConfig = { sandbox: { enable: false } };
 
 // What a run nobody asked for has of them (`looks`): the tools that say they
@@ -86,10 +86,10 @@ const asked = async <T>(work: () => Promise<T>) => {
   }
 };
 
-// The apps this computer's bots reach through Composio, on the user's own
-// Composio key, sealed as this computer's other keys are. Bots take their
-// tools from one Composio session, kept across launches, whose apps are
-// the ones connected here.
+// The apps this computer's threads reach through Composio, on the user's own
+// Composio key, sealed as this computer's other keys are. Threads take their
+// tools from one Composio session, kept across launches, whose apps are the
+// ones connected here.
 export class Plugins {
   private saved: Saved | null = null;
   private session: Promise<Session> | null = null;
@@ -238,7 +238,7 @@ export class Plugins {
     return accounts;
   }
 
-  // Apps without a sign-in work for bots as they are, with nothing to
+  // Apps without a sign-in work for threads as they are, with nothing to
   // connect, so they are not listed. Those connected come all at once.
   plugins({ connected, cursor, search }: Args<"plugins">[0]) {
     return asked(async () => {
@@ -348,10 +348,10 @@ export class Plugins {
     );
   }
 
-  // What a bot's run takes from its plugins: Composio's tools, which find
-  // and run the tools of the apps connected, and what the bot is told. The
-  // run waits for them a little while at most, and not once it is stopped.
-  // One that only looks has those that only read.
+  // What a thread's run takes from its plugins: Composio's tools, which find
+  // and run the tools of the apps connected, and what the bot is told. The run
+  // waits for them a little while at most, and not once it is stopped. One that
+  // only looks has those that only read.
   async forBots(
     signal: AbortSignal,
     looks: boolean,

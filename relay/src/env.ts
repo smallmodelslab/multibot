@@ -19,11 +19,11 @@ export type Env = {
   COMPUTERS: RateLimit;
   // Requests a minute to one webhook, refused before its object wakes.
   POSTS: RateLimit;
-  // Requests a minute about the bots' email from one address.
+  // Requests a minute about the bot's email from one address.
   MAILS: RateLimit;
   // Anthropic's API.
   ANTHROPIC_URL: string;
-  // The domain the bots' email addresses are at, empty until there is one;
+  // The domain the bot's email addresses are at, empty until there is one;
   // Resend's API, which receives and sends for it; and how many emails leave
   // it a day, from every address together.
   MAIL_DOMAIN: string;
@@ -39,7 +39,7 @@ export type Env = {
   // The invites, of those, whose users may claim an email address for their
   // bots; nobody may without it.
   MAIL_INVITES?: string;
-  // And, until the bots' email is: Resend's API key, with full access, as
+  // And, until the bot's email is: Resend's API key, with full access, as
   // reading what came needs; and the secret of its webhook to /mail.
   RESEND_API_KEY?: string;
   RESEND_WEBHOOK_SECRET?: string;

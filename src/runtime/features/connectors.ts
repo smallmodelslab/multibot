@@ -23,10 +23,10 @@ import { defineCard, defineFeature, type FeatureHost } from "../features";
 import { logError } from "../log";
 import { MaybeSent } from "../plugins";
 
-// The connectors (../connectors): the apps the user's bots reach, each an
-// MCP server and how it signs in. A bot uses them all from one place, a
-// JavaScript REPL its run has once something is connected (run_code), and
-// asks the user for one that isn't (connect_app).
+// The connectors (../connectors): the apps the user's bot reaches, each an MCP
+// server and how it signs in. A thread uses them all from one place, a
+// JavaScript REPL its run has once something is connected (run_code), and asks
+// the user for one that isn't (connect_app).
 
 // What the servers ask each other: a key renewed, how often one saw it
 // renewed, and what only one of them reaches, a message sent through it
@@ -61,10 +61,10 @@ const methodsText = (methods: string[]) => {
     : text;
 };
 
-// Takes what a bot asked for off its list: the cards that asked.
-const answered = async (host: FeatureHost, botId: string, id: string) => {
+// Takes what a thread asked for off its list: the cards that asked.
+const answered = async (host: FeatureHost, threadId: string, id: string) => {
   const cards: string[] = [];
-  await host.bot(botId).update<Asked>(askedFile, {}, (asked) =>
+  await host.thread(threadId).update<Asked>(askedFile, {}, (asked) =>
     Object.fromEntries(
       Object.entries(asked).filter(([cardId, wanted]) => {
         if (wanted === id) cards.push(cardId);
@@ -81,10 +81,10 @@ const nowConnected = (name: string) =>
 export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
   cards: {
     connect: defineCard<ConnectCard>({
-      decide: async ({ data }, { choice }, { botId, host }) => {
+      decide: async ({ data }, { choice }, { threadId, host }) => {
         const { connector: id, name } = data;
         if (choice !== "connected") {
-          await answered(host, botId, id);
+          await answered(host, threadId, id);
           return;
         }
         const all = await Connectors.of(host).list();
@@ -96,7 +96,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           )
         )
           throw new Error(`${name} isn't connected yet.`);
-        await answered(host, botId, id);
+        await answered(host, threadId, id);
         return { wake: nowConnected(name) };
       },
       text: ({ choice, data, state }) =>
@@ -118,14 +118,14 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
     code: ({ code, id, ms, run }, { host }) =>
       Connectors.of(host).code(id, run, code, ms),
     connect: ({ id }, { host }) => Connectors.of(host).connect(id),
-    connected: async ({ id }, { botId, host }) => {
+    connected: async ({ id }, { threadId, host }) => {
       let name: string | null = null;
-      for (const cardId of await answered(host, botId!, id))
-        await host.cards.change<ConnectCard>(botId!, cardId, (card) => {
+      for (const cardId of await answered(host, threadId!, id))
+        await host.cards.change<ConnectCard>(threadId!, cardId, (card) => {
           name = card.data.name;
           return { state: "done" };
         });
-      if (name !== null) await host.wake(botId!, nowConnected(name));
+      if (name !== null) await host.wake(threadId!, nowConnected(name));
       return null;
     },
     disconnect: async ({ id }, { host }) => {
@@ -194,7 +194,7 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
       .filter(Boolean)
       .join("\n\n");
   },
-  // A message a bot's code sent, once the user sends it.
+  // A message a thread's code sent, once the user sends it.
   sends: {
     connectors: async (message, { host }) => {
       const { id, input, tool } = sentCall(message);
@@ -243,15 +243,15 @@ export const connectors = defineFeature<ConnectorsCommands & ServersCommands>({
           const status = found?.status;
           if (status === "connected")
             return `${name} is connected: use it in run_code, from your next turn if you don't have that yet.`;
-          const { bot } = run.host;
-          const asked = await bot(run.botId).read<Asked>(askedFile, {});
+          const { thread } = run.host;
+          const asked = await thread(run.threadId).read<Asked>(askedFile, {});
           if (Object.values(asked).includes(id))
             return `A card already asks the user to connect ${name}.`;
           const card = await run.card<ConnectCard>("connect", {
             connector: id,
             name,
           });
-          await bot(run.botId).update<Asked>(askedFile, {}, (before) => ({
+          await thread(run.threadId).update<Asked>(askedFile, {}, (before) => ({
             ...before,
             [card.id]: id,
           }));

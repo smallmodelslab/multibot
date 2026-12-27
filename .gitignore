@@ -3,3 +3,4 @@ out/
 dist/
 dist-javascript/
 dist-runtime/
+app/target/

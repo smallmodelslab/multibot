@@ -49,9 +49,9 @@ export const serviceLog = () =>
     ? `journalctl --user -u ${serviceName()}`
     : join(logFolder(), "runtime.log");
 
-// What the service runs with besides what its system gives: the folders,
-// ports and services a runtime tried out uses, and the PATH of whoever set
-// it up, whose commands the bots' shells then find.
+// What the service runs with besides what its system gives: the folders, ports
+// and services a runtime tried out uses, and the PATH of whoever set it up,
+// whose commands the threads' shells then find.
 const carried = [
   "MULTIBOTS_DOWNLOADS",
   "MULTIBOTS_HOME",

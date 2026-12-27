@@ -23,10 +23,10 @@ export type RuntimeStatus =
   | { step: "connected" }
   | { step: "failed"; error: string };
 
-// The URLs of the files in the bots' folders (src/main/files.ts).
+// The URLs of the files in the threads' folders (src/main/files.ts).
 export const filesScheme = "multibots-file";
-export const fileUrl = (botId: string, path: string, version?: number) =>
-  `${filesScheme}://${botId}/${path.split("/").map(encodeURIComponent).join("/")}${version === undefined ? "" : `?v=${version}`}`;
+export const fileUrl = (threadId: string, path: string, version?: number) =>
+  `${filesScheme}://${threadId}/${path.split("/").map(encodeURIComponent).join("/")}${version === undefined ? "" : `?v=${version}`}`;
 
 // What the window asks of the runtime, through the app.
 type Remote<T> = {
@@ -78,13 +78,14 @@ export const runtimeMethods = [
   "windowCan",
 ] as const satisfies (keyof RuntimeMethods)[];
 
-// Where what a bot made is shown, in a frame of its own (src/main/frames.ts).
+// Where what a thread made is shown, in a frame of its own
+// (src/main/frames.ts).
 export const frameScheme = "multibots-frame";
 
 export type Bridge = Remote<RuntimeMethods> & {
   // Node's name for the window's system, such as "darwin".
   platform: string;
-  // Where the frames of what a bot's features show are
+  // Where the frames of what a thread's features show are
   // (`<frames><feature>/<bot>/<path>`).
   frames: string;
   // Asks where to keep what a frame shows, by its address, as a PDF, and
@@ -110,20 +111,20 @@ export type Bridge = Remote<RuntimeMethods> & {
   installUpdate: () => Promise<void>;
   // Follows the channel from now on and checks it.
   setChannel: (channel: Channel) => Promise<UpdateState>;
-  openFile: (botId: string, path: string) => Promise<void>;
-  // A file in a bot's folder as bytes; to only show one, `fileUrl`.
+  openFile: (threadId: string, path: string) => Promise<void>;
+  // A file in a thread's folder as bytes; to only show one, `fileUrl`.
   readFile: (
-    botId: string,
+    threadId: string,
     path: string,
     most?: number,
   ) => Promise<Uint8Array<ArrayBuffer>>;
   // Where the page shows it from, such as an image's `src`, in a version, as
   // when it last changed, so one that changed shows anew.
-  fileUrl: (botId: string, path: string, version?: number) => string;
-  // Saves files of a bot's where the user picks, settling with whether they
+  fileUrl: (threadId: string, path: string, version?: number) => string;
+  // Saves files of a thread's where the user picks, settling with whether they
   // did.
-  saveFiles: (botId: string, paths: string[]) => Promise<boolean>;
-  openFolder: (botId: string) => Promise<void>;
+  saveFiles: (threadId: string, paths: string[]) => Promise<boolean>;
+  openFolder: (threadId: string) => Promise<void>;
   onState: (listener: (state: AppState) => void) => () => void;
   onChange: (listener: (change: Change) => void) => () => void;
   onRuntime: (listener: (status: RuntimeStatus) => void) => () => void;

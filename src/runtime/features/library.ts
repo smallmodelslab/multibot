@@ -15,20 +15,20 @@ import {
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 import { tooMuch } from "../route";
 
-// The library and results: the files a bot sends and the user sends it, read
+// The library and results: the files a thread sends and the user sends it, read
 // and written in parts, what a tool gave it shown as a card, the library's
 // pins, and what the pages it links to say they are.
 
-// A file in a bot's folder on this server, by its path there.
+// A file in a thread's folder on this server, by its path there.
 const fileIn = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   path: string,
 ): Promise<{ at: string; file: Attachment }> => {
-  const { folder } = host.bot(botId);
+  const { folder } = host.thread(threadId);
   const at = resolve(folder, path);
   if (!at.startsWith(folder + sep))
-    throw new Error(`${path} is outside the bot's folder.`);
+    throw new Error(`${path} is outside this thread's folder.`);
   const info = await host.disk.lstat(at).catch(() => null);
   if (!info?.isFile()) throw new Error(`${path} isn't there.`);
   return {
@@ -130,31 +130,33 @@ export const library = defineFeature<LibraryCommands>({
       }
       return linkPreview(page, response.url || url);
     },
-    pin: async ({ id, pinned }, { botId, host }) => {
-      await host.bot(botId!).update<Pins>("library.json", {}, (pins) => ({
+    pin: async ({ id, pinned }, { threadId, host }) => {
+      await host.thread(threadId!).update<Pins>("library.json", {}, (pins) => ({
         ...pins,
         [id]: { at: Math.max(Date.now(), (pins[id]?.at ?? 0) + 1), pinned },
       }));
       return null;
     },
-    pins: async (_input, { botId, host }) =>
-      Object.entries(await host.bot(botId!).read<Pins>("library.json", {}))
+    pins: async (_input, { threadId, host }) =>
+      Object.entries(
+        await host.thread(threadId!).read<Pins>("library.json", {}),
+      )
         .filter(([, { pinned }]) => pinned)
         .toSorted(([, a], [, b]) => b.at - a.at)
         .map(([id]) => id),
-    read: async ({ from, path }, { botId, host }) => {
-      const { at, file } = await fileIn(host, botId!, path);
+    read: async ({ from, path }, { threadId, host }) => {
+      const { at, file } = await fileIn(host, threadId!, path);
       const part = await host.disk.readPart(at, from, from + partSize);
       return { data: part.toString("base64"), size: file.size };
     },
-    send: async ({ comments, files, replyTo, text }, { botId, host }) => {
+    send: async ({ comments, files, replyTo, text }, { threadId, host }) => {
       if (files.length > sendLimits.count)
         throw new Error(`A message carries at most ${sendLimits.count} files.`);
       const attachments = await Promise.all(
         files.map(async ({ path, type }) => {
           if (!path.startsWith(attachedIn))
             throw new Error(`${path} wasn't sent.`);
-          const { file } = await fileIn(host, botId!, path);
+          const { file } = await fileIn(host, threadId!, path);
           return { ...file, type: type || file.type };
         }),
       );
@@ -163,10 +165,10 @@ export const library = defineFeature<LibraryCommands>({
         .reduce((sum, { size }) => sum + size, 0);
       if (images > sendLimits.images)
         throw tooLarge("What the images come to", sendLimits.images);
-      return host.receive(botId!, { attachments, comments, replyTo, text });
+      return host.receive(threadId!, { attachments, comments, replyTo, text });
     },
-    upload: async ({ at, data, id, name, size, type }, { botId, host }) => {
-      const key = `${botId}/${id}`;
+    upload: async ({ at, data, id, name, size, type }, { threadId, host }) => {
+      const key = `${threadId}/${id}`;
       if (at === 0) {
         const limit = type.startsWith("image/")
           ? sendLimits.image
@@ -193,7 +195,7 @@ export const library = defineFeature<LibraryCommands>({
       }
       arriving.delete(key);
       const kept = await host
-        .bot(botId!)
+        .thread(threadId!)
         .add(`${attachedIn}${name.split(/[\\/]/).at(-1) || "file"}`, file.data);
       return { ...kept, type: type || kept.type };
     },
@@ -216,21 +218,21 @@ export const library = defineFeature<LibraryCommands>({
   tools: (run) => ({
     send_files: tool({
       description:
-        "Sends the user files from your folder, as cards in your conversation they open, preview and save: documents, spreadsheets, slides, images, videos, audio, code.",
+        "Sends the user files from your folder, as cards in this thread they open, preview and save: documents, spreadsheets, slides, images, videos, audio, code.",
       execute: async ({ paths }) => {
         const files = await Promise.all(
           paths.map(async (path) => {
             const { folder } = run;
             const { file } = await fileIn(
               run.host,
-              run.botId,
+              run.threadId,
               isAbsolute(path) ? relative(folder, path) : path,
             );
             return file;
           }),
         );
         // On every server before the message that shows them.
-        await run.host.bot(run.botId).scan();
+        await run.host.thread(run.threadId).scan();
         await run.show(
           files,
           `Sent ${files.map(({ name }) => name).join(", ")}`,

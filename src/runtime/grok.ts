@@ -71,7 +71,7 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", stop, { once: true });
   });
 
-// This computer's Grok sign-in, which its bots can run on. It stays on this
+// This computer's Grok sign-in, which its threads can run on. It stays on this
 // computer: another computer signs in for itself, since a refresh token may
 // rotate on use and two holders would sign each other out.
 export class Grok {
@@ -243,7 +243,7 @@ export class Grok {
     return refresh;
   }
 
-  // The model bots run on, with one prompt cache per bot.
+  // The model threads run on, with one prompt cache per bot.
   async model(cacheKey: string, signal?: AbortSignal) {
     const session = this.session;
     const signedOut = () => {

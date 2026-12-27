@@ -12,9 +12,9 @@ import {
 
 import { readSealed, unseal, writeSealed } from "./seal";
 
-// Where a server keeps its copies of the bots: this computer's disk here, and
-// a Durable Object's storage in Multibots Cloud (relay/src/disk.ts). Each
-// behaves as Node's does, with only what the bots and their copies use.
+// Where a server keeps its copies of the threads: this computer's disk here,
+// and a Durable Object's storage in Multibots Cloud (relay/src/disk.ts). Each
+// behaves as Node's does, with only what the threads and their copies use.
 export type DiskInfo = {
   size: number;
   mtimeMs: number;

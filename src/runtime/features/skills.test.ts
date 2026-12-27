@@ -4,17 +4,15 @@ import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
 import type { Skill, SkillsCommands } from "../../shared/features/skills";
-import { bot, folder, rested, server, started, type Server } from "../rig";
+import { thread, folder, rested, server, started, type Server } from "../rig";
 import { skills } from "./skills";
 
 const ask = async <K extends keyof SkillsCommands>(
   at: Server,
   name: K,
   input: SkillsCommands[K]["input"],
-  botId?: string,
 ) =>
-  (await at.bots.handle({
-    botId,
+  (await at.threads.handle({
     feature: "skills",
     input,
     name,
@@ -32,7 +30,7 @@ const read = { input: { name: "weekly  HEALTH" }, tool: "read_skill" };
 const told = (asked: string[], from: number, words: string) =>
   asked.slice(from).some((each) => each.includes(words));
 
-test("a skill a bot saves is every bot's, until it is turned off or deleted, on every server", async () => {
+test("a skill saved in one thread is every thread's, until it is turned off or deleted, on every server", async () => {
   const dirs = [await folder(), await folder()];
   const all = new Map<string, Server>();
   const asked: string[] = [];
@@ -51,22 +49,22 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
     );
   const [one, two] = [all.get("one")!, all.get("two")!];
   let replies = 0;
-  const run = async (botId: string, ...next: NonNullable<typeof says>) => {
+  const run = async (threadId: string, ...next: NonNullable<typeof says>) => {
     const from = asked.length;
     says.push(...next);
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       text: "Go on",
-      type: "bot.send",
+      type: "thread.send",
       uploads: [],
     });
-    await rested(one, botId, (replies += 1));
+    await rested(one, threadId, (replies += 1));
     return from;
   };
   try {
     await started(one);
     await started(two);
-    const ada = await one.bots.handle(bot("Ada"));
+    const ada = await one.threads.handle(thread("Ada"));
 
     // With none saved, a run says nothing of them but how to save one.
     let from = await run(ada.id, save());
@@ -85,27 +83,25 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
       `${said.instructions}\n`,
     );
 
-    // Another bot is told its name and line, and reads it by name.
-    const bob = await one.bots.handle(bot("Bob"));
+    // Another thread is told its name and line, and reads it by name.
+    const bob = await one.threads.handle(thread("Bob"));
     replies = 0;
     from = await run(bob.id, read);
     assert.ok(asked[from]!.includes("- Weekly health: Scores each account."));
     assert.ok(!asked[from]!.includes(said.instructions));
     assert.ok(told(asked, from, said.instructions));
 
-    // Off for it, it isn't told of it, and can't read it.
-    await ask(one, "turn", { id: skill.id, on: false }, bob.id);
-    assert.deepEqual(await ask(two, "choices", null, bob.id), {
-      [skill.id]: false,
-    });
+    // Off, no thread is told of it, nor can read it.
+    await ask(one, "turn", { id: skill.id, on: false });
+    assert.equal((await ask(two, "library", null))[0]!.on, false);
     from = await run(bob.id, read);
     assert.ok(!asked[from]!.includes("- Weekly health"));
-    assert.ok(told(asked, from, "“Weekly health” is off for you."));
+    assert.ok(told(asked, from, "“Weekly health” is off."));
 
     // Nor can it save over it, until it is on again and it says to replace it.
     from = await run(bob.id, save({ instructions: "New", replace: true }));
     assert.ok(told(asked, from, "Until then, pick another name."));
-    await ask(one, "turn", { id: skill.id, on: true }, bob.id);
+    await ask(one, "turn", { id: skill.id, on: true });
     from = await run(bob.id, save({ instructions: "New" }));
     assert.ok(told(asked, from, "already. To change it"));
     await run(bob.id, save({ instructions: "New", replace: true }));
@@ -116,13 +112,13 @@ test("a skill a bot saves is every bot's, until it is turned off or deleted, on 
     assert.deepEqual(await ask(one, "library", null), []);
     assert.equal(await ask(one, "read", { id: skill.id }), null);
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
 
-test("a Grok Bot's skills join the library, on for the bot they came with", async () => {
+test("a Grok Bot's skills join the library", async () => {
   const dir = await folder();
   const asked: string[] = [];
   const says: Parameters<typeof server>[0]["says"] = [];
@@ -139,10 +135,9 @@ test("a Grok Bot's skills join the library, on for the bot they came with", asyn
     ],
   });
   const bring = (name: string, content: string) =>
-    one.bots.handle({
-      hue: 1,
+    one.threads.handle({
       recipe: recipe(name, content),
-      type: "bot.import",
+      type: "thread.import",
     });
   try {
     const ada = await bring("Ada", "Newest first.");
@@ -164,30 +159,19 @@ test("a Grok Bot's skills join the library, on for the bot they came with", asyn
     assert.deepEqual(
       all.map(({ name, on }) => [name, on]),
       [
-        ["Greet", false],
-        ["Triage", false],
-        ["Triage (Dee)", false],
+        ["Greet", true],
+        ["Triage", true],
+        ["Triage (Dee)", true],
       ],
     );
-    const [greet, triage, dees] = all.map(({ id }) => id) as [
-      string,
-      string,
-      string,
-    ];
-    assert.equal(await ask(one, "read", { id: greet }), "Says hello.\n");
-    assert.deepEqual(await ask(one, "choices", null, cal.id), {
-      [greet]: true,
-      [triage]: true,
+    assert.equal(await ask(one, "read", { id: all[0]!.id }), "Says hello.\n");
+    const own = await one.threads.handle({
+      threadId: dee.id,
+      type: "thread.get",
     });
-    assert.deepEqual(await ask(one, "choices", null, dee.id), {
-      [dees]: true,
-      [greet]: true,
-      [triage]: false,
-    });
-    const own = await one.bots.handle({ botId: dee.id, type: "bot.get" });
     assert.deepEqual(own!.files, []);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

@@ -9,6 +9,7 @@ import {
 import { isIP } from "node:net";
 
 import {
+  apart,
   ask,
   askAt,
   codeFrom,
@@ -28,10 +29,11 @@ import {
   type HostInfo as Info,
 } from "../shared/peer";
 import {
+  protocol,
   uploadLimits,
   type RuntimeState,
   type Change,
-  type BotStatus,
+  type ThreadStatus,
   type Command,
   type Host,
 } from "@wrkrsh/multibots-runtime";
@@ -47,9 +49,9 @@ import { readSealed, removeSealed, writeSealed } from "./seal";
 // of the user who made it but belongs to its tags, such as a shared server,
 // so it is not the user's. Of those, it answers only the clients that hold
 // its pairing code (src/shared/peer.ts), and it reaches only those. A client
-// asks the servers about the bots, and hears what changes on their events
-// streams; the servers send each other their copies of the bots
-// (src/runtime/replica.ts), and what a bot one of them writes is doing.
+// asks the servers about the threads, and hears what changes on their events
+// streams; the servers send each other their copies of the threads
+// (src/runtime/replica.ts), and what a thread one of them writes is doing.
 //
 // The user's Multibots Cloud, once they turn it on, is one more server, over
 // the internet, with the same code; and through it computers reach each other
@@ -172,9 +174,9 @@ export class Peers {
       // (src/runtime/route.ts).
       answer: (path: string, body: unknown) => Promise<unknown>;
       onHosts: () => void;
-      onChange: (change: Change, from: string, status?: BotStatus) => void;
-      // What the bots this server writes are doing, those doing anything.
-      statuses: () => [string, BotStatus][];
+      onChange: (change: Change, from: string, status?: ThreadStatus) => void;
+      // What the threads this server writes are doing, those doing anything.
+      statuses: () => [string, ThreadStatus][];
     },
   ) {}
 
@@ -220,13 +222,13 @@ export class Peers {
     await this.setCloud(said.address);
   }
 
-  // Gives the cloud another key for its bots to run on.
+  // Gives the cloud another key for its threads to run on.
   async changeCloudKey(key: string) {
     if (!this.cloud) throw new Error("Multibots Cloud is off.");
     await askAt(this.cloud.address, this.code, "/key", { key });
   }
 
-  // Settles once another server has every bot, and the cloud keeps nothing.
+  // Settles once another server has every thread, and the cloud keeps nothing.
   async turnOffCloud() {
     if (!this.cloud) return;
     const { address } = this.cloud;
@@ -288,7 +290,7 @@ export class Peers {
             stop: new AbortController(),
           });
         this.options.onHosts();
-        if (!peer) this.options.onChange({ botId: null }, from);
+        if (!peer) this.options.onChange({ threadId: null }, from);
       },
       onGone: (hostId) => {
         this.through.get(hostId)?.stop.abort();
@@ -310,7 +312,7 @@ export class Peers {
           stop: new AbortController(),
         });
         this.options.onHosts();
-        this.options.onChange({ botId: null }, info.id);
+        this.options.onChange({ threadId: null }, info.id);
       },
       self: this.options.self,
       statuses: this.options.statuses,
@@ -394,10 +396,11 @@ export class Peers {
     return [...new Map([...this.through, ...this.peers]).values()];
   }
 
-  // The other servers online.
+  // The other servers online, those of another release aside, which say things
+  // another way.
   servers() {
     return this.reached()
-      .filter(({ info }) => info.server)
+      .filter(({ info }) => info.server && info.protocol === protocol)
       .map(({ info }) => info);
   }
 
@@ -519,9 +522,9 @@ export class Peers {
           "content-type": "text/event-stream",
         });
         response.write(": open\n\n");
-        // What the bots this server writes are doing now.
-        for (const [botId, status] of this.options.statuses())
-          response.write(`data: ${JSON.stringify({ botId, status })}\n\n`);
+        // What the threads this server writes are doing now.
+        for (const [threadId, status] of this.options.statuses())
+          response.write(`data: ${JSON.stringify({ threadId, status })}\n\n`);
         this.subscribers.add(response);
         const beat = setInterval(() => response.write(": beat\n\n"), 25_000);
         request.on("close", () => {
@@ -551,8 +554,12 @@ export class Peers {
         request.method === "POST" ||
         request.url === "/openbots/manifest"
       ) {
+        const path = (request.url ?? "").replace(/^\/openbots/, "");
+        const spoken = request.headers["x-openbots-protocol"];
+        const why = apart(path, String(spoken));
+        if (why) throw new Error(why);
         const result = await this.options.answer(
-          (request.url ?? "").replace(/^\/openbots/, ""),
+          path,
           body ? JSON.parse(body) : undefined,
         );
         json(200, { result: result ?? null });
@@ -599,7 +606,7 @@ export class Peers {
       this.adopt(info);
       this.options.onHosts();
       // What changed while it was away is read anew.
-      this.options.onChange({ botId: null }, info.id);
+      this.options.onChange({ threadId: null }, info.id);
       void ask(address, code, "/hello", {
         body: JSON.stringify({ port: this.options.port }),
       }).catch(() => {});
@@ -649,11 +656,12 @@ export class Peers {
     this.options.onHosts();
   }
 
-  // A bot changed on another computer.
+  // A thread changed on another computer.
   private heard(from: string, event: Exclude<HostEvent, { host: Info }>) {
+    if (this.peer(from).info.protocol !== protocol) return;
     this.options.onChange(
       {
-        botId: event.botId,
+        threadId: event.threadId,
         ...(event.whiteboard && { whiteboard: true }),
         ...(event.feature && { feature: event.feature }),
       },
@@ -673,13 +681,13 @@ export class Peers {
       response.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
-  // Tells the peers a bot changed, or only its whiteboard, or which there
-  // are; or what this server is doing with a bot it writes.
+  // Tells the peers a thread changed, or only its whiteboard, or which there
+  // are; or what this server is doing with a thread it writes.
   changed(
-    botId: string | null,
-    extra?: { whiteboard?: true; status?: BotStatus; feature?: string },
+    threadId: string | null,
+    extra?: { whiteboard?: true; status?: ThreadStatus; feature?: string },
   ) {
-    this.send({ botId, ...extra });
+    this.send({ threadId, ...extra });
   }
 
   // Tells the peers this computer changed, such as its ChatGPT sign-in.
@@ -722,12 +730,12 @@ export class Peers {
     });
   }
 
-  // Asks a server, which hands it to the one writing the bot.
+  // Asks a server, which hands it to the one writing the thread.
   call(hostId: string, command: Command) {
     return this.untilGone(hostId, "/call", command);
   }
 
-  // Hands a command to the server writing its bot, to be handled there.
+  // Hands a command to the server writing its thread, to be handled there.
   handOn(hostId: string, command: Command) {
     return this.untilGone(hostId, "/here", command);
   }
@@ -741,11 +749,11 @@ export class Peers {
     );
   }
 
-  copy(hostId: string, botId: string, path: string) {
+  copy(hostId: string, threadId: string, path: string) {
     return this.ask<Copy | null>(
       hostId,
       "/copy",
-      { botId, path },
+      { threadId, path },
       this.deadline(hostId, 300_000),
     );
   }

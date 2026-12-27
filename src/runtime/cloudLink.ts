@@ -1,5 +1,6 @@
-import type { BotStatus } from "@wrkrsh/multibots-runtime";
+import type { ThreadStatus } from "@wrkrsh/multibots-runtime";
 import {
+  apart,
   ask,
   goneStatus,
   Unpaired,
@@ -18,7 +19,7 @@ export const linkCloud = (
   code: string,
   options: {
     self: () => HostInfo;
-    statuses: () => [string, BotStatus][];
+    statuses: () => [string, ThreadStatus][];
     // What the cloud asks this computer, as another computer would.
     answer: (path: string, body: unknown) => Promise<unknown>;
     onOnline: (cloud: HostInfo) => void;
@@ -75,16 +76,21 @@ export const linkCloud = (
         wait = 1000;
         online = true;
         send({ event: { host: options.self() } });
-        for (const [botId, status] of options.statuses())
-          send({ event: { botId, status } });
+        for (const [threadId, status] of options.statuses())
+          send({ event: { threadId, status } });
         options.onOnline(info);
       },
       onSaid: (said) => {
         const from = said as FromCloud;
         if ("event" in from) options.onEvent(from.event, from.from);
         else if ("gone" in from) options.onGone(from.gone);
-        else
-          void options.answer(from.path, from.body).then(
+        else {
+          const why = apart(from.path, String(info.protocol));
+          void (
+            why
+              ? Promise.reject(new Error(why))
+              : options.answer(from.path, from.body)
+          ).then(
             (result) => send({ answer: from.ask, result: result ?? null }),
             (error: unknown) =>
               send({
@@ -92,6 +98,7 @@ export const linkCloud = (
                 error: error instanceof Error ? error.message : String(error),
               }),
           );
+        }
       },
     });
     socket = opened;

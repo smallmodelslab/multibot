@@ -19,13 +19,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
-  featuresName,
-  knowsRunsOn,
-  looksName,
-  screenApprovals,
   protocol,
   sharedId,
-  type Bot,
   type Change,
   type Command,
   type Host,
@@ -57,7 +52,11 @@ import {
   startAnalytics,
   tracked,
 } from "./analytics";
-import { Bots, mergeConversations, type Server as BotServer } from "./bots";
+import {
+  Threads,
+  mergeConversations,
+  type Server as ThreadServer,
+} from "./threads";
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
@@ -77,7 +76,7 @@ import { relay } from "./relay";
 import { follow, moving, update, VERSION } from "./release";
 import { largestFile, Replica } from "./replica";
 import { answerer, moved, reads, router } from "./route";
-import { appSealed, readSealed, writeSealed } from "./seal";
+import { appSealed, readSealed } from "./seal";
 import { hearsName } from "../shared/voice";
 import { localShell } from "./tools";
 import { serverVoice } from "./voice";
@@ -85,7 +84,7 @@ import type { SavedWebhook } from "./webhook";
 import { Webhooks } from "./webhooks";
 import { localZone } from "./zone";
 
-// The Multibots runtime: keeps and runs this computer's copies of the bots
+// The Multibots runtime: keeps and runs this computer's copies of the threads
 // when it is a server, finds the user's other computers over Tailscale and
 // routes commands to them, and answers the GUIs on this computer over its
 // private socket (@wrkrsh/multibots-runtime). It starts at login and keeps
@@ -93,16 +92,13 @@ import { localZone } from "./zone";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
-// The oldest protocol this runtime still answers.
-const minimum = 1;
-
 // The Chrome extension: beside a released runtime, or built from source
 // when `again` runs the source.
 const extensionFolder = (again: string[]) =>
   again.length > 1
     ? resolve(here, "../../out/extension")
     : join(dirname(process.execPath), "extension");
-// The Multidesktop client through which bots use the screen, likewise;
+// The Multidesktop client through which threads use the screen, likewise;
 // MULTIBOTS_MULTIDESKTOP names a build of one's own instead.
 const multidesktopFolder = (again: string[]) =>
   (process.env.MULTIBOTS_MULTIDESKTOP &&
@@ -179,8 +175,8 @@ const computerId = async (home: string) => {
   return { id, first: true };
 };
 
-// Whether this computer is one of the user's Multibots servers, which keep
-// and run the bots: each is, until the user turns server mode off.
+// Whether this computer is one of the user's Multibots servers, which keep and
+// run the threads: each is, until the user turns server mode off.
 const serverFile = (home: string) => join(home, "server.json");
 const readServerMode = (home: string) =>
   readFile(serverFile(home), "utf8").then(
@@ -192,7 +188,7 @@ const readServerMode = (home: string) =>
 // the whiteboard saving as the user draws.
 const untracked = new Set<Command["type"]>([
   ...reads,
-  "bots.list",
+  "threads.list",
   "whiteboard.save",
 ]);
 
@@ -213,31 +209,12 @@ const trackedAs = (command: Command) => {
 type Client = {
   socket: Socket;
   name: string;
-  protocol: number;
   limited: boolean;
   can: Set<string>;
 };
 
-// GUIs from before protocol 7 only recognize "chatgpt" as a built-in entry in
-// ownModels.bots.
-const stateFor = (client: Client, value: RuntimeState): RuntimeState =>
-  client.protocol >= 7
-    ? value
-    : {
-        ...value,
-        ownModels: {
-          ...value.ownModels,
-          bots: value.ownModels.bots.filter((entry) => entry !== "grok"),
-        },
-      };
-
 // What this runtime can do beyond its protocol, by name.
-const canDo = [
-  featuresName,
-  looksName,
-  screenApprovals,
-  ...features.map(({ name }) => name),
-];
+const canDo = features.map(({ name }) => name);
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.
@@ -249,40 +226,9 @@ const listen = (server: Server, path: string) =>
     server.listen(path, () => done(true));
   });
 
-// Files the app sealed before the runtime that the app before the runtime
-// got by without, as it did when one couldn't be opened, and what to do
-// without each.
-const tolerated = (file: string) =>
-  file === "webhooks.json" || /^bots\/[^/]+\/webhooks\.sealed$/.test(file);
-const withoutIt = (file: string) =>
-  `Multibots couldn't open ${file}, which it saved before this update, and goes on without it; its bytes are kept as ${file}.unopened in ${dataFolder()}. Copy the webhook URLs and secrets of the routines it held to their senders again.`;
-// What a computer goes without when the user moves one of the others out.
-const lost: { [file: string]: string } = {
-  "chatgpt.json": "you sign in to ChatGPT again",
-  "grok.json": "you sign in to Grok again",
-  "own-models.json": "you connect your own models again",
-  "pairing.json":
-    "this computer gets a new pairing code, and you copy your other computers' code into its Settings again",
-  "plugins.json": "you enter your Composio API key again",
-};
-const needed = (file: string) =>
-  `Multibots couldn't open ${file}, which it saved before this update. If your system asked whether Multibots may use its keychain, allow it, then try again. Otherwise move ${file} out of ${dataFolder()} and try again to go on without it: ${lost[file] ?? "what it held is set up again"}.`;
-
-// What the user goes without while the Multibots app from before the
-// runtime still holds a file.
-const held = (file: string) =>
-  ({
-    "chatgpt.json": "your ChatGPT sign-in",
-    "grok.json": "your Grok sign-in",
-    "multiwork.json": "this computer's Multiwork link",
-    "own-models.json": "your own models",
-    "pairing.json": "your pairing with your other computers",
-    "plugins.json": "your Composio key",
-  })[file] ?? "your bots' webhooks";
-
-// Whether a Multibots app is open on this data folder, which Electron's
-// single-instance lock in it tells: the app from before the runtime, which
-// runs the bots itself, or the latest, which connects (`appConnected`). On
+// Whether a Multibots app made with Electron is open on this data folder, which
+// its single-instance lock in it tells: the app from before the runtime, which runs
+// the bot itself, or a later one, which connects (`appConnected`). On
 // Windows the app keeps the lock open, so no one else may write it; elsewhere
 // the lock names the app by host and process.
 const lockedByApp = async (home: string) => {
@@ -308,7 +254,8 @@ const lockedByApp = async (home: string) => {
   return /multibots|openbots/i.test(command);
 };
 
-// Where a file the user went on without is kept, beside it.
+// Where a file only the Multibots app from before the runtime opens is kept,
+// beside it.
 const keptAside = async (file: string) => {
   for (let n = 1; ; n += 1) {
     const kept = `${file}.multibots-app${n > 1 ? `-${n}` : ""}`;
@@ -322,23 +269,15 @@ const keptAside = async (file: string) => {
   }
 };
 
-// What a GUI may ask before the runtime has started, such as handing over
-// what it needs to start.
-const early = new Set<Method>([
-  "goOnWithout",
-  "handOver",
-  "quit",
-  "registerRenderer",
-  "sealedFiles",
-  "update",
-]);
+// What a GUI may ask before the runtime has started.
+const early = new Set<Method>(["quit", "registerRenderer", "update"]);
 
 // Starts the runtime for the data folder, with `again` the command that
 // runs it again; null when another already runs for it. Settles once it has
 // started, with how to stop it.
 export const serve = async (again: string[]) => {
   const home = dataFolder();
-  // Only the user reads their bots: another user of this computer could
+  // Only the user reads their threads: another user of this computer could
   // otherwise read every conversation and file.
   await mkdir(home, { recursive: true });
   if (process.platform !== "win32") await chmod(home, 0o700);
@@ -363,12 +302,7 @@ export const serve = async (again: string[]) => {
     value: RuntimeEvents[E],
   ) => {
     for (const client of clients)
-      if (!client.limited)
-        send(client.socket, {
-          event,
-          value:
-            event === "state" ? stateFor(client, value as RuntimeState) : value,
-        });
+      if (!client.limited) send(client.socket, { event, value });
   };
   const openFor = (client: Client | null) => (url: string) => {
     const full = [...clients].filter((client) => !client.limited);
@@ -379,31 +313,24 @@ export const serve = async (again: string[]) => {
   const openUrl = (url: string) => openFor(asking)(url);
 
   // Everything else waits for the runtime to start. It starts only once the
-  // Multibots app from before it is closed and holds nothing more: until
-  // then it runs no bot and writes nothing, and tells the GUIs why, which
-  // ends once the latest app hands everything over or the user goes on
-  // without it.
+  // Multibots app from before it is closed: until then it runs no thread and
+  // writes nothing, and tells the GUIs why.
   let started = () => {};
   const ready = new Promise<void>((done) => (started = done));
   let methods: {
     [M in Method]?: (...args: never[]) => unknown;
   } = {};
-  // The latest Multibots app connects as `Multibots <version>`; the app
-  // from before the runtime never does. While an app holds the data folder,
-  // it is the one from before only if no such GUI has connected within
-  // `grace` of the runtime starting, or since.
+  // Any later Multibots app connects as `Multibots <version>`. While an app
+  // holds the data folder, it is the one from before only if no such GUI has
+  // connected within `grace` of the runtime starting, or since.
   const grace = 10_000;
   const since = Date.now();
   const appConnected = () =>
     [...clients].some((client) => client.name.startsWith("Multibots "));
-  let sealed = await appSealed(home);
-  let locked = await lockedByApp(home);
-  // Whether the app from before is open, and whether an app is open that
-  // may yet turn out to be the latest.
+  let waiting = await lockedByApp(home);
+  // Whether the app from before is open, rather than one that may yet turn out
+  // to be a later one.
   let open = false;
-  const unsure = () => locked && !appConnected() && !open;
-  let waiting = sealed.length > 0 || locked;
-  const heldNow = () => [...new Set(sealed.map(held))];
   let begin = () => {};
   const begun = new Promise<void>((done) => (begin = done));
   const waitingState = (): RuntimeState => ({
@@ -421,44 +348,30 @@ export const serve = async (again: string[]) => {
     chrome: { connected: false, setUp: false },
     imessage: "none",
     multiwork: { error: null, linked: null, linking: null, unlinking: false },
-    waiting: { appOpen: open, held: heldNow() },
+    waiting: { appOpen: open },
     analytics: false,
   });
-  // Files being handed over or moved aside, or waiting their turn to be:
-  // it starts only once they are done.
-  let changing = 0;
-  const reseal = async () => {
-    const was = JSON.stringify([sealed, open]);
-    sealed = await appSealed(home);
-    locked = await lockedByApp(home);
-    open = locked && !appConnected() && Date.now() - since >= grace;
+  const look = async () => {
+    const was = open;
+    const locked = (await lockedByApp(home)) && !appConnected();
+    open = locked && Date.now() - since >= grace;
     // Stopping, as to move to a newer release, it leaves starting to the next.
-    if (
-      waiting &&
-      admitting &&
-      !changing &&
-      !sealed.length &&
-      !(locked && !appConnected())
-    ) {
+    if (waiting && admitting && !locked) {
       waiting = false;
       begin();
     }
-    if (waiting && JSON.stringify([sealed, open]) !== was)
-      emit("state", waitingState());
+    if (waiting && open !== was) emit("state", waitingState());
   };
   // An app that is open closes of itself, or turns out to be the one from
   // before: looked for now and then.
-  const looking = waiting ? setInterval(() => void reseal(), 2_000) : null;
+  const looking = waiting ? setInterval(() => void look(), 2_000) : null;
   if (!waiting) begin();
   const whyWaiting = () =>
     open
-      ? "Multibots hasn't started: the Multibots app from before it is open and runs your bots itself. Quit it, or update it."
-      : sealed.length
-        ? `Multibots hasn't started: the Multibots app from before it still holds ${heldNow().join(", ")}. Open the latest Multibots once to hand it over, or go on without it.`
-        : "Multibots is starting. Try again in a moment.";
+      ? "Multibots hasn't started: an earlier Multibots app is open and runs your bot itself. Quit it."
+      : "Multibots is starting. Try again in a moment.";
   let stopping: Promise<void> | null = null;
-  // Waiting, there is only what GUIs asked to let end, such as a file being
-  // handed over.
+  // Waiting, there is only what GUIs asked to let end.
   let shutDown = async () => {
     if (!waiting) return;
     admitting = false;
@@ -472,63 +385,7 @@ export const serve = async (again: string[]) => {
 
   // Asked to move to a new release at once, as by a GUI that needs it.
   let askedToMove = false;
-  // Each change to what the app sealed finds what the one before it left:
-  // going on while a file was still being handed over would start without
-  // it, then write over it.
-  let turn: Promise<unknown> = Promise.resolve();
-  const inTurn = async <T>(act: () => Promise<T>) => {
-    changing += 1;
-    const done = turn.then(reseal).then(act);
-    turn = done.catch(() => {});
-    try {
-      return await done;
-    } finally {
-      changing -= 1;
-      await reseal();
-    }
-  };
-  const earlyMethods: Pick<
-    Runtime,
-    | "goOnWithout"
-    | "handOver"
-    | "quit"
-    | "registerRenderer"
-    | "sealedFiles"
-    | "update"
-  > = {
-    // Read anew, as after the user moved one out.
-    sealedFiles: () => reseal().then(() => sealed) as never,
-    // The app's bytes stay until the runtime's copy opens again; one the app
-    // couldn't open is kept beside it, where the runtime gets by without it.
-    handOver: (file, value, opened) =>
-      inTurn(async () => {
-        if (!sealed.includes(file))
-          throw new Error(`${file} isn't sealed by the Multibots app.`);
-        let note: string | null = null;
-        if (opened) await writeSealed(join(home, file), value, true);
-        else if (tolerated(file)) {
-          await rename(join(home, file), join(home, `${file}.unopened`));
-          note = withoutIt(file);
-          logError("seal", "A file the app sealed couldn't be opened.", {
-            file,
-          });
-        } else throw new Error(needed(file));
-        return note;
-      }) as never,
-    // What the app held stays beside each file, never overwritten.
-    goOnWithout: () =>
-      inTurn(async () => {
-        if (!waiting) return null;
-        if (open)
-          throw new Error(
-            "Quit the Multibots app from before first: it runs your bots itself.",
-          );
-        if (unsure())
-          throw new Error("Multibots is starting. Try again in a moment.");
-        for (const file of sealed)
-          await rename(join(home, file), await keptAside(join(home, file)));
-        return null;
-      }) as never,
+  const earlyMethods: Pick<Runtime, "quit" | "registerRenderer" | "update"> = {
     registerRenderer: (command) =>
       writeFile(join(home, "renderer.json"), JSON.stringify({ command })).then(
         () => null,
@@ -544,14 +401,7 @@ export const serve = async (again: string[]) => {
       return null;
     },
   };
-  // A change, to the windows: what only a feature answers went to those that
-  // know features, as another would read the bot and the list again for it.
-  const tellChange = (change: Change) => {
-    const feature = change.feature !== undefined || change.botId === sharedId;
-    for (const client of clients)
-      if (!client.limited && (!feature || client.can.has(featuresName)))
-        send(client.socket, { event: "change", value: change });
-  };
+  const tellChange = (change: Change) => emit("change", change);
 
   // Commands the runtime is answering, which it lets end before it stops.
   const answering = new Set<Promise<unknown>>();
@@ -589,13 +439,7 @@ export const serve = async (again: string[]) => {
       if (!run) throw new Error(`The runtime has no ${method}.`);
       asking = client;
       const result = (await run(...args)) ?? null;
-      send(client.socket, {
-        id,
-        result:
-          method === "state" && result
-            ? stateFor(client, result as RuntimeState)
-            : result,
-      });
+      send(client.socket, { id, result });
     } catch (error) {
       send(client.socket, {
         error: error instanceof Error ? error.message : String(error),
@@ -642,7 +486,7 @@ export const serve = async (again: string[]) => {
         send(socket, {
           hello: {
             challenge: ours,
-            minimum,
+            minimum: protocol,
             proof: proof(token, "runtime", theirs, ours),
             protocol,
             version: VERSION,
@@ -655,14 +499,13 @@ export const serve = async (again: string[]) => {
         return socket.destroy();
       client = {
         can: new Set(),
-        limited: !(hello.theirs >= minimum && hello.theirs <= protocol),
+        limited: hello.theirs !== protocol,
         name: hello.client,
-        protocol: hello.theirs,
         socket,
       };
       clients.add(client);
-      // The latest Multibots app, which may be what holds the data folder.
-      if (waiting) void reseal();
+      // A later app, which may be what holds the data folder.
+      if (waiting) void look();
     });
     socket.on("close", () => {
       if (client) clients.delete(client);
@@ -671,8 +514,8 @@ export const serve = async (again: string[]) => {
   if (!(await listen(server, path))) return null;
   if (process.platform === "win32") await writeToken();
 
-  // Moves to a newer release once nothing is under way, also while it waits
-  // to start, but never as it starts, which may be going on with a bot's run:
+  // Moves to a newer release once nothing is under way, also while it waits to
+  // start, but never as it starts, which may be going on with a thread's run:
   // stops, and `run`, which started this one, starts the release the command
   // leads to.
   let movable = () => waiting && (askedToMove || !answering.size);
@@ -682,12 +525,17 @@ export const serve = async (again: string[]) => {
   );
   await begun;
   if (looking) clearInterval(looking);
+  // What only the app from before the runtime opens stays beside each file.
+  for (const file of await appSealed(home)) {
+    await rename(join(home, file), await keptAside(join(home, file)));
+    logError("seal", "A file an earlier app sealed was set aside.", { file });
+  }
 
   const { id: hostId, first } = await computerId(home);
   await startAnalytics(home, hostId, first);
   const name = computerName();
   const user = userName();
-  const botsDir = join(home, "bots");
+  const threadsDir = join(home, "bots");
 
   const hostChanged = () => {
     void pushState();
@@ -708,18 +556,19 @@ export const serve = async (again: string[]) => {
     onChange: () => void pushState(),
     openUrl,
   });
-  // This computer's Chrome, which its bots use when this is a server.
+  // This computer's Chrome, which its threads use when this is a server.
   const browser = new Browser(
     home,
     extensionFolder(again),
     again,
     () => void pushState(),
   );
-  // A server's: its screen, the user's Messages on it, and its copies of the bots, which it runs once
-  // it has caught up with the other servers and serves.
+  // A server's: its screen, the user's Messages on it, and its copies of the
+  // threads, which it runs once it has caught up with the other servers and
+  // serves.
   let computer: Computer | null = null;
   let imessage: Imessage | null = null;
-  let bots: Bots | null = null;
+  let threads: Threads | null = null;
   let serving = false;
   const self = (): HostInfo => {
     const chatgptIn = chatgpt.state().signedIn;
@@ -743,7 +592,7 @@ export const serve = async (again: string[]) => {
       name,
       os: osName,
       protocol,
-      running: bots?.running() ?? 0,
+      running: threads?.running() ?? 0,
       screen: computer?.screen() ?? null,
       server: serving,
       cloudAddress: peers.cloudAddress(),
@@ -754,17 +603,16 @@ export const serve = async (again: string[]) => {
     };
   };
   // The servers online, this one first when it is one.
-  const servers = (): BotServer[] => [
-    ...(serving && bots
+  const servers = (): ThreadServer[] => [
+    ...(serving && threads
       ? [
           {
             can: canDo,
             cloud: false,
             id: hostId,
             name,
-            pins: true,
             ready: self().model !== null,
-            running: bots.running(),
+            running: threads.running(),
           },
         ]
       : []),
@@ -773,35 +621,35 @@ export const serve = async (again: string[]) => {
       cloud: server.cloud ?? false,
       id: server.id,
       name: server.name,
-      pins: knowsRunsOn(server),
       ready: server.model !== null,
       running: server.running,
     })),
   ];
-  // The webhooks of the bots this server writes.
+  // The webhooks of the threads this server writes.
   const webhooks = new Webhooks({
-    onRegistered: (routineId, saved) => void bots?.registered(routineId, saved),
+    onRegistered: (routineId, saved) =>
+      void threads?.registered(routineId, saved),
     onRequest: async (...request) => {
-      if (!bots) throw new Error("Not a server.");
-      await bots.webhookCalled(...request);
+      if (!threads) throw new Error("Not a server.");
+      await threads.webhookCalled(...request);
     },
   });
   const replica = new Replica({
     disk: localDisk,
-    dir: botsDir,
-    fetch: (server, botId, path) => peers.copy(server, botId, path),
+    dir: threadsDir,
+    fetch: (server, threadId, path) => peers.copy(server, threadId, path),
     hostId,
     manifest: (server) => peers.manifest(server),
     largest: (server) =>
       peers.servers().find(({ id }) => id === server)?.largest ?? largestFile,
     merge: (path, older, newer) =>
-      bots
-        ? bots.merge(path, older, newer)
+      threads
+        ? threads.merge(path, older, newer)
         : path === "messages.json"
           ? mergeConversations(older, newer)
           : null,
-    onApplied: async (botId, path) => {
-      await bots?.applied(botId, path);
+    onApplied: async (threadId, path) => {
+      await threads?.applied(threadId, path);
     },
     onBehind: (server, error) =>
       logError("replica", "Could not catch up with another server.", {
@@ -826,7 +674,7 @@ export const serve = async (again: string[]) => {
     return done;
   };
   const routeNow = router({
-    bots: () => (serving ? bots : null),
+    threads: () => (serving ? threads : null),
     computer: () => computer,
     hostId,
     imessage: () => imessage,
@@ -843,9 +691,9 @@ export const serve = async (again: string[]) => {
     const online = peers.servers().map(({ id }) => id);
     const fresh = online.filter((id) => !met.has(id));
     met = new Set(online);
-    if (!bots) return;
+    if (!threads) return;
     await Promise.all(fresh.map((id) => replica.meet(id)));
-    bots?.serversChanged();
+    threads?.serversChanged();
   };
 
   const peers = new Peers({
@@ -853,13 +701,14 @@ export const serve = async (again: string[]) => {
       handle: (command, handedOn) => route(command, handedOn),
       // Only a server that serves takes copies, and says what it has: one
       // turning server mode off does neither, so another doing so at once
-      // cannot hand it the bots.
+      // cannot hand it the threads.
       replica: {
         apply: async (copy) => {
           if (!serving) throw new Error("Not a server.");
           await replica.apply(copy);
         },
-        copy: (botId, path, largest) => replica.copy(botId, path, largest),
+        copy: (threadId, path, largest) =>
+          replica.copy(threadId, path, largest),
         manifest: () => {
           if (!serving) throw new Error("Not a server.");
           return replica.manifest();
@@ -869,7 +718,8 @@ export const serve = async (again: string[]) => {
     cloudFile: join(home, "cloud.json"),
     file: join(home, "pairing.json"),
     onChange: (change, from, status) => {
-      if (status && change.botId) bots?.hear(from, change.botId, status);
+      if (status && change.threadId)
+        threads?.hear(from, change.threadId, status);
       tellChange(change);
     },
     onHosts: () => {
@@ -878,13 +728,13 @@ export const serve = async (again: string[]) => {
     },
     port: Number(process.env.MULTIBOTS_PORT) || defaultPort,
     self,
-    statuses: () => (serving && bots ? bots.statuses() : []),
+    statuses: () => (serving && threads ? threads.statuses() : []),
   });
 
-  // A bot's whiteboard as the bot sees it, a PNG in base64, drawn by the
-  // GUI installed last that can (`registerRenderer`), so the bot sees it
-  // with no window open. With none, the bot is told why it has the board's
-  // elements alone.
+  // A thread's whiteboard as the bot sees it, a PNG in base64, drawn by the GUI
+  // installed last that can (`registerRenderer`), so the bot sees it with no
+  // window open. With none, the bot is told why it has the board's elements
+  // alone.
   const renderBoard = async (
     elements: readonly BoardElement[],
     files: readonly BoardFile[],
@@ -898,14 +748,11 @@ export const serve = async (again: string[]) => {
       throw new Error(
         "There's no image of the board: no Multibots app is installed on this computer to draw it.",
       );
-    const env = { ...process.env };
-    delete env.ELECTRON_RUN_AS_NODE;
     return new Promise<string>((done, fail) => {
       const child = execFile(
         command[0]!,
         command.slice(1),
         {
-          env,
           maxBuffer: 256 * 1024 * 1024,
           signal,
           timeout: 60_000,
@@ -924,8 +771,8 @@ export const serve = async (again: string[]) => {
     });
   };
 
-  // Becomes a server: takes every bot the servers online have, then runs
-  // what it writes. The first server makes a bot to start with, pinned.
+  // Becomes a server: takes every thread the servers online have, then runs
+  // what it writes. The first server makes the bot and its main thread.
   const startServer = async (resumed = false) => {
     computer = new Computer(
       home,
@@ -947,10 +794,10 @@ export const serve = async (again: string[]) => {
       }),
     );
     await replica.load();
-    const made = new Bots({
+    const made = new Threads({
       disk: localDisk,
       largest: largestFile,
-      models: (botId, signal) => {
+      models: (threadId, signal) => {
         const chatgptIn = chatgpt.state().signedIn;
         const grokIn = grok.state().signedIn;
         const active = own
@@ -973,9 +820,9 @@ export const serve = async (again: string[]) => {
           ];
         return active.map((entry) =>
           entry === "chatgpt"
-            ? { model: () => chatgpt.model(botId, signal), name: "ChatGPT" }
+            ? { model: () => chatgpt.model(threadId, signal), name: "ChatGPT" }
             : entry === "grok"
-              ? { model: () => grok.model(botId, signal), name: "Grok" }
+              ? { model: () => grok.model(threadId, signal), name: "Grok" }
               : {
                   model: () => own.chatModel(entry, signal),
                   name: entry.model,
@@ -993,20 +840,20 @@ export const serve = async (again: string[]) => {
       chatgpt,
       computer,
       imessage,
-      dir: botsDir,
+      dir: threadsDir,
       hostId,
       hostName: name,
-      onChange: (botId, extra) => {
+      onChange: (threadId, extra) => {
         tellChange({
-          botId,
+          threadId,
           ...(extra?.whiteboard && { whiteboard: true }),
           ...(extra?.feature && { feature: extra.feature }),
         });
-        peers.changed(botId, extra);
+        peers.changed(threadId, extra);
         multiwork.changed();
       },
-      onError: (botId, error) =>
-        logError("bots", "Changing a bot failed.", { botId, error }),
+      onError: (threadId, error) =>
+        logError("threads", "Changing a thread failed.", { threadId, error }),
       analytics: { capture, captureError },
       onRunning: hostChanged,
       own,
@@ -1023,7 +870,7 @@ export const serve = async (again: string[]) => {
       ask: (command) => route(command),
       window: (name) => [...clients].some(({ can }) => can.has(name)),
     });
-    bots = made;
+    threads = made;
     await made.load();
     met = new Set(peers.servers().map(({ id }) => id));
     // Each server online takes what this one wrote while they were apart
@@ -1032,10 +879,10 @@ export const serve = async (again: string[]) => {
     serving = true;
     made.start();
     multiwork.serve({
-      hook: (botId) => made.hook(botId),
+      hook: (threadId) => made.hook(threadId),
       roster: (account) => made.roster(account),
-      wake: (botId, wakeId, account, text) =>
-        made.wakeFromMultiwork(botId, wakeId, account, text),
+      wake: (threadId, wakeId, account, text) =>
+        made.wakeFromMultiwork(threadId, wakeId, account, text),
     });
     hostChanged();
     // Released versions kept webhooks for the whole computer.
@@ -1050,36 +897,28 @@ export const serve = async (again: string[]) => {
     await computer.start();
     await texting;
     // Not when it serves again after turning server mode off was refused.
-    if (!resumed && !replica.ids().length) {
-      const first = (await made.handle({
-        hue: 145,
-        instructions: "",
-        name: "Multibot",
-        type: "bot.create",
-      })) as Bot;
-      await made.handle({ botId: first.id, pinned: true, type: "bot.update" });
-    }
+    if (!resumed) await made.welcome();
   };
 
   // Files too large to go to another server, which turning server mode off
   // would lose: the user moves them out first.
   const tooLarge = (files: string[], limit = largestFile) =>
     new Error(
-      `Move these files out of your bots' folders first. They're over ${limit / (1024 * 1024)} MiB, so they stay on this computer: ${files.join(", ")}`,
+      `Move these files out of your threads' folders first. They're over ${limit / (1024 * 1024)} MiB, so they stay on this computer: ${files.join(", ")}`,
     );
 
-  // Stops being a server: its runs end first, what they were reading saved
-  // for the next server, then another that still serves takes every bot,
-  // and only then are its copies let go. With none to take them, or with
-  // files only it has, it serves again.
+  // Stops being a server: its runs end first, what they were reading saved for
+  // the next server, then another that still serves takes every thread, and
+  // only then are its copies let go. With none to take them, or with files only
+  // it has, it serves again.
   const stopServer = async () => {
     const large = await replica.large();
     if (large.length) throw tooLarge(large);
-    // Takes no more commands, then lets those taken, and the runs, end,
-    // with what they write here: their copies go with the bots below,
-    // rather than keep the servers sending here what it no longer takes.
-    const stopping = bots;
-    bots = null;
+    // Takes no more commands, then lets those taken, and the runs, end, with
+    // what they write here: their copies go with the threads below, rather than
+    // keep the servers sending here what it no longer takes.
+    const stopping = threads;
+    threads = null;
     multiwork.serve(null);
     replica.holdCopies();
     try {
@@ -1093,28 +932,28 @@ export const serve = async (again: string[]) => {
     imessage?.close();
     imessage = null;
     hostChanged();
-    // What the bots' shells left running wrote since the last scan goes
-    // too: handed, then looked for again, until a look finds nothing new,
-    // a few times at most. A bot whose files can't be read keeps them here.
+    // What the threads' shells left running wrote since the last scan goes too:
+    // handed, then looked for again, until a look finds nothing new, a few
+    // times at most. A thread whose files can't be read keeps them here.
     let unread: unknown = null;
     const scanAll = async () => {
       let changed = 0;
-      for (const botId of [...replica.ids(), sharedId])
-        changed += await replica.scan(botId).catch((error: unknown) => {
+      for (const threadId of [...replica.ids(), sharedId])
+        changed += await replica.scan(threadId).catch((error: unknown) => {
           unread ??= error;
           return 0;
         });
       return changed;
     };
     await scanAll();
-    // With no bots, and nothing in the folder they share, only what marks
-    // bots deleted is left, handed like them to a server online when there is
-    // one, which hands it on to the rest as they meet, so none brings a bot
-    // back.
+    // With no threads, and nothing in the folder they share, only what marks
+    // threads deleted is left, handed like them to a server online when there
+    // is one, which hands it on to the rest as they meet, so none brings a
+    // thread back.
     const empty = !replica.folders().length;
     let kept = empty;
     let settled = empty && !peers.servers().length;
-    // Bots go to a server online that takes them all, with every file.
+    // Threads go to a server online that takes them all, with every file.
     let over: Error | null = null;
     for (let pass = 0; pass < 3 && unread === null && !settled; pass += 1) {
       let handed = false;
@@ -1139,18 +978,18 @@ export const serve = async (again: string[]) => {
       await startServer(true);
       throw unread !== null
         ? new Error(
-            `Your bots' files couldn't all be read, so this computer keeps them: ${unread instanceof Error ? unread.message : String(unread)}`,
+            `Your threads' files couldn't all be read, so this computer keeps them: ${unread instanceof Error ? unread.message : String(unread)}`,
           )
         : !kept
           ? (over ??
             new Error(
-              "Turn on server mode on another of your computers first, so it keeps your bots.",
+              "Turn on server mode on another of your computers first, so it keeps your threads.",
             ))
           : !settled
             ? new Error(
                 empty
-                  ? "None of your other computers took which bots you deleted. Try again once one can be reached."
-                  : "Your bots' files kept changing as they were handed over. Try again once what their shells started has stopped.",
+                  ? "None of your other computers took which threads you deleted. Try again once one can be reached."
+                  : "Your threads' files kept changing as they were handed over. Try again once what their shells started has stopped.",
               )
             : tooLarge(left);
     }
@@ -1163,7 +1002,7 @@ export const serve = async (again: string[]) => {
     else await stopServer();
     await writeFile(serverFile(home), JSON.stringify({ server: on }));
     hostChanged();
-    emit("change", { botId: null } satisfies Change);
+    emit("change", { threadId: null } satisfies Change);
   };
 
   const state = (): RuntimeState => ({
@@ -1208,21 +1047,21 @@ export const serve = async (again: string[]) => {
   if (await readServerMode(home)) await startServer();
   multiwork.start();
 
-  // Where a bot's folder, or a file in it, is on this computer: the folder
-  // always, made when missing, and a file only on a server, which has it, of
-  // a bot that isn't a feature's own.
-  const localPath = async (botId: string, file: string | null) => {
-    const folder = resolve(botsDir, botId, "files");
-    if (dirname(dirname(folder)) !== resolve(botsDir))
-      throw new Error("That isn't one of your bots.");
+  // Where a thread's folder, or a file in it, is on this computer: the folder
+  // always, made when missing, and a file only on a server, which has it, of a
+  // thread that isn't a feature's own.
+  const localPath = async (threadId: string, file: string | null) => {
+    const folder = resolve(threadsDir, threadId, "files");
+    if (dirname(dirname(folder)) !== resolve(threadsDir))
+      throw new Error("That isn't one of your threads.");
     if (file === null) {
       await mkdir(folder, { recursive: true });
       return folder;
     }
-    if (!bots || bots.elsewhere(botId)) return null;
+    if (!threads || threads.elsewhere(threadId)) return null;
     const found = resolve(folder, file);
     if (!found.startsWith(folder + sep))
-      throw new Error("That file is outside the bot's folder.");
+      throw new Error("That file is outside the thread's folder.");
     return found;
   };
 
@@ -1255,29 +1094,8 @@ export const serve = async (again: string[]) => {
     cancelConnectModel: (attempt) => own.cancelConnect(attempt) as never,
     disconnectModel: (id) =>
       tracked("disconnect-model", () => own.disconnect(id)) as never,
-    orderModels: (list, order) => {
-      const legacy = (asking?.protocol ?? protocol) < 7;
-      let next = order;
-      if (list === "bots" && legacy && !order.includes("grok")) {
-        const live = own
-          .bots()
-          .map((entry) => (typeof entry === "string" ? entry : entry.id));
-        const at = live.indexOf("grok");
-        if (at >= 0) {
-          const liveSet = new Set(live);
-          const seen = new Set<string>();
-          next = order.filter((id) => {
-            if (!liveSet.has(id) || seen.has(id)) return false;
-            seen.add(id);
-            return true;
-          });
-          for (const id of live)
-            if (id !== "grok" && !seen.has(id)) next.push(id);
-          next.splice(Math.min(at, next.length), 0, "grok");
-        }
-      }
-      return tracked("order-models", () => own.order(list, next)) as never;
-    },
+    orderModels: (list, order) =>
+      tracked("order-models", () => own.order(list, order)) as never,
     setComposioKey: (key) =>
       tracked("composio-key", () => plugins.setKey(key)) as never,
     plugins: (query) => plugins.plugins(query) as never,
@@ -1316,16 +1134,16 @@ export const serve = async (again: string[]) => {
       captureError(scope, msg, error);
       return null;
     },
-    localPath: (botId, file) => localPath(botId, file) as never,
+    localPath: (threadId, file) => localPath(threadId, file) as never,
   };
   methods = all;
 
-  // Takes no more commands, lets those taken end with their writes, then
-  // stops every bot's run, with what its shell started, the webhooks, the
-  // desktop and then the peers: peering stays open until the runs have
-  // saved, and sent on, their steps, for up to ten seconds; then what
-  // still waits on another server stops, so what is queued behind it is
-  // written here, for up to ten seconds more.
+  // Takes no more commands, lets those taken end with their writes, then stops
+  // every thread's run, with what its shell started, the webhooks, the desktop
+  // and then the peers: peering stays open until the runs have saved, and sent
+  // on, their steps, for up to ten seconds; then what still waits on another
+  // server stops, so what is queued behind it is written here, for up to ten
+  // seconds more.
   const drained = async () => {
     while (answering.size || routing.size)
       await Promise.allSettled([...answering, ...routing]);
@@ -1338,7 +1156,7 @@ export const serve = async (again: string[]) => {
     await Promise.race([drained(), delay(30_000)]);
     for (const client of clients) client.socket.destroy();
     multiwork.close();
-    const settled = bots?.close();
+    const settled = threads?.close();
     computer?.close();
     imessage?.close();
     void browser.close();
@@ -1351,7 +1169,10 @@ export const serve = async (again: string[]) => {
   process.on("SIGINT", () => void stop(0));
   movable = () =>
     askedToMove ||
-    (admitting && !answering.size && !routing.size && (bots?.idle() ?? true));
+    (admitting &&
+      !answering.size &&
+      !routing.size &&
+      (threads?.idle() ?? true));
   started();
   // GUIs told it was waiting learn it has started.
   void pushState();

@@ -17,7 +17,7 @@ import { magic, openWith, sealWith } from "./sealed";
 
 // A file that is JSON, of any value, is unsealed; any other that isn't sealed
 // as ./sealed.ts does was sealed by the Multibots app before the runtime, with
-// Electron's safeStorage, which only that app opens (`handedOver`).
+// Electron's safeStorage, which only that app opens (`appSealed`).
 
 // A program's output, or why it failed: its exit code, what it said, and
 // whether it is missing.
@@ -266,17 +266,14 @@ const plain = (saved: Buffer): { value: unknown } | undefined => {
 
 // Whether a file's bytes were sealed by the Multibots app before the
 // runtime: neither JSON nor sealed here.
-export const sealedByApp = (saved: Buffer) =>
-  !keySealedBytes(saved) && !plain(saved);
+const sealedByApp = (saved: Buffer) => !keySealedBytes(saved) && !plain(saved);
 
 // What a sealed file holds, from its bytes.
 export const unseal = async <T>(saved: Buffer) => {
   if (!keySealedBytes(saved)) {
     const json = plain(saved);
     if (json) return json.value as T;
-    throw new Error(
-      "This was sealed by the Multibots app. Open Multibots to hand it over.",
-    );
+    throw new Error("This was sealed by an earlier Multibots app.");
   }
   const key = await sealingKey();
   if (!key) throw new Error("This computer's keychain is gone.");
@@ -299,20 +296,12 @@ const inTurn = (file: string, make: () => Promise<unknown>) => {
 };
 
 // Written whole or not at all, so one cut short when the runtime is killed
-// leaves the one before. With `check`, the copy is opened again and must
-// hold the value before it replaces what was there.
-export const writeSealed = (file: string, value: unknown, check = false) => {
+// leaves the one before.
+export const writeSealed = (file: string, value: unknown) => {
   const text = JSON.stringify(value);
   return inTurn(file, async () => {
     const sealed = await seal(file, text);
     await writeFile(`${file}.tmp`, sealed, { mode: 0o600 });
-    if (
-      check &&
-      JSON.stringify(await unseal(await readFile(`${file}.tmp`))) !== text
-    ) {
-      await rm(`${file}.tmp`, { force: true });
-      throw new Error(`${file} didn't read back as it was sealed.`);
-    }
     await rename(`${file}.tmp`, file);
   });
 };
@@ -325,12 +314,12 @@ export const removeSealed = (file: string) =>
     await rm(file, { force: true });
   });
 
-// The files of a data folder that may be sealed: the computer's own, and
-// each bot's, those features keep among them.
-export const sealedFiles = async (home: string) => {
+// The files of a data folder that may be sealed: the computer's own, and each
+// thread's, those features keep among them.
+const sealedFiles = async (home: string) => {
   const names = (folder: string) =>
     readdir(join(home, folder)).catch(() => [] as string[]);
-  const bots = await Promise.all(
+  const threads = await Promise.all(
     (await names("bots")).map(async (id) =>
       (await names(`bots/${id}`))
         .filter((file) => file.endsWith(".sealed"))
@@ -345,7 +334,7 @@ export const sealedFiles = async (home: string) => {
     "pairing.json",
     "plugins.json",
     "webhooks.json",
-    ...bots.flat(),
+    ...threads.flat(),
   ];
 };
 

@@ -5,17 +5,20 @@ import { test } from "node:test";
 
 import type { Message } from "@wrkrsh/multibots-runtime";
 import type { SearchCommands } from "../../shared/features/search";
-import { bot, folder, server, started, type Server } from "../rig";
+import { thread, folder, server, started, type Server } from "../rig";
 import { recentMessages, search } from "./search";
 
 const ask = <K extends keyof SearchCommands>(
-  { bots }: Server,
+  { threads }: Server,
   name: K,
   input: SearchCommands[K]["input"],
 ) =>
-  bots.handle({ feature: "search", input, name, type: "feature" }) as Promise<
-    SearchCommands[K]["result"]
-  >;
+  threads.handle({
+    feature: "search",
+    input,
+    name,
+    type: "feature",
+  }) as Promise<SearchCommands[K]["result"]>;
 
 const said = (id: string, at: number, text: string): Message => ({
   at,
@@ -27,12 +30,12 @@ const said = (id: string, at: number, text: string): Message => ({
 test("a search finds what any bot's chat has, then the older on request", async () => {
   const dir = await folder();
   const first = await started(server({ dir, features: [search] }));
-  const { id: ada } = await first.bots.handle(bot("Ada"));
-  const { id: bob } = await first.bots.handle(bot("Bob"));
-  await first.bots.close();
-  const write = (botId: string, messages: Message[]) =>
+  const { id: ada } = await first.threads.handle(thread("Ada"));
+  const { id: bob } = await first.threads.handle(thread("Bob"));
+  await first.threads.close();
+  const write = (threadId: string, messages: Message[]) =>
     writeFile(
-      join(dir, botId, "messages.json"),
+      join(dir, threadId, "messages.json"),
       JSON.stringify({ deleted: [], messages, recap: null }),
     );
   await write(ada, [
@@ -65,8 +68,8 @@ test("a search finds what any bot's chat has, then the older on request", async 
     // is a link's and not the message's words.
     const found = await ask(one, "find", { query: "resume CAFE" });
     assert.deepEqual(
-      found.messages.map(({ botId, messageId, text }) => [
-        botId,
+      found.messages.map(({ threadId, messageId, text }) => [
+        threadId,
         messageId,
         text,
       ]),
@@ -82,7 +85,7 @@ test("a search finds what any bot's chat has, then the older on request", async 
       [["link", "the menu", "https://example.com/cafe?day=fri"]],
     );
     assert.deepEqual(
-      cafe.files.map(({ botId, path }) => [botId, path]),
+      cafe.files.map(({ threadId, path }) => [threadId, path]),
       [[bob, "sent/Cafe bill.pdf"]],
     );
 
@@ -104,12 +107,12 @@ test("a search finds what any bot's chat has, then the older on request", async 
       reached: recent.reached,
     });
     assert.deepEqual(
-      older.messages.map(({ botId, messageId }) => [botId, messageId]),
+      older.messages.map(({ threadId, messageId }) => [threadId, messageId]),
       [[ada, "old"]],
     );
     assert.equal(older.reached.messages, null);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -117,8 +120,8 @@ test("a search finds what any bot's chat has, then the older on request", async 
 test("a search ends where one computer's clock was ahead of the others'", async () => {
   const dir = await folder();
   const first = await started(server({ dir, features: [search] }));
-  const { id: ada } = await first.bots.handle(bot("Ada"));
-  await first.bots.close();
+  const { id: ada } = await first.threads.handle(thread("Ada"));
+  await first.threads.close();
   await writeFile(
     join(dir, ada, "messages.json"),
     JSON.stringify({
@@ -135,70 +138,49 @@ test("a search ends where one computer's clock was ahead of the others'", async 
       "then",
     ]);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
 
-test("a search finds a routine by any of what starts it, and what one bot sent another once", async () => {
+test("a search finds a routine by any of what starts it", async () => {
   const dir = await folder();
   const first = await started(server({ dir, features: [search] }));
-  const { id: ada } = await first.bots.handle(bot("Ada"));
-  const { id: bob } = await first.bots.handle(bot("Bob"));
-  await first.bots.close();
-  const sent = { at: 1, text: "The invoices are paid" };
-  const write = (botId: string, file: string, value: unknown) =>
-    writeFile(join(dir, botId, file), JSON.stringify(value));
-  const chat = (message: Partial<Message>) => ({
-    deleted: [],
-    messages: [{ ...sent, ...message }],
-    recap: null,
-  });
-  await write(
-    ada,
-    "messages.json",
-    chat({ id: "sent", role: "bot", to: { botId: bob, name: "Bob" } }),
+  const { id: ada } = await first.threads.handle(thread("Ada"));
+  await first.threads.close();
+  await writeFile(
+    join(dir, ada, "routines.json"),
+    JSON.stringify([
+      {
+        enabled: true,
+        id: "books",
+        instructions: "File it.",
+        nextRunAt: null,
+        schedule: { kind: "webhook" },
+        title: "Keep the books",
+        triggers: [
+          { kind: "webhook" },
+          {
+            kind: "event",
+            on: "mail",
+            only: "someone is late to pay",
+            spec: null,
+            words: "Mail from the accountant",
+          },
+        ],
+      },
+    ]),
   );
-  await write(
-    bob,
-    "messages.json",
-    chat({ from: { botId: ada, name: "Ada" }, id: "got", role: "user" }),
-  );
-  await write(ada, "routines.json", [
-    {
-      enabled: true,
-      id: "books",
-      instructions: "File it.",
-      nextRunAt: null,
-      schedule: { kind: "webhook" },
-      title: "Keep the books",
-      triggers: [
-        { kind: "webhook" },
-        {
-          kind: "event",
-          on: "mail",
-          only: "someone is late to pay",
-          spec: null,
-          words: "Mail from the accountant",
-        },
-      ],
-    },
-  ]);
   const one = await started(server({ dir, features: [search] }));
   try {
-    const { messages } = await ask(one, "find", { query: "invoices" });
-    assert.deepEqual(
-      messages.map(({ botId, from, messageId }) => [botId, from, messageId]),
-      [[bob, "Ada", "got"]],
-    );
     for (const query of ["books", "accountant", "late to pay"])
       assert.deepEqual(
         (await ask(one, "find", { query })).routines,
-        [{ botId: ada, id: "books", title: "Keep the books" }],
+        [{ threadId: ada, id: "books", title: "Keep the books" }],
         query,
       );
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

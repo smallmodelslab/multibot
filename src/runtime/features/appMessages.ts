@@ -2,10 +2,9 @@ import type { ToolSet } from "ai";
 
 import type { FeatureHost, Outgoing, Run, Sender, Sent } from "../features";
 
-// The messages a bot sends through the user's apps, by Composio's tools:
-// which calls send one, what the user is shown of it, and the call it is
-// once they send it. The connectors' go the same way
-// (../connectors/messages.ts).
+// The messages a thread sends through the user's apps, by Composio's tools:
+// which calls send one, what the user is shown of it, and the call it is once
+// they send it. The connectors' go the same way (../connectors/messages.ts).
 
 type Args = Record<string, unknown>;
 

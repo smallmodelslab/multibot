@@ -22,15 +22,14 @@ import {
 } from "../shared/browser";
 import type { ChromeState } from "@wrkrsh/multibots-runtime";
 
-// The user's Chrome, for bots to use tabs of their own in, through the
+// The user's Chrome, for threads to use tabs of their own in, through the
 // Multibots extension. Setting it up copies the extension to a folder of
 // Multibots', for the user to load in Chrome once, and registers a native
 // messaging host that only that extension may start: the runtime itself
-// (host.ts). The host reaches the runtime over a private socket,
-// with a token both read from a file only the user can; nothing listens on
-// a port a web page could find. A setup made before is refreshed at each
-// launch, so updates reach the extension, which reloads when its protocol
-// is not Multibots'.
+// (host.ts). The host reaches the runtime over a private socket, with a token
+// both read from a file only the user can; nothing listens on a port a web page
+// could find. A setup made before is refreshed at each launch, so updates reach
+// the extension, which reloads when its protocol is not Multibots'.
 
 // Where Chrome looks for the user's own native messaging hosts.
 export const chromeHosts = join(

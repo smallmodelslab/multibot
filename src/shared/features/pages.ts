@@ -1,4 +1,4 @@
-// What a bot's pages are to a window: reports, dashboards and trackers it
+// What a thread's pages are to a window: reports, dashboards and trackers it
 // made, which stay in its library and which it keeps editing in place.
 
 export type PageInfo = {

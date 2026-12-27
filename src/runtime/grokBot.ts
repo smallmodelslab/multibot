@@ -85,8 +85,8 @@ export const localGrokBots = async (appData: string): Promise<GrokRecipe[]> => {
   return recipes;
 };
 
-// A bot made from a recipe: its name and instructions, and what it sets up
-// itself on its first run, null when nothing: its routines, whose schedules
+// A thread made from a recipe: its name and instructions, and what the bot sets
+// up in it on its first run, null when nothing: its routines, whose schedules
 // Grok Bot says in words, and its apps. What it remembers and its skills are the memory
 // and skills features' to take (./features/memory.ts, ./features/skills.ts).
 export const fromRecipe = ({
@@ -108,10 +108,10 @@ export const fromRecipe = ({
   ].filter(Boolean);
   return {
     instructions: profile.description,
-    name: profile.name,
+    title: profile.name,
     setup: setup.length
       ? [
-          "The user brought you over from Grok Bot.",
+          "The user brought this thread over from Grok Bot, where it was a bot of its own.",
           ...setup,
           "Tell the user briefly what you set up.",
         ].join("\n\n")

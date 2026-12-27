@@ -1,17 +1,11 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
 import { appearanceOf, defaultAccessories } from "./appearance";
 import { cycleMs, motions, samplePose } from "./motion";
 import { renderAvatar } from "./artwork";
 import { encodeAvatarGif } from "./gif";
 import { createAvatarController } from "./controller";
-import { Bots } from "../../runtime/bots";
-import { localDisk } from "../../runtime/disk";
-import { largestFile, Replica } from "../../runtime/replica";
 
 describe("squircle engine", () => {
   test("all motions loop without a pose jump, including looking and blinking", () => {
@@ -108,100 +102,3 @@ describe("squircle engine", () => {
   });
 });
 
-test("a bot's chosen color and accessories survive saving and restarting", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "multibots-avatar-test-"));
-  const make = async () => {
-    const replica = new Replica({
-      dir,
-      disk: localDisk,
-      largest: () => largestFile,
-      fetch: async () => null,
-      hostId: "test-host",
-      manifest: async () => ({}),
-      merge: () => null,
-      onApplied: async () => {},
-      onBehind: () => {},
-      send: async () => {},
-      servers: () => [],
-    });
-    await replica.load();
-    const made = new Bots({
-      dir,
-      disk: localDisk,
-      largest: largestFile,
-      models: () => [],
-      reach: "",
-      shell: {} as never,
-      system: "test",
-      timeZone: () => "UTC",
-      asUser: () => null,
-      timers: false,
-      hostId: "test-host",
-      hostName: "Test host",
-      browser: {} as never,
-      chatgpt: {} as never,
-      computer: {} as never,
-      imessage: {} as never,
-      own: {} as never,
-      plugins: {} as never,
-      replica,
-      awaited: () => null,
-      servers: () => [
-        {
-          can: [],
-          cloud: false,
-          id: "test-host",
-          name: "test",
-          pins: true,
-          ready: true,
-          running: 0,
-        },
-      ],
-      webhooks: { listen: () => {} } as never,
-      multiwork: {} as never,
-      ask: async () => null,
-      onChange: () => {},
-      onError: () => {},
-      analytics: { capture: () => {}, captureError: () => {} },
-      onRunning: () => {},
-      relay: () => Promise.reject(new Error("no relay")),
-      renderBoard: async () => "",
-    });
-    await made.load();
-    return made;
-  };
-  let bots = await make();
-  try {
-    const created = await bots.handle({
-      type: "bot.create",
-      name: "Test bot",
-      hue: 215,
-      instructions: "",
-    });
-    if (!created || typeof created !== "object" || !("id" in created))
-      throw new Error("Expected bot.create to return a bot.");
-    await bots.handle({
-      type: "bot.update",
-      botId: created.id,
-      hue: 330,
-      accessories: { hat: "party", glasses: "round" },
-    });
-    await assert.rejects(
-      bots.handle({ type: "bot.update", botId: created.id, hue: NaN }),
-      /Bot hue/,
-    );
-    bots.close();
-    bots = await make();
-    const detail = await bots.handle({ type: "bot.get", botId: created.id });
-    if (!detail || typeof detail !== "object" || !("bot" in detail))
-      throw new Error("Expected bot.get to return bot details.");
-    assert.equal(detail.bot.hue, 330);
-    assert.deepEqual(detail.bot.accessories, {
-      hat: "party",
-      glasses: "round",
-    });
-  } finally {
-    bots.close();
-    await rm(dir, { recursive: true, force: true });
-  }
-});

@@ -1,17 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 
 import { isSender, type Sender } from "@wrkrsh/webhooks";
 import type { BoardElement } from "@wrkrsh/whiteboard/scene";
-import {
-  featuresName,
-  type Bot,
-  type BotDetail,
-  type Command,
-} from "@wrkrsh/multibots-runtime";
-import { Bots } from "../../src/runtime/bots";
+import type { Command, Thread, ThreadDetail } from "@wrkrsh/multibots-runtime";
+import { Threads } from "../../src/runtime/threads";
 import { checkKey, claudeModel } from "../../src/runtime/claude";
 import type { Feature } from "../../src/runtime/features";
 import { triggers } from "../../src/runtime/features/triggers";
@@ -21,7 +15,7 @@ import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
   invitationLink,
   teamAddress,
-  teamBotId,
+  teamThreadId,
   type ChatCommand,
   type NewTeam,
   type TeamAsks,
@@ -53,9 +47,8 @@ import { endSandbox, ownSandboxes, sandboxShell } from "./shell";
 //
 // Each person has a chat with it of their own, which nobody else in it sees,
 // its owner included. To the runtime's own code, which runs them as it does
-// Multibots Cloud's (./cloud.ts), each chat is a bot: a conversation,
-// routines, a whiteboard and a folder of its own, under the one profile its
-// owner gives them all. What someone asks names no chat: it is always
+// Multibots Cloud's (./cloud.ts), each chat is a thread of the one bot its owner
+// made: a conversation, routines, a whiteboard and a folder of its own. What someone asks names no chat: it is always
 // answered from their own. A chat's shell is a Linux machine of that chat's
 // alone, so a command one person has it run finds nothing of another's, and
 // no conversation is ever on it.
@@ -160,19 +153,19 @@ const nothing = z.null();
 
 const id = z.string().max(200);
 const chatCommand = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("bot.get") }),
+  z.strictObject({ type: z.literal("thread.get") }),
   z.strictObject({
     forwarded: z
       .strictObject({ author: z.string(), text: z.string() })
       .optional(),
     replyTo: id.optional(),
     text: z.string(),
-    type: z.literal("bot.send"),
+    type: z.literal("thread.send"),
     uploads: z.array(
       z.strictObject({ data: z.string(), name: z.string(), type: z.string() }),
     ),
   }),
-  z.strictObject({ type: z.literal("bot.stop") }),
+  z.strictObject({ type: z.literal("thread.stop") }),
   z.strictObject({
     cardId: id,
     choice: z.string(),
@@ -230,7 +223,7 @@ const chatCommand = z.discriminatedUnion("type", [
   }),
 ]) satisfies z.ZodType<ChatCommand>;
 
-// Routines as every bot has them, but that a chat's count and are limited by
+// Routines as every thread has them, but that a chat's count and are limited by
 // themselves.
 const routines: Feature = {
   ...triggers,
@@ -241,7 +234,7 @@ const routines: Feature = {
         ...run.host,
         routines: {
           ...run.host.routines,
-          all: () => [[run.botId, run.host.routines.of(run.botId)]],
+          all: () => [[run.threadId, run.host.routines.of(run.threadId)]],
         },
       },
     }),
@@ -284,20 +277,18 @@ export class Team extends DurableObject<Env> {
     );
   }
 
-  // Runs the chats from what is stored, first finishing what a stop in the
-  // middle left undone: a change to the bot not in every chat yet, and the
-  // chat of someone who is gone.
+  // Runs the chats from what is stored, first letting go of the chat of someone
+  // who is gone, which a stop in the middle left.
   private async open() {
     const server = this.serve();
     this.server = server;
-    const { bots, replica } = server;
+    const { threads, replica } = server;
     await replica.load();
-    await bots.load();
-    for (const botId of replica.ids())
-      if (!this.personOf(botId))
-        await bots.handle({ botId, type: "bot.delete" });
-    for (const chat of this.chats()) await this.dress(chat);
-    bots.start();
+    await threads.load();
+    for (const threadId of replica.ids())
+      if (!this.personOf(threadId))
+        await threads.handle({ threadId, type: "thread.delete" });
+    threads.start();
     if ((await this.leftSandboxes()).length) this.endAgainAt = Date.now();
     this.later();
   }
@@ -306,24 +297,13 @@ export class Team extends DurableObject<Env> {
     return this.kept?.people.find((person) => person.chat === chat);
   }
 
-  private chats() {
-    return this.server!.bots.list();
-  }
-
-  // Gives a chat the profile its owner gave the bot.
-  private async dress({ accessories, hue, id, instructions, name }: Bot) {
-    const { bot } = this.kept!;
-    if (!isDeepStrictEqual({ accessories, hue, instructions, name }, bot))
-      await this.server!.route({ ...bot, botId: id, type: "bot.update" });
-  }
-
   private serve() {
     const { id, timeZone } = this.kept!;
     const disk = storedDisk(this.ctx.storage, this.sealing());
     const failed = (what: string, error: unknown) =>
       console.error(what, messageOf(error));
     const none = () => Promise.reject(new Error("There is no other server."));
-    // Only what is named here: a feature that shows a bot the user's others
+    // Only what is named here: a feature that shows a thread the user's others
     // would show one person's chat to another.
     const features = [
       lessons({
@@ -347,9 +327,10 @@ export class Team extends DurableObject<Env> {
       send: none,
       servers: () => [],
     });
-    const bots: Bots = new Bots({
+    const threads: Threads = new Threads({
       ...hosted,
       ask: (command) => route(command),
+      bot: () => this.kept!.bot,
       disk,
       features,
       hostId: id,
@@ -378,13 +359,12 @@ export class Team extends DurableObject<Env> {
       replica,
       servers: () => [
         {
-          can: [featuresName, ...features.map(({ name }) => name)],
+          can: features.map(({ name }) => name),
           cloud: true,
           id,
           name: "Multibots Cloud",
-          pins: true,
           ready: true,
-          running: bots.running(),
+          running: threads.running(),
         },
       ],
       shell: sandboxShell(
@@ -404,7 +384,7 @@ export class Team extends DurableObject<Env> {
       webhooks: this.hooks.webhooks,
     });
     const route = router({
-      bots: () => bots,
+      threads: () => threads,
       computer: () => null,
       hostId: id,
       imessage: () => null,
@@ -412,7 +392,7 @@ export class Team extends DurableObject<Env> {
       replica,
     });
     return {
-      bots,
+      threads,
       replica,
       route: (command: Command) => route(command),
     };
@@ -485,11 +465,11 @@ export class Team extends DurableObject<Env> {
         const { route } = this.server!;
         const result = await route({
           ...command,
-          botId: from.chat!,
+          threadId: from.chat!,
         } as Command);
-        if (command.type !== "bot.get" || !result) return result;
-        const detail = result as BotDetail;
-        return { ...detail, bot: this.asBot(from, detail.bot) };
+        if (command.type !== "thread.get" || !result) return result;
+        const detail = result as ThreadDetail;
+        return { ...detail, thread: this.asThread(detail.thread) };
       },
       takes: chatCommand,
     },
@@ -504,7 +484,6 @@ export class Team extends DurableObject<Env> {
       answer: async (change, _, kept) => {
         Object.assign(kept.bot, change);
         await this.save();
-        for (const chat of this.chats()) await this.dress(chat);
         this.tellAll();
         return null;
       },
@@ -582,7 +561,7 @@ export class Team extends DurableObject<Env> {
     this.hangUp(id);
     this.tellView(people[0]!);
     if (!person?.chat) return;
-    await this.server!.route({ botId: person.chat, type: "bot.delete" });
+    await this.server!.route({ threadId: person.chat, type: "thread.delete" });
     await this.endLeft();
   }
 
@@ -609,7 +588,7 @@ export class Team extends DurableObject<Env> {
   // goes on as it was.
   private async end() {
     const webhooks = this.hooks.all();
-    await this.server!.bots.close();
+    await this.server!.threads.close();
     try {
       for (const folder of await ownSandboxes(this.ctx))
         await endSandbox(this.ctx, this.env, folder);
@@ -651,7 +630,7 @@ export class Team extends DurableObject<Env> {
     return this.asSeen(first);
   }
 
-  // Their chat, made with the bot's profile when they come to have one.
+  // Their chat, made when they come to have one.
   private startChat(person: Person) {
     if (person.chat) return;
     let starting = this.starting.get(person);
@@ -666,12 +645,11 @@ export class Team extends DurableObject<Env> {
   private readonly starting = new Map<Person, Promise<void>>();
   private async makeChat(person: Person) {
     const { id } = (await this.server!.route({
-      ...this.kept!.bot,
-      type: "bot.create",
-    })) as Bot;
+      type: "thread.create",
+    })) as Thread;
     // Removed meanwhile.
     if (!this.kept?.people.includes(person)) {
-      await this.server?.route({ botId: id, type: "bot.delete" });
+      await this.server?.route({ threadId: id, type: "thread.delete" });
       throw new Error(gone);
     }
     person.chat = id;
@@ -766,9 +744,8 @@ export class Team extends DurableObject<Env> {
     const its = by === owner;
     return {
       ...looks,
-      chat: this.asBot(
-        by,
-        this.chats().find(({ id }) => id === by.chat)!,
+      chat: this.asThread(
+        this.server!.threads.list().find(({ id }) => id === by.chat)!,
       ),
       id: kept.id,
       instructions: its ? instructions : null,
@@ -780,16 +757,10 @@ export class Team extends DurableObject<Env> {
     };
   }
 
-  // Someone's chat as their window has it: the bot, by its id there, and its
-  // instructions for its owner alone.
-  private asBot(by: Person, chat: Bot): Bot {
-    const { id, people } = this.kept!;
-    return {
-      ...chat,
-      id: teamBotId(id),
-      instructions: by === people[0] ? chat.instructions : "",
-      server: teamBotId(id),
-    };
+  // Someone's chat as their window has it, by its id there.
+  private asThread(chat: Thread): Thread {
+    const id = teamThreadId(this.kept!.id);
+    return { ...chat, id, instructions: "", server: id, title: null };
   }
 
   // A computer only listens, over its socket.
@@ -801,7 +772,7 @@ export class Team extends DurableObject<Env> {
     later: () => this.later(),
     of: () => ({ id: this.kept!.id, team: true }),
     registered: (routineId, saved) =>
-      this.server?.bots.registered(routineId, saved),
+      this.server?.threads.registered(routineId, saved),
   });
 
   // A request to a chat's webhook, settling once it is kept; false once the
@@ -818,7 +789,7 @@ export class Team extends DurableObject<Env> {
   ) {
     if (!this.server) return false;
     const { at, body, headers, id } = request;
-    await this.server.bots.webhookCalled(
+    await this.server.threads.webhookCalled(
       routineId,
       listen,
       body,
@@ -833,7 +804,7 @@ export class Team extends DurableObject<Env> {
   override async alarm() {
     const { server } = this;
     if (!server) return;
-    server.bots.tick();
+    server.threads.tick();
     this.hooks.tick();
     if (this.endAgainAt !== null && this.endAgainAt <= Date.now())
       await this.endLeft();
@@ -854,7 +825,7 @@ export class Team extends DurableObject<Env> {
     const { server } = this;
     if (!server) return;
     const next = Math.min(
-      (await server.bots.next(Date.now())) ?? Infinity,
+      (await server.threads.next(Date.now())) ?? Infinity,
       this.hooks.next() ?? Infinity,
       this.endAgainAt ?? Infinity,
     );

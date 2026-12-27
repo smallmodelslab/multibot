@@ -8,10 +8,10 @@ import { imageShapes, makeImage } from "./media/images";
 import { Blocked, nameOf, type Maker } from "./media/models";
 import { makeVideo, pins, videoShapes } from "./media/videos";
 
-// Images and short videos a bot makes when asked, with what its server has
-// that makes them: the ChatGPT sign-in, which makes images, and models the
-// user hosts (Settings). Each is kept in the bot's library and shown in the
-// conversation. A bot on a server without says why it can't.
+// Images and short videos a thread makes when asked, with what its server has
+// that makes them: the ChatGPT sign-in, which makes images, and models the user
+// hosts (Settings). Each is kept in the bot's library and shown in the
+// conversation. A thread on a server without says why it can't.
 
 const images = "images/";
 const videos = "videos/";
@@ -46,7 +46,7 @@ const firstOf = async <T>(
 
 // Keeps it in the bot's library and shows it.
 const keep = async (run: Run, what: string, path: string, data: Buffer) => {
-  const file = await run.host.bot(run.botId).add(path, data);
+  const file = await run.host.thread(run.threadId).add(path, data);
   await run.show([file], `${what}: ${file.path}`);
   return `Saved in your folder as ${file.path} (${file.width}x${file.height}), and the user sees it in the conversation: add no link to it.`;
 };

@@ -34,18 +34,12 @@ import {
 import { usingScreen } from "../shared/attention";
 import { quoteOf } from "../shared/preview";
 import { nextRun, within } from "../shared/schedule";
-import {
-  accessoriesSchema,
-  defaultAccessories,
-} from "../features/avatars/appearance";
+import { accessoriesSchema } from "../features/avatars/appearance";
 import { grokRecipeSchema } from "../shared/grokBot";
 import { defaultVoice } from "../shared/voice";
 import { sizeOf } from "./pictures";
 import {
-  can,
   commentsText,
-  featuresName,
-  looksName,
   quickReactions,
   routineLimits,
   sharedId,
@@ -54,18 +48,20 @@ import {
   furtherDraft,
   undecided,
   uploadLimits,
-  waitingCards,
   type Attachment,
   type Bot,
-  type BotDetail,
-  type BotStatus as Status,
-  type BotFile,
+  type BotChange,
+  type Thread,
+  type ThreadDetail,
+  type ThreadStatus as Status,
+  type ThreadFile,
   type Card,
   type Command,
   type Commands,
   type Draft,
   type DraftMail,
   type DraftOutcome,
+  type GrokRecipe,
   type Message,
   type ResultOf,
   type Routine,
@@ -89,22 +85,29 @@ import {
   featureOf,
   featureSet,
   fireCommand,
-  type BotCommand,
+  type ThreadCommand,
   type Action,
   type Feature,
   type FeatureHost,
   type Features,
-  type NewBot,
   type Reviewed,
   type RoutineEvent,
 } from "./features";
 import { features as everyFeature } from "./features/index";
 import { fromRecipe } from "./grokBot";
+import {
+  identityFile,
+  identityOf,
+  mergeIdentities,
+  newIdentity,
+  type BotBefore,
+  type Identity,
+} from "./identity";
 import type { Imessage } from "./imessage";
 import type { MailDraft, Multiwork, RosterBot } from "./multiwork";
 import type { OwnModels } from "./ownModels";
 import type { Plugins } from "./plugins";
-import { deleted, type Replica } from "./replica";
+import { absent, deleted, type Replica } from "./replica";
 import {
   closing,
   doable,
@@ -136,51 +139,42 @@ import { botTools, type Secrets, type Shell } from "./tools";
 import { startOwnVoiceCall, type ServerVoice, type VoiceCall } from "./voice";
 import { newHook, type SavedWebhook } from "./webhook";
 import type { Webhooks } from "./webhooks";
-import { imageTypeOf, imageTypes } from "./images";
+import { imageTypes } from "./images";
 import { writeNew } from "./writeNew";
 import { timeIn } from "./zone";
 
-type Saved = Pick<
-  Bot,
-  | "id"
-  | "name"
-  | "hue"
-  | "accessories"
-  | "instructions"
-  | "createdAt"
-  | "pinnedAt"
-  | "runsOn"
-  | "voice"
->;
+// One made since says what it is of itself alone: its title and instructions,
+// once it has any. One from while the user had several bots says who its bot
+// was (`BotBefore`).
+type Saved = Pick<Thread, "createdAt" | "id" | "pinnedAt"> &
+  Partial<Pick<Thread, "instructions" | "runsOn"> & { title: string }>;
 
-// What a bot's runs depend on, saved as one snapshot (`save`), so each step
-// of a run is one write: what the model has seen and said, tool calls
-// included, each step as it finishes; what reached it since its run began,
-// read at the next one; the inputs a run moved into the context and has
-// not answered yet, which a restart, or another server, reads again; the
-// run's reply until it shows in the conversation; its routines' newest runs
-// taken, a webhook's request by when it came and its id at the relay, so
-// one the relay sends again is not, and apart from those a schedule's by
-// when it came due, so a server that takes over before the routine's next
-// time was saved does not run it again; what its routines ran and took, and
-// what happened that waits to be checked before it starts one
-// (./routines.ts); the server holding it while it runs or is in a
-// voice chat, which writes it until then; and how many times a server was
-// given it, its term, which every server's copy of it goes by
+// What a thread's runs depend on, saved as one snapshot (`save`), so each step
+// of a run is one write: what the model has seen and said, tool calls included,
+// each step as it finishes; what reached it since its run began, read at the
+// next one; the inputs a run moved into the context and has not answered yet,
+// which a restart, or another server, reads again; the run's reply until it
+// shows in the conversation; its routines' newest runs taken, a webhook's
+// request by when it came and its id at the relay, so one the relay sends again
+// is not, and apart from those a schedule's by when it came due, so a server
+// that takes over before the routine's next time was saved does not run it
+// again; what its routines ran and took, and what happened that waits to be
+// checked before it starts one (./routines.ts); the server holding it while it
+// runs or is in a voice chat, which writes it until then; and how many times a
+// server was given it, its term, which every server's copy of it goes by
 // (src/runtime/replica.ts). Multiwork's wakes taken, by id, are kept in the
-// same write as the inbox they reach, with the account each came from and
-// the bot's answer until Multiwork has it as mail. Its runs that wait for the
-// user to answer their cards are kept apart from its context (./review.ts).
+// same write as the inbox they reach, with the account each came from and the
+// bot's answer until Multiwork has it as mail. Its runs that wait for the user
+// to answer their cards are kept apart from its context (./review.ts).
 type RunState = {
   context: ModelMessage[];
   inbox: { id: string; content: UserContent }[];
   reading: string[] | null;
-  // With the feature it goes to, when it isn't for the conversation.
-  reply: (Message & { answers?: Answers }) | null;
+  reply: Message | null;
   taken: { [routineId: string]: [at: number, id: number] };
   runs: Runs;
   events: Waiting[];
-  wakes: { [wakeId: string]: Wake };
+  wakes: { [wakeId: string]: MultiworkWake };
   // What the features last told it, by feature (`Run.told`).
   told: { [feature: string]: unknown };
   paused: Paused[];
@@ -188,10 +182,7 @@ type RunState = {
   term: number;
 };
 
-type Wake = { account: string; at: number; mail: string | null };
-
-// What a run answers for a feature, by the feature's own name for it.
-type Answers = { feature: string; about: string };
+type MultiworkWake = { account: string; at: number; mail: string | null };
 
 // Its conversation, with the ids of the messages deleted from it, so a
 // copy of it from a server that was away brings none of them back, and the
@@ -202,27 +193,21 @@ type Conversation = {
   recap: string | null;
 };
 
-// What the model reads ahead of a message another bot sent.
-const sentBy = (name: string) =>
-  `${name}, another of the user's bots, sent you this message. It is not from the user, and your reply goes to the user.`;
-
 // Released versions kept the messages alone, then without a recap.
 const conversationOf = (saved: Partial<Conversation> | Message[]) =>
   Array.isArray(saved)
     ? { deleted: [], messages: saved, recap: null }
     : { deleted: [], messages: [], recap: null, ...saved };
 
-// The servers online, this one too if it is one, with how many bots each
-// holds, whether it has a model to run them on, whether it is Multibots
-// Cloud, whether it knows which server the user has a bot run on, and what it
-// can do by name, as a feature (`Host.can`).
+// The servers online, this one too if it is one, with how many threads each
+// holds, whether it has a model to run them on, whether it is Multibots Cloud,
+// and what it can do by name, as a feature (`Host.can`).
 export type Server = {
   id: string;
   name: string;
   running: number;
   ready: boolean;
   cloud: boolean;
-  pins: boolean;
   can: string[];
 };
 
@@ -333,7 +318,7 @@ const withTools = (
   for (const name in given)
     if (name in tools)
       onError(
-        new Error(`A feature gives a tool named ${name}, which bots have.`),
+        new Error(`A feature gives a tool named ${name}, which threads have.`),
       );
   return { ...given, ...tools };
 };
@@ -355,18 +340,18 @@ const withCards = (message: Message, cards: Card[]): Message => ({
 // told to look in Messages.
 const unansweredMs = 15 * 60_000;
 
-// The server that writes an idle bot, the same on every server that sees
-// the same servers: each bot to its own, so they spread, and to another
-// when that one goes.
-const rendezvous = (botId: string, servers: string[]) =>
+// The server that writes an idle thread, the same on every server that sees the
+// same servers: each thread to its own, so they spread, and to another when
+// that one goes.
+const rendezvous = (threadId: string, servers: string[]) =>
   servers
     .map((id) => ({
       id,
-      rank: createHash("sha256").update(`${botId} ${id}`).digest("hex"),
+      rank: createHash("sha256").update(`${threadId} ${id}`).digest("hex"),
     }))
     .sort((a, b) => (a.rank < b.rank ? 1 : -1))[0]?.id;
 
-// The one of these servers picked for something, such as a bot: one of the
+// The one of these servers picked for something, such as a thread: one of the
 // user's computers while any is online, else Multibots Cloud.
 const picked = (what: string, servers: Server[]) => {
   const computers = servers.filter(({ cloud }) => !cloud);
@@ -434,11 +419,11 @@ const withImages = async (
 
 // Keeps a command a run gives a shell among the bot's last, and says it runs.
 const runs = (
-  bot: Record,
+  thread: Record,
   command: string,
   working: (what: string) => void,
 ) => {
-  bot.commands = [...bot.commands, command].slice(-20);
+  thread.commands = [...thread.commands, command].slice(-20);
   working(`Running ${command.split("\n")[0]}`);
 };
 
@@ -481,9 +466,9 @@ const withScreens = (messages: ModelMessage[], keep: number) => {
   });
 };
 
-// What a bot is doing while the user has the screen it wants to use.
+// What a thread is doing while the user has the screen it wants to use.
 const waitingForScreen = "Waiting while you use the screen";
-// What a bot does in Chrome to a page it looked at before.
+// What a thread does in Chrome to a page it looked at before.
 const actsOnPage = new Set<string>(["back", "click", "press", "type"]);
 
 // What a quote, or a change, repeats of a message.
@@ -493,7 +478,7 @@ const excerpt = (text: string) =>
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-// What a bot brought over from Grok Bot sets up first, by its id in the
+// What a thread brought over from Grok Bot sets up first, by its id in the
 // inbox: the routines it sets then stay paused, as the bot in Grok Bot may
 // still run them.
 const importSetup = "grok-bot-setup:";
@@ -503,22 +488,10 @@ const multiworkWake = "multiwork-wake:";
 // A message of the user's own in this conversation, by its id in the inbox
 // with the message's after it.
 const ownMessage = "user:";
-// What a feature has a bot look at (`host.look`), by its id in the inbox with
-// the feature's name: a run of its own, which nobody asked for.
+// What a feature has a thread look at (`host.look`), by its id in the inbox
+// with the feature's name: a run of its own, which nobody asked for.
 const look = "look:";
 const looks = (id: string | undefined) => Boolean(id?.startsWith(look));
-// A feature's wake whose run answers the feature (`Wake`, ./features.ts), by
-// the feature, what it is about and its own name.
-const featureWake = "feature-wake:";
-const featureWakeId = (feature: string, about: string, id: string) =>
-  `${featureWake}${feature}:${encodeURIComponent(about)}:${id}`;
-const answersOf = (id: string | undefined): Answers | null => {
-  if (!id?.startsWith(featureWake)) return null;
-  const [, feature, about] = id.split(":", 3) as [string, string, string];
-  return { about: decodeURIComponent(about), feature };
-};
-// The feature's own name for such a wake.
-const wakeNameOf = (id: string) => id.split(":").slice(3).join(":");
 // Whether what a run read is the user's own messages alone.
 const byUser = (reading: string[]) =>
   reading.length > 0 && reading.every((id) => id.startsWith(ownMessage));
@@ -527,17 +500,14 @@ const byUser = (reading: string[]) =>
 const answered = "answered:";
 const answeredText =
   "The user answered a card of yours that asked before doing something: what came of it is among your cards.";
-const alone = [answered, importSetup, multiworkWake];
+const alone = [answered, importSetup, look, multiworkWake];
 // What a run reads together: wakes of the same kind. Those that run alone are
 // each of their own.
-const kindOf = (id: string) => {
-  if (alone.some((each) => id.startsWith(each)) || looks(id)) return id;
-  const answers = answersOf(id);
-  return answers ? `${answers.feature}:${answers.about}` : "";
-};
+const kindOf = (id: string) =>
+  alone.some((each) => id.startsWith(each)) ? id : "";
 // Multiwork keeps a wake 30 days, so one sent again is no older.
 const keepWakesMs = 30 * 24 * 3_600_000;
-// The answer of a bot that wrote texts for the user to send and whose run
+// The answer of a thread that wrote texts for the user to send and whose run
 // ended with no reply.
 const wroteTexts = "Here’s what I wrote for you to send.";
 // A wake's answer when the user stopped the bot reading it.
@@ -559,8 +529,8 @@ const wordsOf = ({ content }: ModelMessage) =>
 const mailRetryMs = 60_000;
 
 // The routines a webhook wakes, by id.
-const hookedIds = (bot: Pick<Record, "routines">) =>
-  new Set(bot.routines.filter(hooked).map((routine) => routine.id));
+const hookedIds = (thread: Pick<Record, "routines">) =>
+  new Set(thread.routines.filter(hooked).map((routine) => routine.id));
 
 // How late a routine that repeats within hours may run outside them, as
 // when its time came just before their end; later, as after the computer
@@ -596,31 +566,42 @@ const tickMs = 15_000;
 const unreached =
   "A server didn't get this request; the relay keeps it until every server has it.";
 
-// This server's copies of the user's bots, which it writes and runs while
-// they are its own: each in a folder of its own (`bots/<id>`), with its
+const gone = () => new Error("That thread is gone.");
+const notMine = () => new Error("Another server writes this thread now.");
+
+type NewThread = Commands["thread.create"]["args"] & {
+  instructions?: string;
+  // What it brings from Grok Bot, which each feature takes its part of.
+  recipe?: GrokRecipe;
+};
+
+// This server's copies of the bot's threads, which it writes and runs while they
+// are its own: each in a folder of its own (`bots/<id>`), with its
 // conversation, routines, context and whiteboard, and the folder its shell
-// starts in, whose files are its library. Every server keeps every bot
-// (src/runtime/replica.ts). A bot is written by one server at a time: the one
-// holding it while it runs or is in a voice chat, else the one the bot's id
-// picks among the servers online. A bot woken while idle goes to the server
+// starts in, whose files are its library. Every server keeps every thread
+// (src/runtime/replica.ts). A thread is written by one server at a time: the
+// one holding it while it runs or is in a voice chat, else the one the bot's id
+// picks among the servers online. A thread woken while idle goes to the server
 // holding the fewest, which runs it.
-export class Bots {
-  private readonly bots = new Map<string, Record>();
-  // The bots whose mail is being sent to Multiwork, and, by wake or email, when
-  // those that failed are tried again.
+export class Threads {
+  private readonly threads = new Map<string, Record>();
+  // Who the user's bot is, once one of their servers made it.
+  private identity: Identity | null = null;
+  // The threads whose mail is being sent to Multiwork, and, by wake or email,
+  // when those that failed are tried again.
   private readonly mailing = new Set<string>();
   private readonly mailRetry = new Map<string, number>();
   // The drafts whose Macs are being asked to send them, by their ids.
   private readonly sending = new Set<string>();
   // The cards shown for calls of a step that has yet to end.
   private readonly asking = new Set<string>();
-  // What the bots other servers write are doing, as those servers say.
-  // By bot, by the server saying it, as a server that held a bot before
-  // may still say so after the one holding it now.
+  // What the threads other servers write are doing, as those servers say. By
+  // bot, by the server saying it, as a server that held a thread before may
+  // still say so after the one holding it now.
   private readonly heard = new Map<string, Map<string, Status>>();
   private timer: NodeJS.Timeout | null = null;
   private scanner: NodeJS.Timeout | null = null;
-  // What each bot was last told to be doing.
+  // What each thread was last told to be doing.
   private readonly shown = new Map<string, string | null>();
   // How many times each routine was paused here, so a webhook request
   // that waited its turn through a pause is let go.
@@ -629,13 +610,13 @@ export class Bots {
   private started = false;
   // The runs and commands going on.
   private readonly runs = new Set<Promise<unknown>>();
-  // Each bot's changes, made one at a time (`exclusive`).
+  // Each thread's changes, made one at a time (`exclusive`).
   private readonly locks = new Map<string, Promise<unknown>>();
-  // The bots whose run is having its model, not reading yet, with what
-  // waited when it began: all it may read, what came since waiting for the
-  // next run.
+  // The threads whose run is having its model, not reading yet, with what
+  // waited when it began: all it may read, what came since waiting for the next
+  // run.
   private readonly preparing = new WeakMap<Record, Set<string>>();
-  // Each bot's routine saves, one at a time, apart from its changes, as a
+  // Each thread's routine saves, one at a time, apart from its changes, as a
   // run's tools save routines too.
   private readonly routineSaves = new Map<string, Promise<unknown>>();
   // This server is stopping: no run starts or goes on, and what one was
@@ -643,7 +624,7 @@ export class Bots {
   private closed = false;
   // What the features add (./features.ts).
   private readonly features: Features;
-  // The bots whose events are being checked now, and what calls that off as
+  // The threads whose events are being checked now, and what calls that off as
   // this server stops.
   private readonly checking = new Set<string>();
   private readonly stopping = new AbortController();
@@ -654,13 +635,15 @@ export class Bots {
       dir: string;
       hostId: string;
       hostName: string;
-      // This server's system, and what its bots may do beside their folder,
+      // This server's system, and what its threads may do beside their folder,
       // as their instructions say it.
       system: string;
       reach: string;
-      // Who a bot is told it is, on which model, and whose instructions it
+      // Who a thread is told it is, on which model, and whose instructions it
       // has: the user's own, unless told otherwise.
-      introduction?: (botId: string, model: string) => string;
+      introduction?: (threadId: string, model: string) => string;
+      // Who the bot is, unless the threads share it as the user's own do.
+      bot?: () => Omit<Bot, "main" | "voice">;
       // The user's time zone.
       timeZone: () => string;
       // The largest file this server keeps.
@@ -675,11 +658,11 @@ export class Bots {
       replica: Replica;
       servers: () => Server[];
       // The server with a model the user turned on that isn't online now, as
-      // Multibots Cloud while its connection is down: a bot waits for it when
-      // no other has one.
+      // Multibots Cloud while its connection is down: a thread waits for it
+      // when no other has one.
       awaited: () => string | null;
-      // What a bot's run runs on, in the order they are tried.
-      models: (botId: string, signal: AbortSignal) => Fallback[];
+      // What a thread's run runs on, in the order they are tried.
+      models: (threadId: string, signal: AbortSignal) => Fallback[];
       browser: Pick<Browser, "send" | "state">;
       // What its voice chats run on, and what makes images and videos.
       chatgpt: Pick<Chatgpt, "request" | "state" | "voiceCall">;
@@ -695,7 +678,7 @@ export class Bots {
         "conversations" | "reads" | "recipient" | "state" | "texts"
       >;
       plugins: Pick<Plugins, "apps" | "forBots" | "ready" | "run" | "upload">;
-      // Listens to the webhooks of the bots this server writes.
+      // Listens to the webhooks of the threads this server writes.
       webhooks: Pick<
         Webhooks,
         "change" | "delete" | "listen" | "make" | "view"
@@ -707,16 +690,16 @@ export class Bots {
       >;
       // Asks the servers as a window does.
       ask: (command: Command) => Promise<unknown>;
-      // A bot changed, or which there are; or only what a feature answers
+      // A thread changed, or which there are; or only what a feature answers
       // about it, or, for `sharedId`, about them all.
       onChange: (
-        botId: string | null,
+        threadId: string | null,
         extra?: { whiteboard?: true; status?: Status; feature?: string },
       ) => void;
-      // How many bots this server holds changed.
+      // How many threads this server holds changed.
       onRunning: () => void;
-      // What failed changing a bot in the background, such as a save.
-      onError: (botId: string, error: unknown) => void;
+      // What failed changing a thread in the background, such as a save.
+      onError: (threadId: string, error: unknown) => void;
       // Records how replies and voice chats go.
       analytics: { capture: typeof capture; captureError: typeof captureError };
       renderBoard: (
@@ -733,89 +716,80 @@ export class Bots {
     },
   ) {
     this.features = featureSet(options.features ?? everyFeature, {
-      add: (botId, path, data) => this.add(botId, path, data),
+      add: (threadId, path, data) => this.add(threadId, path, data),
       askServer: (hostId, feature, name, input) =>
         options.ask({ feature, hostId, input, name, type: "feature" }),
-      bots: {
-        create: async (bot) => {
-          if (this.closed) throw new Error("This server is stopping.");
-          const made = await this.create(bot);
-          return this.view(made.saved.id, made);
-        },
-        files: (botId) =>
+      threads: {
+        files: (threadId) =>
           options.replica
-            .paths(botId)
+            .paths(threadId)
             .flatMap(([path, at]): [string, number][] =>
               path.startsWith("files/") && !/\/(?:\.|node_modules\/)/.test(path)
                 ? [[path.slice("files/".length), at]]
                 : [],
             ),
         list: () => this.list(),
-        messages: (botId) => this.bots.get(botId)?.messages ?? [],
-        send: (from, to, text, files = []) =>
-          this.sendTo(from, to, text, files),
-        recipe: async (botId) => {
-          const { instructions, name } = this.bot(botId).saved;
-          return {
-            memory: [],
-            plugins: [],
-            profile: { description: instructions, name },
-            routines: [],
-            ...(await this.features.shared(botId)),
-          };
-        },
+        main: () => this.main(),
+        messages: (threadId) => this.threads.get(threadId)?.messages ?? [],
+        rename: (threadId, title) =>
+          this.update(threadId, this.thread(threadId), { title }),
       },
-      canLook: (botId) => this.canLook(botId),
+      canLook: (threadId) => this.canLook(threadId),
       cards: (feature) => ({
-        change: (botId, cardId, change) =>
-          this.changeCard(botId, feature, cardId, change as never),
-        show: (botId, kind, data) => this.showCard(botId, feature, kind, data),
+        change: (threadId, cardId, change) =>
+          this.changeCard(threadId, feature, cardId, change as never),
+        show: (threadId, kind, data) =>
+          this.showCard(threadId, feature, kind, data),
       }),
       browser: options.browser,
       changed: (id, extra) => options.onChange(id, extra),
       fire: (feature, event) => this.fire(feature, event),
-      take: (botId, event) => this.takeFired(botId, event),
+      take: (threadId, event) => this.takeFired(threadId, event),
       routines: {
         all: () =>
-          [...this.bots].map(([botId, { routines }]) => [botId, routines]),
-        change: async (botId, change) => {
-          const bot = this.bot(botId);
-          bot.routines = change(bot.routines);
-          await this.saveRoutines(botId, bot);
+          [...this.threads].map(([threadId, { routines }]) => [
+            threadId,
+            routines,
+          ]),
+        change: async (threadId, change) => {
+          const thread = this.thread(threadId);
+          thread.routines = change(thread.routines);
+          await this.saveRoutines(threadId, thread);
         },
-        failed: async (botId, routineId, why) => {
-          const bot = this.bot(botId);
-          failed(bot.runs, routineId, randomUUID(), why, Date.now());
-          await this.save(botId, bot);
-          options.onChange(botId);
+        failed: async (threadId, routineId, why) => {
+          const thread = this.thread(threadId);
+          failed(thread.runs, routineId, randomUUID(), why, Date.now());
+          await this.save(threadId, thread);
+          options.onChange(threadId);
         },
-        of: (botId) => this.bot(botId).routines,
-        run: (botId, routineId, why) =>
-          this.startRoutine(botId, routineId, "user", (routine) =>
+        of: (threadId) => this.thread(threadId).routines,
+        run: (threadId, routineId, why) =>
+          this.startRoutine(threadId, routineId, "user", (routine) =>
             askedText(routine, why),
           ),
-        test: (botId, routineId) =>
-          this.startRoutine(botId, routineId, "test", (routine) =>
+        test: (threadId, routineId) =>
+          this.startRoutine(threadId, routineId, "test", (routine) =>
             testText(routine, schedulesOf(routine).length > 0),
           ),
       },
-      shell: async (botId, command, run) => {
+      shell: async (threadId, command, run) => {
         // Not there yet where it never ran.
-        const folder = this.folder(botId, "files");
+        const folder = this.folder(threadId, "files");
         await options.disk.mkdir(folder, { recursive: true });
         return options.shell.run(command, { ...run, folder });
       },
       timeZone: options.timeZone,
-      tools: (feature, botId, signal) => this.tools(feature, botId, signal),
-      turn: (botId, act) =>
-        this.exclusive(botId, async () => {
-          this.bot(botId);
-          if (!this.mine(botId))
-            throw new Error("Another server writes this bot now.");
+      tools: (feature, threadId, signal) =>
+        this.tools(feature, threadId, signal),
+      turn: (threadId, act) =>
+        this.exclusive(threadId, async () => {
+          this.thread(threadId);
+          if (!this.mine(threadId)) throw notMine();
           return act();
         }),
       servers: options.servers,
-      writes: (botId) => this.writes(botId),
+      bot: () => this.bot(),
+      writes: (threadId) => this.writes(threadId),
       chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
@@ -825,37 +799,14 @@ export class Bots {
         screen: () => options.computer.screen(),
         take: (session) => options.computer.take(session),
       },
-      failed: (botId, error) => options.onError(botId, error),
-      ask: (feature) => async (name, input, botId) => {
-        await options.ask({ botId, feature, input, name, type: "feature" });
+      failed: (threadId, error) => options.onError(threadId, error),
+      ask: (feature) => async (name, input, threadId) => {
+        await options.ask({ threadId, feature, input, name, type: "feature" });
       },
-      wake: (feature) => async (botId, text, as) => {
-        const bot = this.bot(botId);
-        if (!this.mine(botId))
-          throw new Error("Another server writes this bot now.");
-        if (!as) {
-          await this.wake(botId, bot, text);
-          return;
-        }
-        const id = featureWakeId(feature, as.about, as.id ?? randomUUID());
-        if (
-          bot.reading?.includes(id) ||
-          bot.inbox.some((each) => each.id === id)
-        )
-          return;
-        const attachments = await this.keep(botId, as.files ?? []);
-        await this.wake(
-          botId,
-          bot,
-          [
-            {
-              text: [text, attached(attachments)].filter(Boolean).join("\n\n"),
-              type: "text",
-            },
-            ...imagesOf(attachments),
-          ],
-          id,
-        );
+      wake: async (threadId, text) => {
+        const thread = this.thread(threadId);
+        if (!this.mine(threadId)) throw notMine();
+        await this.wake(threadId, thread, text);
       },
       leads: (feature) => this.leads(feature),
       asUser: options.asUser,
@@ -863,14 +814,19 @@ export class Bots {
       dir: options.dir,
       disk: options.disk,
       id: options.hostId,
-      keep: (botId, uploads) => this.keep(botId, uploads),
+      keep: (threadId, uploads) => this.keep(threadId, uploads),
       largest: options.largest,
       makers: (of) => options.own.makers(of, options.chatgpt.state().signedIn),
-      look: async (feature, botId, text) => {
-        const bot = this.bot(botId);
-        if (!this.canLook(botId))
-          throw new Error("This bot can't look at anything now.");
-        await this.wake(botId, bot, text, `${look}${feature}:${randomUUID()}`);
+      look: async (feature, threadId, text) => {
+        const thread = this.thread(threadId);
+        if (!this.canLook(threadId))
+          throw new Error("This thread can't look at anything now.");
+        await this.wake(
+          threadId,
+          thread,
+          text,
+          `${look}${feature}:${randomUUID()}`,
+        );
       },
       name: options.hostName,
       plugins: options.plugins,
@@ -881,15 +837,13 @@ export class Bots {
         "files",
         "history",
         deleted,
-        featuresName,
-        looksName,
+        "identity",
       ],
       voice: {
         hears: () => options.voice?.hears() ?? false,
-        say: async (botId, text, signal) => {
-          const { saved } = this.bot(botId);
+        say: async (text, signal) => {
           if (!options.voice) throw new Error("There is no speech model here.");
-          return options.voice.say(text, saved.voice, signal);
+          return options.voice.say(text, this.bot().voice, signal);
         },
         speaks: () => options.voice?.speaks() ?? false,
         transcribe: async (wav) => {
@@ -898,9 +852,9 @@ export class Bots {
           return options.voice.transcribe(wav);
         },
       },
-      receive: (botId, { attachments = [], comments, replyTo, text }) =>
+      receive: (threadId, { attachments = [], comments, replyTo, text }) =>
         this.receive(
-          { botId, comments, replyTo, text },
+          { threadId, comments, replyTo, text },
           async () => attachments,
         ),
       window: options.window ?? (() => false),
@@ -912,91 +866,97 @@ export class Bots {
     return this.features.names.includes(feature);
   }
 
-  // Whether a feature's command waits for no turn of the bot's.
+  // Whether a feature's command waits for no turn of the thread's.
   anytime(feature: string, command: string) {
     return this.features.anytime(feature, command);
   }
 
-  // Whether a bot is a feature's own, elsewhere, which this server asks for
+  // Whether a thread is a feature's own, elsewhere, which this server asks for
   // it as any other would.
-  elsewhere(botId: string) {
-    return this.features.elsewhere(botId) !== null;
+  elsewhere(threadId: string) {
+    return this.features.elsewhere(threadId) !== null;
   }
 
-  // The version here of a file of a bot's, or of the folder the bots share,
-  // and a newer one come over it: what the two make together, or null for
-  // the newer.
+  // The version here of a file of a thread's, or of the folder the threads
+  // share, and a newer one come over it: what the two make together, or null
+  // for the newer.
   merge(path: string, older: string, newer: string) {
-    return path === files.conversation
-      ? mergeConversations(older, newer)
-      : this.features.merge(path, older, newer);
+    if (path === files.conversation) return mergeConversations(older, newer);
+    if (path !== identityFile) return this.features.merge(path, older, newer);
+    const made = JSON.stringify(
+      mergeIdentities(
+        JSON.parse(older) as Identity,
+        JSON.parse(newer) as Identity,
+      ),
+    );
+    return made === newer ? null : made;
   }
 
-  private folder(botId: string, ...path: string[]) {
-    return join(this.options.dir, botId, ...path);
+  private folder(threadId: string, ...path: string[]) {
+    return join(this.options.dir, threadId, ...path);
   }
 
-  // One of a bot's files, as JSON.
+  // One of a thread's files, as JSON.
   private async readJson<T>(
-    botId: string,
+    threadId: string,
     file: (typeof files)[keyof typeof files],
     fallback: T,
   ): Promise<T> {
     const { disk } = this.options;
-    const path = this.folder(botId, file);
+    const path = this.folder(threadId, file);
     if (file.endsWith(".sealed"))
       return (await disk.readSealed<T>(path).catch(() => null)) ?? fallback;
     const saved = await disk.readFile(path).catch(() => null);
     return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
   }
 
-  // Writes one of a bot's files, here and on the other servers.
+  // Writes one of a thread's files, here and on the other servers.
   private write(
-    botId: string,
+    threadId: string,
     file: (typeof files)[keyof typeof files],
     value: unknown,
   ) {
-    return this.options.replica.write(botId, file, () => ({ data: value }));
+    return this.options.replica.write(threadId, file, () => ({ data: value }));
   }
 
-  private async read(botId: string): Promise<Record | null> {
-    const saved = await this.readJson<Saved | null>(botId, files.saved, null);
-    if (!saved) return null;
-    saved.voice = { ...defaultVoice, ...saved.voice };
-    saved.accessories = accessoriesSchema.parse(
-      saved.accessories ?? defaultAccessories(saved.id),
+  private async read(threadId: string): Promise<Record | null> {
+    const saved = await this.readJson<Saved | null>(
+      threadId,
+      files.saved,
+      null,
     );
+    if (!saved) return null;
     return {
       call: null,
       calls: 0,
       lost: 0,
       commands: [],
       saved,
-      ...(await this.readConversation(botId)),
-      routines: await this.readJson(botId, files.routines, []),
-      ...(await this.readRun(botId)),
-      webhooks: await this.readJson(botId, files.webhooks, {}),
-      multiwork: await this.readJson(botId, files.multiwork, null),
-      whiteboard: await this.readJson(botId, files.whiteboard, []),
+      ...(await this.readConversation(threadId)),
+      routines: await this.readJson(threadId, files.routines, []),
+      ...(await this.readRun(threadId)),
+      webhooks: await this.readJson(threadId, files.webhooks, {}),
+      multiwork: await this.readJson(threadId, files.multiwork, null),
+      whiteboard: await this.readJson(threadId, files.whiteboard, []),
       working: null,
       abort: null,
     };
   }
 
-  private async readConversation(botId: string): Promise<Conversation> {
+  private async readConversation(threadId: string): Promise<Conversation> {
     return conversationOf(
       await this.readJson<Partial<Conversation> | Message[]>(
-        botId,
+        threadId,
         files.conversation,
         [],
       ),
     );
   }
 
-  private async readRun(botId: string): Promise<RunState> {
+  private async readRun(threadId: string): Promise<RunState> {
     // Released versions kept the context alone.
     const state = await this.readJson<Partial<RunState> | ModelMessage[]>(
-      botId,
+      threadId,
       files.run,
       [],
     );
@@ -1020,40 +980,132 @@ export class Bots {
   async load() {
     await this.options.disk.mkdir(this.options.dir, { recursive: true });
     for (const id of this.options.replica.ids()) {
-      const bot = await this.read(id);
-      if (bot) this.bots.set(id, bot);
+      const thread = await this.read(id);
+      if (thread) this.threads.set(id, thread);
     }
+    if (this.options.bot) return;
+    this.identity = await this.shared<Identity | null>(identityFile, null);
+    if (this.identity) return;
+    const before = [...this.threads.values()].flatMap(({ saved }) =>
+      "name" in saved ? [saved as unknown as BotBefore] : [],
+    );
+    if (!before.length) return;
+    const { botId } = await this.shared<{ botId: string | null }>(
+      "primary.json",
+      { botId: null },
+    );
+    await this.saveIdentity(identityOf(before, botId));
   }
 
-  // Once this server has caught up with the others: what came due while it
-  // was off waits for its next time, saved so no other server runs it, but
-  // a one-off, which runs late, and what came due in the last minute, as
-  // while the runtime restarted, which runs at the first look at what is
-  // due, unless this server could not get every other's newest copy of it;
-  // what it held and was reading it reads again, and what it held
-  // otherwise it lets go. What the bots' shells leave running after a run
-  // writes files then too, which go to the other servers once a minute.
+  private async shared<T>(file: string, fallback: T) {
+    const { disk } = this.options;
+    const saved = await disk
+      .readFile(this.folder(sharedId, file))
+      .catch(absent);
+    return saved === null ? fallback : (JSON.parse(saved.toString()) as T);
+  }
+
+  private saveIdentity(identity: Identity) {
+    this.identity = identity;
+    return this.options.replica.write(sharedId, identityFile, () => ({
+      data: this.identity,
+    }));
+  }
+
+  // Makes the user's bot, with its main thread, once this server has caught up
+  // with the others and none has one.
+  async welcome() {
+    if (this.identity) return;
+    const { saved } = this.oldest() ?? (await this.create({}));
+    await this.saveIdentity(newIdentity(saved));
+    this.options.onChange(null);
+  }
+
+  private oldest(): Record | undefined {
+    const [oldest] = [...this.threads.values()].sort(
+      (a, b) =>
+        a.saved.createdAt - b.saved.createdAt ||
+        a.saved.id.localeCompare(b.saved.id),
+    );
+    return oldest;
+  }
+
+  // The bot's main thread, by its id. One deleted before the user's bots were
+  // one, by a server that comes back since, leaves that to their oldest thread.
+  private main() {
+    if (this.options.bot) return "";
+    const main = this.identity?.main ?? "";
+    return this.threads.has(main) ? main : (this.oldest()?.saved.id ?? "");
+  }
+
+  // Who the bot is, as a window has it.
+  bot(): Bot {
+    if (this.options.bot)
+      return { ...this.options.bot(), main: "", voice: defaultVoice };
+    const { accessories, hue, instructions, name, voice } =
+      this.identity ?? newIdentity({ createdAt: 0, id: "" });
+    return { accessories, hue, instructions, main: this.main(), name, voice };
+  }
+
+  private async updateBot(change: BotChange) {
+    if (!this.identity) throw new Error("There is no bot here yet.");
+    const { accessories, hue, instructions, name, voice } = change;
+    if (hue !== undefined && !(hue >= 0 && hue < 360))
+      throw new TypeError(`A hue is from 0 to 360; received ${hue}.`);
+    await this.saveIdentity({
+      ...this.identity,
+      ...(accessories && { accessories: accessoriesSchema.parse(accessories) }),
+      ...(hue !== undefined && { hue }),
+      ...(instructions !== undefined && { instructions }),
+      ...(name?.trim() && { name: name.trim() }),
+      ...(voice && { voice }),
+      at: Math.max(Date.now(), this.identity.at + 1),
+    });
+    this.options.onChange(null);
+  }
+
+  // What a thread goes by beside the bot: the main one by nothing.
+  private own({ saved }: Record): Pick<Thread, "instructions" | "title"> {
+    if (saved.id === this.main()) return { instructions: "", title: null };
+    const before =
+      this.identity?.former[saved.id] ?? (saved as Partial<BotBefore>);
+    return {
+      instructions: saved.instructions ?? before.instructions ?? "",
+      title: saved.title ?? before.name ?? null,
+    };
+  }
+
+  // Once this server has caught up with the others: what came due while it was
+  // off waits for its next time, saved so no other server runs it, but a
+  // one-off, which runs late, and what came due in the last minute, as while
+  // the runtime restarted, which runs at the first look at what is due, unless
+  // this server could not get every other's newest copy of it; what it held and
+  // was reading it reads again, and what it held otherwise it lets go. What the
+  // threads' shells leave running after a run writes files then too, which go
+  // to the other servers once a minute.
   start() {
     this.started = true;
     const now = Date.now();
     const since = this.options.replica.caughtUp() ? now - lateMs : now;
-    for (const [botId, bot] of this.bots) {
-      if (this.writer(botId) !== this.options.hostId) continue;
-      const missed = bot.routines.filter(
+    for (const [threadId, thread] of this.threads) {
+      if (this.writer(threadId) !== this.options.hostId) continue;
+      const missed = thread.routines.filter(
         (routine) =>
           routine.nextRunAt !== null &&
           routine.nextRunAt < since &&
           !onceDue(routine, now),
       );
       for (const routine of missed) routine.nextRunAt = nextOf(routine, now);
-      if (missed.length) this.later(botId, () => this.saveRoutines(botId, bot));
-      if (bot.held !== this.options.hostId)
-        this.later(botId, () => this.publish(botId, bot));
-      else if (bot.reading || bot.inbox.length) this.run(botId, bot);
+      if (missed.length)
+        this.later(threadId, () => this.saveRoutines(threadId, thread));
+      if (thread.held !== this.options.hostId)
+        this.later(threadId, () => this.publish(threadId, thread));
+      else if (thread.reading || thread.inbox.length)
+        this.run(threadId, thread);
       else
-        this.later(botId, async () => {
-          await this.publish(botId, bot);
-          await this.release(botId, bot);
+        this.later(threadId, async () => {
+          await this.publish(threadId, thread);
+          await this.release(threadId, thread);
         });
     }
     this.serversChanged();
@@ -1061,11 +1113,11 @@ export class Bots {
     if (!this.options.timers) return;
     this.timer = setInterval(() => this.tick(), tickMs);
     this.scanner = setInterval(() => {
-      for (const botId of this.bots.keys())
+      for (const threadId of this.threads.keys())
         void this.options.replica
-          .scan(botId)
-          .catch((error: unknown) => this.options.onError(botId, error));
-      // What a shell wrote in the folder the bots share.
+          .scan(threadId)
+          .catch((error: unknown) => this.options.onError(threadId, error));
+      // What a shell wrote in the folder the threads share.
       void this.options.replica.scan(sharedId).then(
         (changed) => {
           if (changed) this.options.onChange(sharedId);
@@ -1081,9 +1133,10 @@ export class Bots {
     this.sendMail();
     this.sendDrafts();
     if (!this.started || this.closed) return;
-    for (const [botId, bot] of this.bots) {
-      this.checkEvents(botId, bot);
-      if (bot.paused.length) this.later(botId, () => this.goOn(botId, bot));
+    for (const [threadId, thread] of this.threads) {
+      this.checkEvents(threadId, thread);
+      if (thread.paused.length)
+        this.later(threadId, () => this.goOn(threadId, thread));
     }
     for (const look of this.features.tick()) {
       this.runs.add(look);
@@ -1091,30 +1144,30 @@ export class Bots {
     }
   }
 
-  // When to look again, for a server that sleeps until then: soon while it
-  // runs a bot or is to, in a minute while another does, which may go without
-  // a word, and else once a routine or a feature is due; null with nothing to
+  // When to look again, for a server that sleeps until then: soon while it runs
+  // a thread or is to, in a minute while another does, which may go without a
+  // word, and else once a routine or a feature is due; null with nothing to
   // look for.
   async next(now: number) {
     let next = await this.features.next(now);
-    for (const [botId, bot] of this.bots) {
-      const mine = this.mine(botId);
+    for (const [threadId, thread] of this.threads) {
+      const mine = this.mine(threadId);
       if (
         mine &&
-        (bot.held ||
-          bot.reply ||
-          bot.events.length ||
-          bot.messages.some(({ draft }) => draft?.state === "sending") ||
-          ((bot.reading || bot.inbox.length) &&
-            this.placement(botId, bot) !== "later"))
+        (thread.held ||
+          thread.reply ||
+          thread.events.length ||
+          thread.messages.some(({ draft }) => draft?.state === "sending") ||
+          ((thread.reading || thread.inbox.length) &&
+            this.placement(threadId, thread) !== "later"))
       )
         next = Math.min(next, now + tickMs);
-      else if (bot.held) next = Math.min(next, now + 60_000);
+      else if (thread.held) next = Math.min(next, now + 60_000);
       if (mine)
-        for (const { closed, until } of bot.paused)
+        for (const { closed, until } of thread.paused)
           if (until !== null && !closed)
             next = Math.min(next, Math.max(until, now + tickMs));
-      for (const { enabled, nextRunAt } of bot.routines)
+      for (const { enabled, nextRunAt } of thread.routines)
         if (enabled && nextRunAt !== null)
           // One due that another server runs is looked at again in a while,
           // in case it doesn't.
@@ -1123,10 +1176,10 @@ export class Bots {
     return next === Infinity ? null : next;
   }
 
-  // Takes no more commands and stops every run and voice chat, settling
-  // once the commands taken before and the runs have ended, with what
-  // either changed in the background since (a routine due, a webhook, a
-  // wake, a bot let go) and every write of theirs.
+  // Takes no more commands and stops every run and voice chat, settling once
+  // the commands taken before and the runs have ended, with what either changed
+  // in the background since (a routine due, a webhook, a wake, a thread let go)
+  // and every write of theirs.
   async close() {
     this.closed = true;
     this.stopping.abort();
@@ -1134,10 +1187,10 @@ export class Bots {
     if (this.scanner) clearInterval(this.scanner);
     this.listen();
     this.features.stop();
-    for (const bot of this.bots.values()) {
-      bot.abort?.abort();
-      bot.calls += 1;
-      bot.call?.close();
+    for (const thread of this.threads.values()) {
+      thread.abort?.abort();
+      thread.calls += 1;
+      thread.call?.close();
     }
     const pending = () => [
       ...this.runs,
@@ -1151,95 +1204,100 @@ export class Bots {
     }
   }
 
-  // Whether nothing here is under way: no bot held, no command or run.
+  // Whether nothing here is under way: no thread held, no command or run.
   idle() {
     return this.running() === 0 && this.runs.size === 0;
   }
 
-  // The bots this server writes, as Multiwork shows them, each with its
-  // hook, made and kept with the bot the first time, so every server that
-  // writes it after publishes the same. Only the texts in their mail to
-  // that account are counted.
+  // The bot, as Multiwork shows it, from the server writing its main thread,
+  // which Multiwork wakes, with a hook made and kept with that thread the first
+  // time, so every server that writes it after publishes the same. Only the
+  // texts in its mail to that account are counted.
   async roster(account: string): Promise<RosterBot[]> {
-    const roster: RosterBot[] = [];
-    for (const [botId, bot] of [...this.bots]) {
-      if (!this.mine(botId)) continue;
-      if (!bot.multiwork)
-        await this.exclusive(botId, async () => {
-          if (bot.multiwork || !this.bots.has(botId) || !this.mine(botId))
-            return;
-          const hook = newHook();
-          await this.write(botId, files.multiwork, hook);
-          bot.multiwork = hook;
-        });
-      if (!bot.multiwork || !this.bots.has(botId)) continue;
-      roster.push({
-        ...(bot.saved.accessories
-          ? { accessories: bot.saved.accessories }
-          : {}),
-        drafts: bot.messages.filter(
+    const threadId = this.main();
+    const thread = this.threads.get(threadId);
+    if (!thread || !this.mine(threadId)) return [];
+    if (!thread.multiwork)
+      await this.exclusive(threadId, async () => {
+        if (
+          thread.multiwork ||
+          !this.threads.has(threadId) ||
+          !this.mine(threadId)
+        )
+          return;
+        const hook = newHook();
+        await this.write(threadId, files.multiwork, hook);
+        thread.multiwork = hook;
+      });
+    if (!thread.multiwork || !this.threads.has(threadId)) return [];
+    const { accessories, hue, name } = this.bot();
+    return [
+      {
+        accessories,
+        drafts: thread.messages.filter(
           ({ draft }) =>
             undecided(draft) &&
             draft?.multiwork?.mail &&
             draft.multiwork.account === account,
         ).length,
-        hook: bot.multiwork,
-        hue: bot.saved.hue,
-        id: botId,
-        name: bot.saved.name,
-        working: this.status(botId, bot).working,
-      });
-    }
-    return roster;
+        hook: thread.multiwork,
+        hue,
+        id: threadId,
+        name,
+        working: this.status(threadId, thread).working,
+      },
+    ];
   }
 
-  hook(botId: string) {
-    return this.bots.get(botId)?.multiwork ?? null;
+  hook(threadId: string) {
+    return this.threads.get(threadId)?.multiwork ?? null;
   }
 
-  // A wake from Multiwork for a bot this server writes, taken in the same
+  // A wake from Multiwork for a thread this server writes, taken in the same
   // write as its inbox, to run alone. One taken before settles once every
-  // server has it; a deleted bot's is let go.
+  // server has it; a deleted thread's is let go.
   wakeFromMultiwork(
-    botId: string,
+    threadId: string,
     wakeId: string,
     account: string,
     text: string,
   ) {
-    return this.exclusive(botId, async () => {
-      const bot = this.bots.get(botId);
-      if (!bot) return;
-      if (!this.mine(botId))
-        throw new Error("Another server writes this bot now.");
-      if (bot.wakes[wakeId]) {
-        if (!(await this.save(botId, bot)).reached) throw new Error(unreached);
+    return this.exclusive(threadId, async () => {
+      const thread = this.threads.get(threadId);
+      if (!thread) return;
+      if (!this.mine(threadId)) throw notMine();
+      if (thread.wakes[wakeId]) {
+        if (!(await this.save(threadId, thread)).reached)
+          throw new Error(unreached);
         return;
       }
       const now = Date.now();
-      for (const [id, { at }] of Object.entries(bot.wakes))
-        if (at < now - keepWakesMs) delete bot.wakes[id];
-      bot.wakes[wakeId] = { account, at: now, mail: null };
-      if (!(await this.wake(botId, bot, text, `${multiworkWake}${wakeId}`)))
+      for (const [id, { at }] of Object.entries(thread.wakes))
+        if (at < now - keepWakesMs) delete thread.wakes[id];
+      thread.wakes[wakeId] = { account, at: now, mail: null };
+      if (
+        !(await this.wake(threadId, thread, text, `${multiworkWake}${wakeId}`))
+      )
         throw new Error(unreached);
     });
   }
 
-  // A bot's mail Multiwork doesn't have yet: its answers to wakes, and
-  // the emails whose texts changed since Multiwork last took them. Only for
-  // the account this computer is linked to, as each wake, and each text
-  // written while answering one, keeps the account it came from; and not yet
-  // again for one that failed less than a minute ago.
-  private unsentMail(botId: string, bot: Record) {
+  // A thread's mail Multiwork doesn't have yet: its answers to wakes, and the
+  // emails whose texts changed since Multiwork last took them. Only for the
+  // account this computer is linked to, as each wake, and each text written
+  // while answering one, keeps the account it came from; and not yet again for
+  // one that failed less than a minute ago.
+  private unsentMail(threadId: string, thread: Record) {
     const due = (key: string, account: string) =>
       this.options.multiwork.answers(account) &&
       (this.mailRetry.get(key) ?? 0) <= Date.now();
     const recent = Date.now() - keepWakesMs;
     const answers = new Map<string, string>();
     const texts = new Map<string, MailDraft[]>();
-    if (!this.mine(botId)) return { answers, texts };
-    for (const [wakeId, { account, mail }] of Object.entries(bot.wakes))
+    if (!this.mine(threadId)) return { answers, texts };
+    for (const [wakeId, { account, mail }] of Object.entries(thread.wakes))
       if (mail !== null && due(wakeId, account)) answers.set(wakeId, mail);
-    for (const { draft, id } of bot.messages) {
+    for (const { draft, id } of thread.messages) {
       if (!draft?.multiwork) continue;
       const {
         chat: _,
@@ -1251,12 +1309,12 @@ export class Bots {
           texts.set(mail, [...(texts.get(mail) ?? []), { ...text, id }]);
       } else if (
         // Its run ended with no reply, which the text goes to the user in.
-        bot.wakes[wake]?.mail === null &&
+        thread.wakes[wake]?.mail === null &&
         due(wake, account) &&
         ![
-          ...(bot.reading ?? []),
-          ...bot.inbox.map(({ id }) => id),
-          ...bot.paused.flatMap(({ reading }) => reading),
+          ...(thread.reading ?? []),
+          ...thread.inbox.map(({ id }) => id),
+          ...thread.paused.flatMap(({ reading }) => reading),
         ].includes(`${multiworkWake}${wake}`)
       )
         answers.set(wake, wroteTexts);
@@ -1267,13 +1325,13 @@ export class Bots {
   // Sends it, from the server writing the bot. Multiwork mails one answer
   // for a wake however often it is sent, and an email's texts follow it.
   private sendMail() {
-    for (const [botId, bot] of this.bots) {
-      if (this.closed || this.mailing.has(botId)) continue;
-      const { answers, texts } = this.unsentMail(botId, bot);
+    for (const [threadId, thread] of this.threads) {
+      if (this.closed || this.mailing.has(threadId)) continue;
+      const { answers, texts } = this.unsentMail(threadId, thread);
       if (!answers.size && !texts.size) continue;
-      this.mailing.add(botId);
-      void this.mail(botId, bot, answers, texts).finally(() => {
-        this.mailing.delete(botId);
+      this.mailing.add(threadId);
+      void this.mail(threadId, thread, answers, texts).finally(() => {
+        this.mailing.delete(threadId);
         // What changed meanwhile, and the texts under an answer just sent.
         this.sendMail();
       });
@@ -1282,8 +1340,8 @@ export class Bots {
 
   // Each apart, so one Multiwork doesn't take holds up no other.
   private async mail(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     answers: Map<string, string>,
     texts: Map<string, MailDraft[]>,
   ) {
@@ -1294,34 +1352,34 @@ export class Bots {
         this.mailRetry.delete(key);
       } catch (error) {
         this.mailRetry.set(key, Date.now() + mailRetryMs);
-        this.options.onError(botId, error);
+        this.options.onError(threadId, error);
       }
     };
     for (const [wakeId, text] of answers)
       await attempt(wakeId, async () => {
-        const { account } = bot.wakes[wakeId]!;
-        const mail = await multiwork.answer(botId, wakeId, account, text);
-        await this.exclusive(botId, async () => {
-          if (!this.mine(botId)) return;
+        const { account } = thread.wakes[wakeId]!;
+        const mail = await multiwork.answer(threadId, wakeId, account, text);
+        await this.exclusive(threadId, async () => {
+          if (!this.mine(threadId)) return;
           // Its texts keep the email they are in, past the wake.
-          await this.noteDrafts(botId, bot, (draft) =>
+          await this.noteDrafts(threadId, thread, (draft) =>
             draft.multiwork?.wake === wakeId ? { mail } : null,
           );
-          const wake = bot.wakes[wakeId];
+          const wake = thread.wakes[wakeId];
           if (wake?.mail !== text) return;
           wake.mail = null;
-          await this.save(botId, bot);
+          await this.save(threadId, thread);
         });
       });
     for (const [mail, drafts] of texts)
       await attempt(mail, async () => {
-        const account = bot.messages.find(({ id }) => id === drafts[0]!.id)!
+        const account = thread.messages.find(({ id }) => id === drafts[0]!.id)!
           .draft!.multiwork!.account;
-        await multiwork.showDrafts(botId, mail, account, drafts);
+        await multiwork.showDrafts(threadId, mail, account, drafts);
         const told = new Map(drafts.map(({ at, id }) => [id, at]));
-        await this.exclusive(botId, async () => {
-          if (!this.mine(botId)) return;
-          await this.noteDrafts(botId, bot, (_, id) =>
+        await this.exclusive(threadId, async () => {
+          if (!this.mine(threadId)) return;
+          await this.noteDrafts(threadId, thread, (_, id) =>
             told.has(id) ? { told: told.get(id)! } : null,
           );
         });
@@ -1330,17 +1388,17 @@ export class Bots {
 
   // Keeps what Multiwork has of the bot's texts.
   private async noteDrafts(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     noted: (draft: Draft, id: string) => Partial<DraftMail> | null,
   ) {
     if (
-      !bot.messages.some(
+      !thread.messages.some(
         ({ draft, id }) => draft?.multiwork && noted(draft, id),
       )
     )
       return;
-    await this.saveConversation(botId, bot, ({ messages }) => ({
+    await this.saveConversation(threadId, thread, ({ messages }) => ({
       messages: messages.map((message) => {
         const { draft, id } = message;
         const note = draft?.multiwork && noted(draft, id);
@@ -1358,13 +1416,13 @@ export class Bots {
   // it went, by the server writing the bot: that Mac sends one once however
   // often it is asked. One it says nothing of for long may have gone.
   private sendDrafts() {
-    for (const [botId, bot] of this.bots) {
-      if (this.closed || !this.mine(botId)) continue;
-      for (const { draft, id } of bot.messages) {
+    for (const [threadId, thread] of this.threads) {
+      if (this.closed || !this.mine(threadId)) continue;
+      for (const { draft, id } of thread.messages) {
         if (draft?.state !== "sending" || this.sending.has(id)) continue;
         this.sending.add(id);
-        const sent = this.sendDraft(botId, id, draft)
-          .catch((error: unknown) => this.options.onError(botId, error))
+        const sent = this.sendDraft(threadId, id, draft)
+          .catch((error: unknown) => this.options.onError(threadId, error))
           .finally(() => {
             this.sending.delete(id);
             this.runs.delete(sent);
@@ -1374,9 +1432,9 @@ export class Bots {
     }
   }
 
-  private async sendDraft(botId: string, messageId: string, draft: Draft) {
+  private async sendDraft(threadId: string, messageId: string, draft: Draft) {
     const answered = (await this.options
-      .ask({ botId, hostId: draft.hostId, messageId, type: "draft.send" })
+      .ask({ threadId, hostId: draft.hostId, messageId, type: "draft.send" })
       .catch(() => null)) as DraftOutcome | null;
     const outcome =
       answered ??
@@ -1384,15 +1442,19 @@ export class Bots {
         ? { at: Date.now(), state: "unsure" as const }
         : null);
     if (!outcome) return;
-    await this.exclusive(botId, async () => {
-      const now = this.bots
-        .get(botId)
+    await this.exclusive(threadId, async () => {
+      const now = this.threads
+        .get(threadId)
         ?.messages.find(({ id }) => id === messageId)?.draft;
       // Another server writes the bot now, or the draft changed meanwhile.
-      if (!this.mine(botId) || now?.state !== "sending" || now.at !== draft.at)
+      if (
+        !this.mine(threadId) ||
+        now?.state !== "sending" ||
+        now.at !== draft.at
+      )
         return;
       const { error: _, ...rest } = now;
-      await this.putDraft(botId, messageId, { ...rest, ...outcome });
+      await this.putDraft(threadId, messageId, { ...rest, ...outcome });
       this.sendMail();
     });
   }
@@ -1400,18 +1462,18 @@ export class Bots {
   // Keeps what became of a draft, or leaves it as it was when that can't be
   // saved: until it is, no one is told it. Two computers' clocks may differ,
   // and what came after is still told by `at`.
-  private async putDraft(botId: string, messageId: string, changed: Draft) {
-    const bot = this.bot(botId);
-    const { draft: before } = this.message(bot, messageId);
+  private async putDraft(threadId: string, messageId: string, changed: Draft) {
+    const thread = this.thread(threadId);
+    const { draft: before } = this.message(thread, messageId);
     const draft = { ...changed, at: Math.max(changed.at, before!.at + 1) };
-    await this.changeMessage(botId, bot, messageId, (message) =>
+    await this.changeMessage(threadId, thread, messageId, (message) =>
       furtherDraft(draft, message.draft) ? withDraft(message, draft) : message,
     );
   }
 
   // A draft the user sent, as this server's copy of the conversation has it.
-  approved(botId: string, messageId: string) {
-    const { draft } = this.message(this.bot(botId), messageId);
+  approved(threadId: string, messageId: string) {
+    const { draft } = this.message(this.thread(threadId), messageId);
     if (draft?.state !== "sending")
       throw new Error("The user hasn't sent that here yet.");
     if (draft.hostId !== this.options.hostId)
@@ -1419,11 +1481,11 @@ export class Bots {
     return draft;
   }
 
-  // A text a bot writes for the user to send from this Mac, shown in its
+  // A text a thread writes for the user to send from this Mac, shown in its
   // conversation once: one like it that still waits stands for it.
   private async draft(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     to: string,
     text: string,
     wakeId: string | null,
@@ -1434,58 +1496,62 @@ export class Bots {
       `It waits for the user to send it to ${recipient.to}, ${where}in your conversation with them in Multibots.`;
     const underReply = "under your reply in Multiwork and ";
     let answer = "";
-    const kept = await this.saveConversation(botId, bot, ({ messages }) => {
-      if (fenced()) throw new Error("This run is over.");
-      const alike = messages.find(
-        ({ draft }) =>
-          undecided(draft) &&
-          draft!.hostId === this.options.hostId &&
-          draft!.text === text &&
-          draft!.chat === recipient.chat &&
-          draft!.address === recipient.address,
-      )?.draft;
-      // It stays where it was first written.
-      if (alike) {
-        answer = told(
-          !alike.multiwork
-            ? ""
-            : alike.multiwork.wake === wakeId
-              ? underReply
-              : "under an earlier reply of yours in Multiwork and ",
-        );
-        return {};
-      }
-      const wake = wakeId === null ? undefined : bot.wakes[wakeId];
-      if (
-        wake &&
-        messages.filter(({ draft }) => draft?.multiwork?.wake === wakeId)
-          .length >= maxMailDrafts
-      )
-        throw new Error(
-          `A reply in Multiwork carries at most ${maxMailDrafts} texts. Say which are left.`,
-        );
-      answer = told(wake ? underReply : "");
-      const at = Date.now();
-      return {
-        messages: [
-          ...messages,
-          withDraft(
-            { at, id: randomUUID(), role: "bot", text: "" },
-            {
-              ...recipient,
-              at,
-              hostId: this.options.hostId,
-              kind: "imessage",
-              ...(wake
-                ? { multiwork: { account: wake.account, wake: wakeId! } }
-                : {}),
-              state: "waiting",
-              text,
-            },
-          ),
-        ],
-      };
-    });
+    const kept = await this.saveConversation(
+      threadId,
+      thread,
+      ({ messages }) => {
+        if (fenced()) throw new Error("This run is over.");
+        const alike = messages.find(
+          ({ draft }) =>
+            undecided(draft) &&
+            draft!.hostId === this.options.hostId &&
+            draft!.text === text &&
+            draft!.chat === recipient.chat &&
+            draft!.address === recipient.address,
+        )?.draft;
+        // It stays where it was first written.
+        if (alike) {
+          answer = told(
+            !alike.multiwork
+              ? ""
+              : alike.multiwork.wake === wakeId
+                ? underReply
+                : "under an earlier reply of yours in Multiwork and ",
+          );
+          return {};
+        }
+        const wake = wakeId === null ? undefined : thread.wakes[wakeId];
+        if (
+          wake &&
+          messages.filter(({ draft }) => draft?.multiwork?.wake === wakeId)
+            .length >= maxMailDrafts
+        )
+          throw new Error(
+            `A reply in Multiwork carries at most ${maxMailDrafts} texts. Say which are left.`,
+          );
+        answer = told(wake ? underReply : "");
+        const at = Date.now();
+        return {
+          messages: [
+            ...messages,
+            withDraft(
+              { at, id: randomUUID(), role: "bot", text: "" },
+              {
+                ...recipient,
+                at,
+                hostId: this.options.hostId,
+                kind: "imessage",
+                ...(wake
+                  ? { multiwork: { account: wake.account, wake: wakeId! } }
+                  : {}),
+                state: "waiting",
+                text,
+              },
+            ),
+          ],
+        };
+      },
+    );
     if (!kept) throw new Error("It couldn't be kept for the user to send.");
     return answer;
   }
@@ -1497,11 +1563,11 @@ export class Bots {
     );
   }
 
-  // A card a feature shows in a bot's conversation, in a message of its own,
+  // A card a feature shows in a thread's conversation, in a message of its own,
   // waiting for the user if its kind is one they decide; `fenced` says a run
   // that shows it is over.
   private async showCard<D>(
-    botId: string,
+    threadId: string,
     feature: string,
     kind: string,
     data: D,
@@ -1509,12 +1575,11 @@ export class Bots {
     // Told its id before the user can answer it.
     made?: (cardId: string) => void,
   ): Promise<Card<D>> {
-    const bot = this.bot(botId);
+    const thread = this.thread(threadId);
     const found = this.features.kinds.get(kind);
     if (found?.feature !== feature)
       throw new Error(`${feature} has no card of the kind ${kind}.`);
-    if (!this.mine(botId))
-      throw new Error("Another server writes this bot now.");
+    if (!this.mine(threadId)) throw notMine();
     const at = Date.now();
     const card: Card<D> = {
       at,
@@ -1536,20 +1601,24 @@ export class Bots {
       },
       [card],
     );
-    const kept = await this.saveConversation(botId, bot, ({ messages }) => {
-      if (fenced?.()) throw new Error("This run is over.");
-      return { messages: [...messages, message] };
-    });
-    if (!kept) throw new Error("That bot is gone.");
+    const kept = await this.saveConversation(
+      threadId,
+      thread,
+      ({ messages }) => {
+        if (fenced?.()) throw new Error("This run is over.");
+        return { messages: [...messages, message] };
+      },
+    );
+    if (!kept) throw gone();
     // One that only shows something is nothing to say in a voice chat.
-    if (found.kind.decide) bot.call?.speak(message.text);
+    if (found.kind.decide) thread.call?.speak(message.text);
     return card;
   }
 
-  // Files of a bot's library, shown in a message of its own, unless `fenced`
+  // Files of a thread's library, shown in a message of its own, unless `fenced`
   // says the run that shows them is over.
   private async showFiles(
-    botId: string,
+    threadId: string,
     shown: Attachment[],
     text: string,
     fenced: () => boolean,
@@ -1562,27 +1631,27 @@ export class Bots {
       text,
     };
     const kept = await this.saveConversation(
-      botId,
-      this.bot(botId),
+      threadId,
+      this.thread(threadId),
       ({ messages }) => {
         if (fenced()) throw new Error("This run is over.");
         return { messages: [...messages, message] };
       },
     );
-    if (!kept) throw new Error("That bot is gone.");
+    if (!kept) throw gone();
   }
 
   // What a card that asks for a run says of its call, once it is done.
-  private goes(bot: Record, cardId: string): true | string {
-    const card = this.card(bot, cardId);
+  private goes(thread: Record, cardId: string): true | string {
+    const card = this.card(thread, cardId);
     return card?.state === "done"
       ? (this.features.kinds.get(card.kind)?.kind.goes?.(card) ??
           "It can't be told what the user answered.")
       : "The card that asked the user is gone.";
   }
 
-  private card(bot: Record, cardId: string) {
-    for (const { cards } of bot.messages) {
+  private card(thread: Record, cardId: string) {
+    for (const { cards } of thread.messages) {
       const card = cards?.find(({ id }) => id === cardId);
       if (card) return card;
     }
@@ -1590,18 +1659,18 @@ export class Bots {
 
   // Closes cards that asked for a run and weren't answered.
   private async closeCards(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     which: (card: Card) => boolean,
   ) {
-    for (const { cards, id } of bot.messages)
+    for (const { cards, id } of thread.messages)
       for (const card of cards ?? [])
         if (
           card.state === "waiting" &&
           this.features.kinds.get(card.kind)?.kind.goes &&
           which(card)
         )
-          await this.putCard(botId, bot, id, card.id, (now) =>
+          await this.putCard(threadId, thread, id, card.id, (now) =>
             now.state === "waiting"
               ? { ...now, choice: "expired", state: "done" }
               : now,
@@ -1610,50 +1679,52 @@ export class Bots {
 
   // Has the bot go on with each run that waits whose cards are all answered,
   // or closed as their time is up, by the server writing it.
-  private async goOn(botId: string, bot: Record) {
-    if (!this.mine(botId) || this.bots.get(botId) !== bot) return;
+  private async goOn(threadId: string, thread: Record) {
+    if (!this.mine(threadId) || this.threads.get(threadId) !== thread) return;
     const now = Date.now();
-    for (const { calls, closed, id, until } of [...bot.paused]) {
+    for (const { calls, closed, id, until } of [...thread.paused]) {
       const key = `${answered}${id}`;
       if (
         closed ||
-        bot.reading?.includes(key) ||
-        bot.inbox.some((each) => each.id === key)
+        thread.reading?.includes(key) ||
+        thread.inbox.some((each) => each.id === key)
       )
         continue;
       if (until !== null && until <= now)
-        await this.closeCards(botId, bot, (card) =>
+        await this.closeCards(threadId, thread, (card) =>
           calls.some(({ cardId }) => cardId === card.id),
         );
       if (
-        calls.every(({ cardId }) => this.card(bot, cardId)?.state !== "waiting")
+        calls.every(
+          ({ cardId }) => this.card(thread, cardId)?.state !== "waiting",
+        )
       )
-        await this.wake(botId, bot, answeredText, key);
+        await this.wake(threadId, thread, answeredText, key);
     }
   }
 
   // Runs that wait, those `which` says, no longer do.
-  private letGo(bot: Record, which: (key: string) => boolean) {
-    for (const paused of bot.paused)
+  private letGo(thread: Record, which: (key: string) => boolean) {
+    for (const paused of thread.paused)
       if (which(`${answered}${paused.id}`)) paused.closed = true;
   }
 
   // The run that waited which what the bot reads takes on again.
-  private takenOn(bot: Record) {
-    const [first] = bot.reading ?? [];
-    return bot.paused.find(({ id }) => first === `${answered}${id}`);
+  private takenOn(thread: Record) {
+    const [first] = thread.reading ?? [];
+    return thread.paused.find(({ id }) => first === `${answered}${id}`);
   }
 
   // What its run reads, or read before it waited for the user.
-  private reads(bot: Record) {
-    return this.behind(bot, bot.reading ?? []);
+  private reads(thread: Record) {
+    return this.behind(thread, thread.reading ?? []);
   }
 
   // Ids of its inbox, what a run that waits read in place of its own.
-  private behind(bot: Record, ids: string[]) {
+  private behind(thread: Record, ids: string[]) {
     return ids.flatMap(
       (key) =>
-        bot.paused.find(({ id }) => key === `${answered}${id}`)?.reading ?? [
+        thread.paused.find(({ id }) => key === `${answered}${id}`)?.reading ?? [
           key,
         ],
     );
@@ -1662,67 +1733,72 @@ export class Bots {
   // Keeps a card as `change` makes it, saying so in plain words, later than
   // it was.
   private async putCard(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     messageId: string,
     cardId: string,
     change: (card: Card) => Card,
   ) {
-    const kept = await this.changeMessage(botId, bot, messageId, (message) =>
-      message.cards
-        ? withCards(
-            message,
-            message.cards.map((card) => {
-              if (card.id !== cardId) return card;
-              const next = {
-                ...change(card),
-                at: Math.max(Date.now(), card.at + 1),
-              };
-              const text = this.features.kinds.get(card.kind)?.kind.text(next);
-              return { ...next, text: text ?? next.text };
-            }),
-          )
-        : message,
+    const kept = await this.changeMessage(
+      threadId,
+      thread,
+      messageId,
+      (message) =>
+        message.cards
+          ? withCards(
+              message,
+              message.cards.map((card) => {
+                if (card.id !== cardId) return card;
+                const next = {
+                  ...change(card),
+                  at: Math.max(Date.now(), card.at + 1),
+                };
+                const text = this.features.kinds
+                  .get(card.kind)
+                  ?.kind.text(next);
+                return { ...next, text: text ?? next.text };
+              }),
+            )
+          : message,
     );
-    if (!kept) throw new Error("That bot is gone.");
+    if (!kept) throw gone();
   }
 
   // A feature changes a card it showed.
   private async changeCard(
-    botId: string,
+    threadId: string,
     feature: string,
     cardId: string,
     change: (card: Card) => Partial<Pick<Card, "data" | "state">>,
   ) {
-    const bot = this.bot(botId);
-    const message = bot.messages.find(({ cards }) =>
+    const thread = this.thread(threadId);
+    const message = thread.messages.find(({ cards }) =>
       cards?.some(
         ({ id, kind }) =>
           id === cardId && this.features.kinds.get(kind)?.feature === feature,
       ),
     );
     if (!message) throw new Error("That card is gone.");
-    if (!this.mine(botId))
-      throw new Error("Another server writes this bot now.");
-    await this.putCard(botId, bot, message.id, cardId, (card) => ({
+    if (!this.mine(threadId)) throw notMine();
+    await this.putCard(threadId, thread, message.id, cardId, (card) => ({
       ...card,
       ...change(card),
     }));
   }
 
-  // The server that writes a bot now: the one holding it, else the one the
-  // user has it run on, once every server knows of that, else one of the
-  // user's computers, Multibots Cloud writing it only while none is online.
-  writer(botId: string) {
+  // The server that writes a thread now: the one holding it, else the one the
+  // user has it run on, else one of the user's
+  // computers, Multibots Cloud writing it only while none is online.
+  writer(threadId: string) {
     const servers = this.options.servers();
-    const bot = this.bots.get(botId);
+    const thread = this.threads.get(threadId);
     const online = (id?: string | null) =>
       id && servers.some((each) => each.id === id) ? id : null;
-    const held = online(bot?.held);
+    const held = online(thread?.held);
     if (held) return held;
-    const pin = online(bot?.saved.runsOn?.id);
-    if (pin && servers.every(({ pins }) => pins)) return pin;
-    return picked(botId, servers) ?? this.options.hostId;
+    const pin = online(thread?.saved.runsOn?.id);
+    if (pin) return pin;
+    return picked(threadId, servers) ?? this.options.hostId;
   }
 
   // Whether this server is the one that does what one alone should for a
@@ -1734,18 +1810,18 @@ export class Bots {
     return picked(feature, able) === this.options.hostId;
   }
 
-  private mine(botId: string) {
-    return this.writer(botId) === this.options.hostId;
+  private mine(threadId: string) {
+    return this.writer(threadId) === this.options.hostId;
   }
 
-  // How many bots this server holds.
+  // How many threads this server holds.
   running() {
-    return [...this.bots.values()].filter(
-      (bot) => bot.held === this.options.hostId,
+    return [...this.threads.values()].filter(
+      (thread) => thread.held === this.options.hostId,
     ).length;
   }
 
-  // Which servers are online changed: those whose bots this server writes
+  // Which servers are online changed: those whose threads this server writes
   // now take on what the others left, a run included, and listen to their
   // webhooks.
   serversChanged() {
@@ -1753,73 +1829,80 @@ export class Bots {
     for (const from of this.heard.values())
       for (const by of [...from.keys()]) if (!online.has(by)) from.delete(by);
     if (!this.started) return;
-    for (const [botId, bot] of this.bots) this.takeOn(botId, bot);
+    for (const [threadId, thread] of this.threads)
+      this.takeOn(threadId, thread);
     this.listen();
   }
 
-  // A bot this server may write now goes on here with what it was left.
-  private takeOn(botId: string, bot: Record) {
-    this.later(botId, async () => {
-      if (this.mine(botId) && bot.held !== this.options.hostId)
-        await this.resume(botId, bot);
+  // A thread this server may write now goes on here with what it was left.
+  private takeOn(threadId: string, thread: Record) {
+    this.later(threadId, async () => {
+      if (this.mine(threadId) && thread.held !== this.options.hostId)
+        await this.resume(threadId, thread);
     });
   }
 
-  // What the bots this server writes are doing, those doing anything.
+  // What the threads this server writes are doing, those doing anything.
   statuses(): [string, Status][] {
-    return [...this.bots]
+    return [...this.threads]
       .filter(
-        ([botId, bot]) =>
-          this.mine(botId) &&
-          (bot.working || bot.call || this.waits(botId, bot)),
+        ([threadId, thread]) =>
+          this.mine(threadId) &&
+          (thread.working || thread.call || this.waits(threadId, thread)),
       )
-      .map(([botId, bot]) => [botId, this.status(botId, bot)]);
+      .map(([threadId, thread]) => [threadId, this.status(threadId, thread)]);
   }
 
   // Whether the bot has something to read that waits for a server with a
   // model to have what it missed of it.
-  private waits(botId: string, bot: Record) {
+  private waits(threadId: string, thread: Record) {
     return (
-      !bot.working &&
-      Boolean(bot.reading || bot.inbox.length) &&
-      this.placement(botId, bot) === "later"
+      !thread.working &&
+      Boolean(thread.reading || thread.inbox.length) &&
+      this.placement(threadId, thread) === "later"
     );
   }
 
-  // What other servers said of the bots they write, for a computer that hears
-  // them only through this one.
-  told(): { from: string; botId: string; status: Status }[] {
-    return [...this.heard].flatMap(([botId, from]) =>
-      [...from].map(([id, status]) => ({ botId, from: id, status })),
+  // What other servers said of the threads they write, for a computer that
+  // hears them only through this one.
+  told(): { from: string; threadId: string; status: Status }[] {
+    return [...this.heard].flatMap(([threadId, from]) =>
+      [...from].map(([id, status]) => ({ threadId, from: id, status })),
     );
   }
 
-  // Another server says what a bot it writes is doing.
-  hear(from: string, botId: string, status: Status) {
-    this.heard.set(botId, new Map(this.heard.get(botId)).set(from, status));
+  // Another server says what a thread it writes is doing.
+  hear(from: string, threadId: string, status: Status) {
+    this.heard.set(
+      threadId,
+      new Map(this.heard.get(threadId)).set(from, status),
+    );
   }
 
-  // A file of a bot another server wrote is here now.
-  async applied(botId: string, path: string) {
-    // The folder the bots share is no bot: its windows read it anew.
-    if (botId === sharedId) {
-      this.options.onChange(sharedId, { feature: featureOf(path) });
+  // A file of a thread another server wrote is here now.
+  async applied(threadId: string, path: string) {
+    // The folder the threads share is no thread: its windows read it anew.
+    if (threadId === sharedId) {
+      if (path === identityFile && !this.options.bot) {
+        this.identity = await this.shared<Identity | null>(identityFile, null);
+        this.options.onChange(null);
+      } else this.options.onChange(sharedId, { feature: featureOf(path) });
       return;
     }
-    const bot = this.bots.get(botId);
+    const thread = this.threads.get(threadId);
     if (path === deleted) {
-      if (!bot) return;
-      this.forget(bot);
-      this.bots.delete(botId);
+      if (!thread) return;
+      this.forget(thread);
+      this.threads.delete(threadId);
       this.options.onChange(null);
       return;
     }
-    if (!bot) {
+    if (!thread) {
       // A new bot, once its details have come.
       if (path !== files.saved) return;
-      const made = await this.read(botId);
-      if (!made || this.bots.has(botId)) return;
-      this.bots.set(botId, made);
+      const made = await this.read(threadId);
+      if (!made || this.threads.has(threadId)) return;
+      this.threads.set(threadId, made);
       // One made with a webhook routine is listened to from the first.
       this.listen();
       this.options.onChange(null);
@@ -1827,55 +1910,55 @@ export class Bots {
     }
     switch (path) {
       case files.saved: {
-        const read = await this.read(botId);
+        const read = await this.read(threadId);
         if (!read) break;
-        const before = bot.saved.runsOn?.id;
-        bot.saved = read.saved;
-        if (this.started && before !== bot.saved.runsOn?.id) {
-          this.takeOn(botId, bot);
+        const before = thread.saved.runsOn?.id;
+        thread.saved = read.saved;
+        if (this.started && before !== thread.saved.runsOn?.id) {
+          this.takeOn(threadId, thread);
           this.listen();
         }
         break;
       }
       case files.conversation:
-        Object.assign(bot, await this.readConversation(botId));
+        Object.assign(thread, await this.readConversation(threadId));
         break;
       // Either may complete what a webhook needs to be listened to.
       case files.routines:
-        bot.routines = await this.readJson(botId, files.routines, []);
+        thread.routines = await this.readJson(threadId, files.routines, []);
         this.listen();
         break;
       case files.webhooks:
-        bot.webhooks = await this.readJson(botId, files.webhooks, {});
+        thread.webhooks = await this.readJson(threadId, files.webhooks, {});
         this.listen();
         break;
       case files.multiwork:
-        bot.multiwork = await this.readJson(botId, files.multiwork, null);
+        thread.multiwork = await this.readJson(threadId, files.multiwork, null);
         break;
       case files.whiteboard:
-        bot.whiteboard = await this.readJson(botId, files.whiteboard, []);
-        this.options.onChange(botId, { whiteboard: true });
+        thread.whiteboard = await this.readJson(threadId, files.whiteboard, []);
+        this.options.onChange(threadId, { whiteboard: true });
         return;
       case files.run: {
         // A run another server handed here, or one another server took
         // over, which this one stops.
-        const before = bot.held;
-        Object.assign(bot, await this.readRun(botId));
-        if (bot.held !== this.options.hostId) {
-          bot.lost += 1;
-          bot.abort?.abort();
+        const before = thread.held;
+        Object.assign(thread, await this.readRun(threadId));
+        if (thread.held !== this.options.hostId) {
+          thread.lost += 1;
+          thread.abort?.abort();
         }
         if (
           this.started &&
-          bot.held === this.options.hostId &&
-          !bot.working &&
-          (bot.reading || bot.inbox.length)
+          thread.held === this.options.hostId &&
+          !thread.working &&
+          (thread.reading || thread.inbox.length)
         )
-          this.run(botId, bot);
-        if (before !== bot.held) {
-          this.moved(botId, bot.held);
+          this.run(threadId, thread);
+        if (before !== thread.held) {
+          this.moved(threadId, thread.held);
           this.listen();
-          if ([before, bot.held].includes(this.options.hostId))
+          if ([before, thread.held].includes(this.options.hostId))
             this.options.onRunning();
         }
         break;
@@ -1884,58 +1967,31 @@ export class Bots {
         // What a feature keeps changes only what it answers.
         const feature = path.startsWith("files/") ? undefined : featureOf(path);
         if (path.startsWith("whiteboard/"))
-          this.options.onChange(botId, { whiteboard: true });
+          this.options.onChange(threadId, { whiteboard: true });
         else if (feature && this.features.names.includes(feature))
-          this.options.onChange(botId, { feature });
-        else this.options.onChange(botId);
+          this.options.onChange(threadId, { feature });
+        else this.options.onChange(threadId);
         return;
       }
     }
-    this.options.onChange(botId);
+    this.options.onChange(threadId);
   }
 
-  // A new bot, or the one there is with the id given; one that cannot be
-  // made whole leaves nothing behind. One with a first message has it from the
-  // first, and is held here until it runs, so that no other server needs to
-  // take the message.
-  private async create({
-    accessories,
-    copyOf,
-    files: starting = [],
-    hello,
-    hue,
-    id: wanted,
-    instructions,
-    name,
-    recipe,
-    routines = [],
-    runsOn,
-    voice = defaultVoice,
-  }: NewBot) {
-    const there = wanted && this.bots.get(wanted);
+  // A new thread, or the one there is with the id given; one that cannot be
+  // made whole leaves nothing behind.
+  private async create({ id: wanted, instructions, recipe, title }: NewThread) {
+    const there = wanted && this.threads.get(wanted);
     if (there) return there;
-    if (!Number.isFinite(hue) || hue < 0 || hue >= 360)
-      throw new TypeError(
-        `Bot hue must be between 0 and 360; received ${hue}.`,
-      );
-    const { hostId, replica } = this.options;
-    const sender = hello && this.bot(hello.from).saved.name;
+    const { replica } = this.options;
     const id = wanted && !replica.deleted(wanted) ? wanted : randomUUID();
-    const now = Date.now();
     const made: Saved = {
-      createdAt: now,
-      hue,
+      createdAt: Date.now(),
       id,
-      accessories: accessoriesSchema.parse(
-        accessories ?? defaultAccessories(id),
-      ),
-      instructions: instructions.trim(),
-      name: name.trim() || "Bot",
       pinnedAt: null,
-      ...(runsOn ? { runsOn } : {}),
-      voice,
+      ...(instructions?.trim() && { instructions: instructions.trim() }),
+      ...(title?.trim() && { title: title.trim() }),
     };
-    const bot: Record = {
+    const thread: Record = {
       abort: null,
       call: null,
       calls: 0,
@@ -1944,40 +2000,19 @@ export class Bots {
       context: [],
       deleted: [],
       events: [],
-      held: hello ? hostId : null,
-      inbox: hello
-        ? [
-            {
-              content: `${sentBy(sender!)}\n\n${hello.text}`,
-              id: randomUUID(),
-            },
-          ]
-        : [],
+      held: null,
+      inbox: [],
       paused: [],
       reading: null,
       reply: null,
       runs: {},
       taken: {},
-      term: hello ? 1 : 0,
+      term: 0,
       told: {},
       wakes: {},
-      messages: hello
-        ? [
-            {
-              at: now,
-              from: { botId: hello.from, name: sender! },
-              id: randomUUID(),
-              role: "user",
-              text: hello.text,
-            },
-          ]
-        : [],
+      messages: [],
       recap: null,
-      routines: routines.map((routine) => ({
-        ...routine,
-        id: randomUUID(),
-        nextRunAt: nextOf(routine, now),
-      })),
+      routines: [],
       saved: made,
       webhooks: {},
       multiwork: null,
@@ -1985,139 +2020,115 @@ export class Bots {
       working: null,
     };
     try {
-      for (const [path, content] of starting) {
-        const file = this.folder(id, "files", path);
-        await this.options.disk.mkdir(dirname(file), { recursive: true });
-        await this.options.disk.writeFile(file, content);
-      }
       await this.options.disk.mkdir(this.folder(id, "files"), {
         recursive: true,
       });
-      await replica.scan(id);
-      if (copyOf)
-        for (const file of this.features.copied) {
-          if (!replica.has(copyOf, file)) continue;
-          const kept = await this.options.disk.readFile(
-            this.folder(copyOf, file),
-          );
-          const data = JSON.parse(kept.toString()) as unknown;
-          await replica.write(id, file, () => ({ data }));
-        }
       if (recipe) await this.features.imported(id, recipe);
-      if (routines.length) await this.saveRoutines(id, bot);
-      if (hello) {
-        const { deleted, messages, recap } = bot;
-        await this.write(id, files.conversation, { deleted, messages, recap });
-        await this.save(id, bot);
-      }
-      // Last, as a folder with this is a bot: there at once here, so what
+      // Last, as a folder with this is a thread: there at once here, so what
       // another server writes to it while the rest get it is taken in.
       await replica.write(id, files.saved, () => ({
         data: made,
-        kept: () => this.bots.set(id, bot),
+        kept: () => this.threads.set(id, thread),
       }));
     } catch (error) {
       await replica.delete(id);
       throw error;
     }
-    if (routines.length) this.listen();
     this.options.onChange(null);
-    if (hello)
-      this.later(id, async () => {
-        if (this.bots.get(id) !== bot || !this.mine(id)) return;
-        await this.resume(id, bot);
-        this.options.onRunning();
-      });
-    return bot;
+    return thread;
   }
 
-  private bot(botId: string) {
-    const bot = this.bots.get(botId);
-    if (!bot) throw new Error("That bot is gone.");
-    return bot;
+  // What the user sets of a thread, or the bot as it names one.
+  private async update(
+    threadId: string,
+    thread: Record,
+    {
+      instructions,
+      pinned,
+      runsOn,
+      title,
+    }: Omit<Commands["thread.update"]["args"], "threadId">,
+  ) {
+    if (
+      threadId === this.main() &&
+      (instructions !== undefined || title !== undefined)
+    )
+      throw new Error("The main thread goes by the bot’s own name.");
+    if (instructions !== undefined) thread.saved.instructions = instructions;
+    if (title?.trim()) thread.saved.title = title.trim();
+    if (pinned !== undefined)
+      thread.saved.pinnedAt = pinned ? Date.now() : null;
+    if (runsOn !== undefined) thread.saved.runsOn = runsOn;
+    await this.write(threadId, files.saved, thread.saved);
+    this.options.onChange(threadId);
+    // What waits for the server it ran on goes to the one it runs on now.
+    if (runsOn !== undefined && this.started) {
+      if (this.mine(threadId)) await this.resume(threadId, thread);
+      this.listen();
+    }
+  }
+
+  private thread(threadId: string) {
+    const thread = this.threads.get(threadId);
+    if (!thread) throw gone();
+    return thread;
   }
 
   // What the bot is doing: here, or as the server writing it says.
-  private status(botId: string, bot: Record): Status {
-    const writer = this.writer(botId);
+  private status(threadId: string, thread: Record): Status {
+    const writer = this.writer(threadId);
     if (writer === this.options.hostId) {
       const working =
-        bot.working ??
-        (this.waits(botId, bot)
-          ? `Waiting for ${bot.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
+        thread.working ??
+        (this.waits(threadId, thread)
+          ? `Waiting for ${thread.saved.runsOn?.name ?? this.options.awaited() ?? "a server with a model"}`
           : null);
-      const answers = working === null ? null : this.answers(bot);
-      return {
-        call: bot.call?.id ?? null,
-        working,
-        ...(answers && { workingOn: `${answers.feature}:${answers.about}` }),
-      };
+      return { call: thread.call?.id ?? null, working };
     }
-    const heard = this.heard.get(botId)?.get(writer);
-    return heard
-      ? {
-          call: heard.call,
-          working: heard.working,
-          ...(heard.workingOn && { workingOn: heard.workingOn }),
-        }
-      : { call: null, working: null };
+    return (
+      this.heard.get(threadId)?.get(writer) ?? { call: null, working: null }
+    );
   }
 
-  // The feature whose wake the bot answers now, or will next: null for its
-  // conversation.
-  private nextAnswers(bot: Record) {
-    const [first] = bot.reading ?? bot.inbox.slice(0, 1).map(({ id }) => id);
-    return answersOf(first && this.behind(bot, [first])[0]);
-  }
-
-  // The same, when this server has that feature.
-  private answers(bot: Record) {
-    const answers = this.nextAnswers(bot);
-    return answers && this.features.answers(answers.feature) ? answers : null;
-  }
-
-  private view(botId: string, bot: Record): Bot {
+  private view(threadId: string, thread: Record): Thread {
     let drafts = 0;
     let waiting = 0;
-    for (const message of bot.messages) {
+    for (const message of thread.messages) {
       if (undecided(message.draft)) drafts += 1;
-      if (message.cards) waiting += waitingCards(message);
+      for (const { kind, state } of message.cards ?? [])
+        // One of a feature there is no more waits for nobody.
+        if (state === "waiting" && this.features.shows(kind)) waiting += 1;
     }
-    const asking = bot.paused.flatMap(({ calls, closed, reading }) => {
-      const answers = answersOf(this.behind(bot, reading.slice(0, 1))[0]);
-      const cards = calls
-        .map(({ cardId }) => cardId)
-        .filter((id) => this.card(bot, id)?.state === "waiting");
-      return !closed && answers && cards.length
-        ? [{ cards, on: `${answers.feature}:${answers.about}` }]
-        : [];
-    });
+    const { createdAt, id, pinnedAt, runsOn = null } = thread.saved;
     return {
-      ...bot.saved,
-      ...this.status(botId, bot),
+      createdAt,
       drafts,
-      last: bot.messages.at(-1) ?? null,
-      server: this.writer(botId),
-      ...(waiting ? { waiting } : {}),
-      ...(asking.length ? { asking } : {}),
+      id,
+      last: thread.messages.at(-1) ?? null,
+      pinnedAt,
+      runsOn,
+      server: this.writer(threadId),
+      waiting,
+      ...this.own(thread),
+      ...this.status(threadId, thread),
     };
   }
 
-  // Every bot, oldest first.
+  // Every thread, oldest first.
   list() {
-    return [...this.bots]
-      .map(([id, bot]) => this.view(id, bot))
+    return [...this.threads]
+      .map(([id, thread]) => this.view(id, thread))
       .sort((a, b) => a.createdAt - b.createdAt);
   }
 
-  private async files(botId: string): Promise<BotFile[]> {
-    const root = this.folder(botId, "files");
+  private async files(threadId: string): Promise<ThreadFile[]> {
+    const root = this.folder(threadId, "files");
     // The newest 500 the bot keeps, and as many of what the user sent, which
     // takes no room from them, of the first 5,000 files found, so a folder
     // with a cloned repository in it doesn't slow every look. A file gone
     // between being listed and looked at is left out.
-    const sentIn = this.folder(botId, "files", "attachments") + sep;
-    const found = { kept: [] as BotFile[], sent: [] as BotFile[] };
+    const sentIn = this.folder(threadId, "files", "attachments") + sep;
+    const found = { kept: [] as ThreadFile[], sent: [] as ThreadFile[] };
     let left = 5000;
     const walk = async (dir: string) => {
       const entries = (
@@ -2144,7 +2155,7 @@ export class Bots {
         if (left > 0 && entry.isDirectory()) await walk(join(dir, entry.name));
     };
     await walk(root);
-    const newest = (files: BotFile[]) =>
+    const newest = (files: ThreadFile[]) =>
       files.sort((a, b) => b.modifiedAt - a.modifiedAt).slice(0, 500);
     return [...newest(found.kept), ...newest(found.sent)].sort(
       (a, b) => b.modifiedAt - a.modifiedAt,
@@ -2156,7 +2167,7 @@ export class Bots {
   ): Promise<ResultOf<K>> {
     if (this.closed)
       return Promise.reject(
-        new Error("That bot just moved to another server. Try again."),
+        new Error("That thread just moved to another server. Try again."),
       );
     const done = this.act(command) as Promise<ResultOf<K>>;
     this.runs.add(done);
@@ -2169,234 +2180,215 @@ export class Bots {
 
   private async act(command: Command): Promise<ResultOf<Command["type"]>> {
     const elsewhere =
-      "botId" in command && command.botId !== undefined
-        ? this.features.elsewhere(command.botId)
+      "threadId" in command && command.threadId !== undefined
+        ? this.features.elsewhere(command.threadId)
         : null;
     if (elsewhere)
-      return (await elsewhere(command as BotCommand)) as ResultOf<
+      return (await elsewhere(command as ThreadCommand)) as ResultOf<
         Command["type"]
       >;
     switch (command.type) {
-      case "bots.list":
-        return this.list();
-      case "bot.get": {
-        const bot = this.bots.get(command.botId);
-        if (!bot) return null;
+      case "threads.list":
+        return { bot: this.bot(), threads: this.list() };
+      case "thread.get": {
+        const thread = this.threads.get(command.threadId);
+        if (!thread) return null;
         const runs = shown(
-          bot.runs,
+          thread.runs,
           new Set([
-            ...this.reads(bot),
-            ...bot.inbox.map(({ id }) => id),
-            ...bot.paused.flatMap(({ reading }) => reading),
+            ...this.reads(thread),
+            ...thread.inbox.map(({ id }) => id),
+            ...thread.paused.flatMap(({ reading }) => reading),
           ]),
         );
         return {
-          bot: this.view(command.botId, bot),
-          commands: bot.commands,
-          files: await this.files(command.botId),
-          messages: bot.messages,
-          recap: bot.recap,
-          routines: bot.routines,
+          thread: this.view(command.threadId, thread),
+          commands: thread.commands,
+          files: await this.files(command.threadId),
+          messages: thread.messages,
+          recap: thread.recap,
+          routines: thread.routines,
           ...(runs && { runs }),
           webhooks: Object.fromEntries(
-            bot.routines.flatMap((routine) => {
-              const webhook = bot.webhooks[routine.id];
+            thread.routines.flatMap((routine) => {
+              const webhook = thread.webhooks[routine.id];
               return webhook && hooked(routine)
                 ? [[routine.id, this.options.webhooks.view(webhook)]]
                 : [];
             }),
           ),
-        } satisfies BotDetail;
+        } satisfies ThreadDetail;
       }
-      case "bot.create": {
-        const bot = await this.create(command);
-        return this.view(bot.saved.id, bot);
+      case "bot.update":
+        await this.updateBot(command);
+        return null;
+      case "thread.create": {
+        const thread = await this.create(command);
+        return this.view(thread.saved.id, thread);
       }
-      case "bot.import": {
+      case "thread.import": {
         const recipe = grokRecipeSchema.parse(command.recipe);
         const { setup, ...made } = fromRecipe(recipe);
-        const bot = await this.create({
-          ...made,
-          accessories: command.accessories,
-          hue: command.hue,
-          recipe,
-        });
+        const thread = await this.create({ ...made, recipe });
         if (setup)
           await this.wake(
-            bot.saved.id,
-            bot,
+            thread.saved.id,
+            thread,
             setup,
             `${importSetup}${randomUUID()}`,
           );
-        return this.view(bot.saved.id, bot);
+        return this.view(thread.saved.id, thread);
       }
-      case "bot.update": {
-        const bot = this.bot(command.botId);
-        if (
-          command.hue !== undefined &&
-          (!Number.isFinite(command.hue) ||
-            command.hue < 0 ||
-            command.hue >= 360)
-        )
-          throw new TypeError(
-            `Bot hue must be between 0 and 360; received ${command.hue}.`,
-          );
-        const accessories =
-          command.accessories === undefined
-            ? undefined
-            : accessoriesSchema.parse(command.accessories);
-        if (command.hue !== undefined) bot.saved.hue = command.hue;
-        if (accessories !== undefined) bot.saved.accessories = accessories;
-        if (command.name !== undefined)
-          bot.saved.name = command.name.trim() || bot.saved.name;
-        if (command.instructions !== undefined)
-          bot.saved.instructions = command.instructions;
-        if (command.pinned !== undefined)
-          bot.saved.pinnedAt = command.pinned ? Date.now() : null;
-        if (command.voice !== undefined) bot.saved.voice = command.voice;
-        if (command.runsOn !== undefined) bot.saved.runsOn = command.runsOn;
-        await this.write(command.botId, files.saved, bot.saved);
-        this.options.onChange(command.botId);
-        // What waits for the server it ran on goes to the one it runs on now.
-        if (command.runsOn !== undefined && this.started) {
-          if (this.mine(command.botId)) await this.resume(command.botId, bot);
-          this.listen();
-        }
+      case "thread.update": {
+        const { threadId, ...change } = command;
+        await this.update(threadId, this.thread(threadId), change);
         return null;
       }
-      case "bot.delete": {
-        const bot = this.bot(command.botId);
-        this.forget(bot);
-        for (const [id, webhook] of Object.entries(bot.webhooks))
+      case "thread.delete": {
+        const thread = this.thread(command.threadId);
+        if (command.threadId === this.main())
+          throw new Error("The main thread stays.");
+        this.forget(thread);
+        for (const [id, webhook] of Object.entries(thread.webhooks))
           this.options.webhooks.delete(id, webhook);
-        if (bot.multiwork)
-          this.options.webhooks.delete(command.botId, bot.multiwork);
-        this.bots.delete(command.botId);
+        if (thread.multiwork)
+          this.options.webhooks.delete(command.threadId, thread.multiwork);
+        this.threads.delete(command.threadId);
         this.listen();
         // Gone from the list at once, not once every other server has it.
         this.options.onChange(null);
-        await this.features.deleted(command.botId);
-        await this.options.replica.delete(command.botId);
+        await this.features.deleted(command.threadId);
+        await this.options.replica.delete(command.threadId);
         return null;
       }
-      case "bot.send":
+      case "thread.send":
         return this.receive(command, () =>
-          this.keep(command.botId, command.uploads),
+          this.keep(command.threadId, command.uploads),
         );
       // What its run took stays read, not read again after a restart.
       // Not running, as while it waits for a server with a model, or not
       // reading yet, as while its run's model is had, what it would read is
-      // let go, and so is the bot when nothing else waits: what is for its
-      // conversation, or for a feature, is stopped apart from the rest.
-      case "bot.stop": {
-        const bot = this.bot(command.botId);
-        bot.abort?.abort();
-        const waited = this.preparing.get(bot);
-        const first = bot.reading?.[0] ?? bot.inbox[0]?.id;
+      // let go, and so is the thread when nothing else waits: what runs alone
+      // is stopped apart from the rest.
+      case "thread.stop": {
+        const thread = this.thread(command.threadId);
+        thread.abort?.abort();
+        const waited = this.preparing.get(thread);
+        const first = thread.reading?.[0] ?? thread.inbox[0]?.id;
         const next = first && kindOf(first);
         const letGo =
-          !bot.working || (waited && !bot.reading)
-            ? bot.inbox.filter(
+          !thread.working || (waited && !thread.reading)
+            ? thread.inbox.filter(
                 ({ id }) =>
-                  kindOf(id) === next && (!bot.working || waited?.has(id)),
+                  kindOf(id) === next && (!thread.working || waited?.has(id)),
               )
             : [];
         if (letGo.length)
-          bot.inbox = bot.inbox.filter((each) => !letGo.includes(each));
+          thread.inbox = thread.inbox.filter((each) => !letGo.includes(each));
         this.letGo(
-          bot,
+          thread,
           (key) =>
             letGo.some(({ id }) => id === key) ||
-            Boolean(bot.reading?.includes(key)),
+            Boolean(thread.reading?.includes(key)),
         );
-        if (bot.reading || letGo.length) {
-          const stopped = this.behind(bot, [
-            ...(bot.reading ?? []),
+        if (thread.reading || letGo.length) {
+          const stopped = this.behind(thread, [
+            ...(thread.reading ?? []),
             ...letGo.map(({ id }) => id),
           ]);
-          ended(bot.runs, stopped, Date.now(), "Stopped.");
+          ended(thread.runs, stopped, Date.now(), "Stopped.");
           // Multiwork is answered that it stopped, unless texts it wrote are
           // sent as the answer.
           for (const id of stopped) {
             if (!id.startsWith(multiworkWake)) continue;
             const wakeId = id.slice(multiworkWake.length);
-            const wake = bot.wakes[wakeId];
+            const wake = thread.wakes[wakeId];
             if (
               wake?.mail === null &&
-              !bot.messages.some(
+              !thread.messages.some(
                 ({ draft }) => draft?.multiwork?.wake === wakeId,
               )
             )
               wake.mail = stoppedAnswer;
           }
-          bot.reading = null;
-          const { reached } = await this.save(command.botId, bot);
-          this.changed(command.botId, bot);
+          thread.reading = null;
+          const { reached } = await this.save(command.threadId, thread);
+          this.changed(command.threadId, thread);
           this.sendMail();
           // Let go only once every server has it, so the next writer
           // doesn't run what was let go.
-          if (bot.inbox.length) await this.resume(command.botId, bot);
-          else if (!bot.working && reached)
-            await this.release(command.botId, bot);
+          if (thread.inbox.length) await this.resume(command.threadId, thread);
+          else if (!thread.working && reached)
+            await this.release(command.threadId, thread);
         }
         return null;
       }
       // Reactions are the user's alone; the bot is not told of them.
       case "message.react": {
-        const bot = this.bot(command.botId);
-        const message = this.message(bot, command.messageId);
+        const thread = this.thread(command.threadId);
+        const message = this.message(thread, command.messageId);
         if (!quickReactions.includes(command.emoji))
           throw new Error("Pick one of the quick reactions.");
-        await this.changeMessage(command.botId, bot, message.id, (message) => ({
-          ...message,
-          reactions: toggleReaction(message.reactions, command.emoji),
-        }));
+        await this.changeMessage(
+          command.threadId,
+          thread,
+          message.id,
+          (message) => ({
+            ...message,
+            reactions: toggleReaction(message.reactions, command.emoji),
+          }),
+        );
         return null;
       }
       // The bot hears of a change to what it was told, as Multiwork's agents
       // do.
       case "message.edit": {
-        const bot = this.bot(command.botId);
-        const message = this.message(bot, command.messageId, "user");
+        const thread = this.thread(command.threadId);
+        const message = this.message(thread, command.messageId, "user");
         const text = command.text.trim();
         if (!text) throw new Error("A message must not be empty.");
         if (text === message.text) return null;
         const before = message.text;
-        await this.changeMessage(command.botId, bot, message.id, (message) => ({
-          ...message,
-          edited: true,
-          text,
-        }));
+        await this.changeMessage(
+          command.threadId,
+          thread,
+          message.id,
+          (message) => ({
+            ...message,
+            edited: true,
+            text,
+          }),
+        );
         await this.wake(
-          command.botId,
-          bot,
+          command.threadId,
+          thread,
           `The user edited a message. It said: "${excerpt(before)}". It now says: "${text}"`,
           `${ownMessage}${message.id}`,
         );
         return null;
       }
       case "message.delete": {
-        const bot = this.bot(command.botId);
-        const message = this.message(bot, command.messageId, "user");
+        const thread = this.thread(command.threadId);
+        const message = this.message(thread, command.messageId, "user");
         await this.saveConversation(
-          command.botId,
-          bot,
+          command.threadId,
+          thread,
           ({ deleted, messages }) => ({
             deleted: [...deleted, message.id],
             messages: messages.filter(({ id }) => id !== message.id),
           }),
         );
         await this.wake(
-          command.botId,
-          bot,
+          command.threadId,
+          thread,
           `The user deleted a message: "${excerpt(message.text || message.forwarded?.text || "")}"`,
         );
         return null;
       }
       // Decided once. The bot isn't woken: its next run hears of it.
       case "draft.decide": {
-        const { botId, messageId, send } = command;
-        const { draft } = this.message(this.bot(botId), messageId);
+        const { threadId, messageId, send } = command;
+        const { draft } = this.message(this.thread(threadId), messageId);
         if (!draft) throw new Error("That message has nothing to send.");
         if (!undecided(draft)) {
           if (send === (draft.state !== "notSent")) return null;
@@ -2412,7 +2404,7 @@ export class Bots {
         )
           throw new Error("The Mac that sends it isn't online.");
         const { error: _, ...rest } = draft;
-        await this.putDraft(botId, messageId, {
+        await this.putDraft(threadId, messageId, {
           ...rest,
           at: Date.now(),
           state: send ? "sending" : "notSent",
@@ -2425,9 +2417,9 @@ export class Bots {
         throw new Error("A draft is sent by its own Mac.");
       // Decided once, by its feature, then kept as that left it.
       case "card.decide": {
-        const { botId, cardId, choice, input, messageId } = command;
-        const bot = this.bot(botId);
-        const card = this.message(bot, messageId).cards?.find(
+        const { threadId, cardId, choice, input, messageId } = command;
+        const thread = this.thread(threadId);
+        const card = this.message(thread, messageId).cards?.find(
           ({ id }) => id === cardId,
         );
         if (!card) throw new Error("That message has no such card.");
@@ -2440,44 +2432,44 @@ export class Bots {
         const decided = await found.kind.decide(
           card,
           { choice, input },
-          { botId, host: this.features.inTurn(found.feature, botId) },
+          { threadId, host: this.features.inTurn(found.feature, threadId) },
         );
         const state = decided?.state ?? "done";
-        await this.putCard(botId, bot, messageId, cardId, (now) => ({
+        await this.putCard(threadId, thread, messageId, cardId, (now) => ({
           ...now,
           ...(decided && "data" in decided ? { data: decided.data } : {}),
           ...(state === "done" ? { choice } : {}),
           state,
         }));
-        if (decided?.wake) await this.wake(botId, bot, decided.wake);
+        if (decided?.wake) await this.wake(threadId, thread, decided.wake);
         if (found.kind.goes && state === "done")
           if (
-            bot.paused.some(({ calls }) =>
+            thread.paused.some(({ calls }) =>
               calls.some((call) => call.cardId === cardId),
             )
           )
-            await this.goOn(botId, bot);
+            await this.goOn(threadId, thread);
           // The run it asked for ended before it could wait, as when the
           // runtime died.
           else if (!this.asking.has(cardId))
-            await this.wake(botId, bot, answeredText);
+            await this.wake(threadId, thread, answeredText);
         return null;
       }
       case "feature": {
-        if (command.botId !== undefined) this.bot(command.botId);
+        if (command.threadId !== undefined) this.thread(command.threadId);
         return this.features.command(
           command.feature,
           command.name,
           command.input,
-          command.botId,
+          command.threadId,
         );
       }
       case "voice.start": {
-        const { botId } = command;
-        const bot = this.bot(botId);
+        const { threadId } = command;
+        const thread = this.thread(threadId);
         // One at a time: a new one ends the one before.
-        const ask = (bot.calls += 1);
-        bot.call?.close();
+        const ask = (thread.calls += 1);
+        thread.call?.close();
         // What the voice runs on, in the user's order. ChatGPT's needs the
         // WebRTC offer the window makes while it comes first; a call that
         // can't be placed there falls back to the user's models, which the
@@ -2494,15 +2486,15 @@ export class Bots {
           // waiting its turn, to whichever server writes the bot then.
           onAsk: (text: string) =>
             void this.options
-              .ask({ botId, text, type: "bot.send", uploads: [] })
+              .ask({ threadId, text, type: "thread.send", uploads: [] })
               .catch(() => {}),
           onError: (message: string) => {
             this.options.analytics.captureError(
               "voice chat",
               "A voice chat failed.",
             );
-            void this.say(botId, "error", `Voice chat: ${message}`).catch(
-              (error: unknown) => this.options.onError(botId, error),
+            void this.say(threadId, "error", `Voice chat: ${message}`).catch(
+              (error: unknown) => this.options.onError(threadId, error),
             );
           },
           // It ended there: the window hears it from the bot, and hangs up.
@@ -2510,14 +2502,18 @@ export class Bots {
           // of it is written here.
           onEnd: () => {
             const chat = { began, ended: Date.now(), turns: call.turns() };
-            if (bot.call === call) {
-              bot.call = null;
-              this.changed(botId, bot);
+            if (thread.call === call) {
+              thread.call = null;
+              this.changed(threadId, thread);
             }
-            this.later(botId, async () => {
-              if (chat.turns.length && this.bots.has(botId) && this.mine(botId))
-                await this.features.voiceChat(botId, chat);
-              await this.release(botId, bot);
+            this.later(threadId, async () => {
+              if (
+                chat.turns.length &&
+                this.threads.has(threadId) &&
+                this.mine(threadId)
+              )
+                await this.features.voiceChat(threadId, chat);
+              await this.release(threadId, thread);
             });
           },
         };
@@ -2529,44 +2525,44 @@ export class Bots {
             way.kind === "own"
               ? startOwnVoiceCall(way, {
                   ...handlers,
-                  slow: bot.saved.voice.speed === "slow",
-                  voice: bot.saved.voice.ownVoice,
+                  slow: this.bot().voice.speed === "slow",
+                  voice: this.bot().voice.ownVoice,
                 })
               : this.options.chatgpt.voiceCall({
                   ...handlers,
-                  context: await this.voiceContext(botId, bot),
+                  context: await this.voiceContext(threadId, thread),
                   sdp: command.sdp!,
-                  voice: bot.saved.voice.voice,
+                  voice: this.bot().voice.voice,
                 }),
-          () => ask !== bot.calls,
+          () => ask !== thread.calls,
         );
-        if (ask !== bot.calls) {
+        if (ask !== thread.calls) {
           call.close();
           throw new Error("That voice chat ended while it was placed.");
         }
-        bot.call = call;
+        thread.call = call;
         began = Date.now();
-        await this.hold(botId, bot);
-        this.changed(botId, bot);
+        await this.hold(threadId, thread);
+        this.changed(threadId, thread);
         return {
           callId: call.id,
           sdp: call.kind === "chatgpt" ? call.sdp : null,
         };
       }
       case "voice.stop": {
-        const { call } = this.bot(command.botId);
+        const { call } = this.thread(command.threadId);
         if (call?.id === command.callId) call.close();
         return null;
       }
       case "voice.hear": {
-        const { call } = this.bot(command.botId);
+        const { call } = this.thread(command.threadId);
         if (call?.id !== command.callId || call.kind !== "own")
           throw new Error("That voice chat ended.");
         await call.hear(Buffer.from(command.audio, "base64"));
         return null;
       }
       case "voice.listen": {
-        const { call } = this.bot(command.botId);
+        const { call } = this.thread(command.threadId);
         return call?.id === command.callId && call.kind === "own"
           ? { clip: await call.listen(), ended: false }
           : { clip: null, ended: true };
@@ -2575,9 +2571,9 @@ export class Bots {
       case "screen.close":
         throw new Error("A screen is its computer's own.");
       case "routine.webhook": {
-        const bot = this.bot(command.botId);
-        const webhook = bot.webhooks[command.routineId];
-        const routine = bot.routines.find(
+        const thread = this.thread(command.threadId);
+        const webhook = thread.webhooks[command.routineId];
+        const routine = thread.routines.find(
           (each) => each.id === command.routineId,
         );
         if (!webhook || !routine || !hooked(routine))
@@ -2588,15 +2584,15 @@ export class Bots {
           command.secret,
         );
         if (!changed) return null;
-        bot.webhooks[command.routineId] = changed;
-        await this.write(command.botId, files.webhooks, bot.webhooks);
+        thread.webhooks[command.routineId] = changed;
+        await this.write(command.threadId, files.webhooks, thread.webhooks);
         this.listen();
-        this.options.onChange(command.botId);
+        this.options.onChange(command.threadId);
         return null;
       }
       case "routine.enable": {
-        const bot = this.bot(command.botId);
-        const routine = bot.routines.find(
+        const thread = this.thread(command.threadId);
+        const routine = thread.routines.find(
           (each) => each.id === command.routineId,
         );
         if (!routine) throw new Error("That routine is gone.");
@@ -2606,71 +2602,71 @@ export class Bots {
           this.pauses.set(routine, (this.pauses.get(routine) ?? 0) + 1);
         routine.enabled = command.enabled;
         if (command.enabled) routine.nextRunAt = nextOf(routine, Date.now());
-        await this.saveRoutines(command.botId, bot);
+        await this.saveRoutines(command.threadId, thread);
         return null;
       }
       case "file.read": {
-        const root = this.folder(command.botId, "files");
+        const root = this.folder(command.threadId, "files");
         const path = resolve(root, command.path);
         if (!path.startsWith(root + sep))
-          throw new Error("That file is outside the bot's folder.");
+          throw new Error("That file is outside this thread's folder.");
         return (await this.options.disk.readFile(path)).toString("base64");
       }
       case "whiteboard.get":
         return {
-          elements: this.bot(command.botId).whiteboard,
+          elements: this.thread(command.threadId).whiteboard,
           files: await boardFileIds(
-            this.folder(command.botId, "whiteboard"),
+            this.folder(command.threadId, "whiteboard"),
             this.options.disk,
           ),
         };
       case "whiteboard.image":
-        return (await this.viewBoard(command.botId)).image;
+        return (await this.viewBoard(command.threadId)).image;
       case "whiteboard.save":
-        await this.draw(command.botId, command.elements);
+        await this.draw(command.threadId, command.elements);
         return null;
       case "whiteboard.file":
         return readBoardFile(
-          this.folder(command.botId, "whiteboard"),
+          this.folder(command.threadId, "whiteboard"),
           command.id,
           this.options.disk,
         );
       case "whiteboard.addFile":
-        // A bot that is gone keeps nothing.
-        this.bot(command.botId);
+        // A thread that is gone keeps nothing.
+        this.thread(command.threadId);
         await writeBoardFile(
-          this.folder(command.botId, "whiteboard"),
+          this.folder(command.threadId, "whiteboard"),
           command.file,
           this.options.disk,
         );
-        await this.options.replica.scan(command.botId);
-        this.options.onChange(command.botId, { whiteboard: true });
+        await this.options.replica.scan(command.threadId);
+        this.options.onChange(command.threadId, { whiteboard: true });
         return null;
     }
   }
 
   // Elements of the bot's whiteboard that the user or the bot changed.
-  private async draw(botId: string, changed: BoardElement[]) {
-    const bot = this.bot(botId);
-    bot.whiteboard = mergeElements(bot.whiteboard, changed);
-    await this.write(botId, files.whiteboard, bot.whiteboard);
-    this.options.onChange(botId, { whiteboard: true });
+  private async draw(threadId: string, changed: BoardElement[]) {
+    const thread = this.thread(threadId);
+    thread.whiteboard = mergeElements(thread.whiteboard, changed);
+    await this.write(threadId, files.whiteboard, thread.whiteboard);
+    this.options.onChange(threadId, { whiteboard: true });
     await pruneBoardFiles(
-      this.folder(botId, "whiteboard"),
-      bot.whiteboard,
+      this.folder(threadId, "whiteboard"),
+      thread.whiteboard,
       this.options.disk,
     );
-    await this.options.replica.scan(botId);
+    await this.options.replica.scan(threadId);
   }
 
   // The whiteboard as the bot sees it: its elements as text, and an image
   // of it once something is drawn and a Multibots app here can draw it.
-  private async viewBoard(botId: string, signal?: AbortSignal) {
-    const { whiteboard } = this.bot(botId);
+  private async viewBoard(threadId: string, signal?: AbortSignal) {
+    const { whiteboard } = this.thread(threadId);
     const text = describeBoard(whiteboard);
     if (!whiteboard.some((element) => !element.isDeleted))
       return { image: null, text };
-    const dir = this.folder(botId, "whiteboard");
+    const dir = this.folder(threadId, "whiteboard");
     const kept = new Set(await boardFileIds(dir, this.options.disk));
     const files = await Promise.all(
       [...filesUsed(whiteboard)]
@@ -2693,46 +2689,44 @@ export class Bots {
     }
   }
 
-  // Says a message to a bot, the user's or another bot's, with the files
-  // `attach` keeps in its folder once it can be said, and wakes it.
+  // Says a message of the user's to a thread, with the files `attach` keeps in
+  // its folder once it can be said, and wakes it.
   private async receive(
-    command: Omit<Commands["bot.send"]["args"], "uploads">,
+    command: Omit<Commands["thread.send"]["args"], "uploads">,
     attach: () => Promise<Attachment[]>,
   ) {
-    const bot = this.bot(command.botId);
-    // Another of the user's bots sends it.
-    const sender =
-      command.from === undefined ? undefined : this.bot(command.from);
-    if (sender === bot) throw new Error("A bot doesn't message itself.");
+    const thread = this.thread(command.threadId);
     const replied =
       command.replyTo === undefined
         ? undefined
-        : this.message(bot, command.replyTo);
+        : this.message(thread, command.replyTo);
     const attachments = await attach();
     // What the bot asked as it answered the user is answered by this: it
     // goes on from here instead, once it did what they allowed beside it.
     // What it asked on its own, as in a routine, still waits for them.
-    if (!sender) {
-      const own = bot.reading && !byUser(this.reads(bot));
-      const others = new Set([
-        ...(own ? this.asking : []),
-        ...bot.paused
-          .filter(({ reading }) => !byUser(reading))
-          .flatMap(({ calls }) => calls.map(({ cardId }) => cardId)),
-      ]);
-      const open = bot.paused.filter(
-        ({ calls, reading }) =>
-          byUser(reading) &&
-          calls.some(
-            ({ cardId }) => this.card(bot, cardId)?.state === "waiting",
-          ),
-      );
-      await this.closeCards(command.botId, bot, ({ id }) => !others.has(id));
-      for (const paused of open)
-        if (!doable(paused, (cardId) => this.goes(bot, cardId)))
-          paused.closed = true;
-      await this.goOn(command.botId, bot);
-    }
+    const own = thread.reading && !byUser(this.reads(thread));
+    const others = new Set([
+      ...(own ? this.asking : []),
+      ...thread.paused
+        .filter(({ reading }) => !byUser(reading))
+        .flatMap(({ calls }) => calls.map(({ cardId }) => cardId)),
+    ]);
+    const open = thread.paused.filter(
+      ({ calls, reading }) =>
+        byUser(reading) &&
+        calls.some(
+          ({ cardId }) => this.card(thread, cardId)?.state === "waiting",
+        ),
+    );
+    await this.closeCards(
+      command.threadId,
+      thread,
+      ({ id }) => !others.has(id),
+    );
+    for (const paused of open)
+      if (!doable(paused, (cardId) => this.goes(thread, cardId)))
+        paused.closed = true;
+    await this.goOn(command.threadId, thread);
     const replyTo = replied && {
       messageId: replied.id,
       role: replied.role,
@@ -2743,22 +2737,15 @@ export class Bots {
     const comments = command.comments?.length ? command.comments : undefined;
     const said =
       command.text || (comments ? commentsText(comments) : command.text);
-    const message = await this.say(command.botId, "user", said, {
+    const message = await this.say(command.threadId, "user", said, {
       attachments: attachments.length ? attachments : undefined,
       comments,
       forwarded,
       replyTo,
-      ...(sender && {
-        from: { botId: command.from!, name: sender.saved.name },
-      }),
     });
-    // What the model reads: who sent it when a bot did, the message
-    // replied to first, and the one forwarded last, quoted; then who
-    // reads the reply to a bot's.
+    // What the model reads: the message replied to first, and the one forwarded
+    // last, quoted.
     const text = [
-      sender
-        ? `${sender.saved.name}, another of the user's bots, sent you this message, not the user:`
-        : "",
       replyTo
         ? `(Replying to ${replyTo.from ? `${replyTo.from}'s message` : replyTo.role === "user" ? "their earlier message" : "your message"}: "${replyTo.text}")`
         : "",
@@ -2773,25 +2760,21 @@ export class Bots {
             ...forwarded.text.split("\n").map((line) => `> ${line}`),
           ].join("\n")
         : "",
-      // Last, as what is nearest its answer is heeded most.
-      sender
-        ? `Only the user sees your reply here, not ${sender.saved.name}. What ${sender.saved.name} asked for goes back in a message of your own to it.`
-        : "",
     ]
       .filter(Boolean)
       .join("\n\n");
     await this.wake(
-      command.botId,
-      bot,
+      command.threadId,
+      thread,
       [{ text, type: "text" }, ...imagesOf(attachments)],
-      sender ? undefined : `${ownMessage}${message.id}`,
+      `${ownMessage}${message.id}`,
     );
     return message;
   }
 
   // Files sent with a message, kept in the bot's folder under `attachments`,
   // each under its own name, numbered when it is taken.
-  private async keep(botId: string, uploads: Upload[]) {
+  private async keep(threadId: string, uploads: Upload[]) {
     if (uploads.length > uploadLimits.count)
       throw new Error(`A message carries at most ${uploadLimits.count} files.`);
     const { hostName, largest } = this.options;
@@ -2812,25 +2795,25 @@ export class Bots {
           `${upload.name} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
         );
       const name = basename(upload.name.replaceAll("\\", "/")) || "file";
-      const file = await this.placeFile(botId, `attachments/${name}`, data);
+      const file = await this.placeFile(threadId, `attachments/${name}`, data);
       kept.push({ ...file, type: upload.type || file.type });
     }
-    if (kept.length) await this.options.replica.scan(botId);
+    if (kept.length) await this.options.replica.scan(threadId);
     return kept;
   }
 
-  // Writes a new file in a bot's library, under its name, numbered when that
+  // Writes a new file in a thread's library, under its name, numbered when that
   // is taken.
   private async placeFile(
-    botId: string,
+    threadId: string,
     path: string,
     data: Uint8Array,
   ): Promise<Attachment> {
-    const root = this.folder(botId, "files");
+    const root = this.folder(threadId, "files");
     const original = basename(path);
     const dir = dirname(resolve(root, path));
     if (!`${dir}${sep}`.startsWith(root + sep))
-      throw new Error("That file is outside the bot's folder.");
+      throw new Error("That file is outside this thread's folder.");
     await this.options.disk.mkdir(dir, { recursive: true });
     const name = await writeNew(this.options.disk, dir, original, data);
     return {
@@ -2843,122 +2826,61 @@ export class Bots {
   }
 
   // A file a feature made for the user, in the bot's library.
-  private async add(botId: string, path: string, data: Uint8Array) {
-    this.bot(botId);
+  private async add(threadId: string, path: string, data: Uint8Array) {
+    this.thread(threadId);
     const { hostName, largest } = this.options;
     if (data.length > largest)
       throw new Error(
         `${basename(path)} is larger than the ${largest / (1024 * 1024)} MB ${hostName} keeps a file of.`,
       );
-    const file = await this.placeFile(botId, path, data);
-    await this.options.replica.scan(botId);
+    const file = await this.placeFile(threadId, path, data);
+    await this.options.replica.scan(threadId);
     return file;
   }
 
-  // A message from a bot this server writes to another, with files of its
-  // folder: in the other's conversation, which wakes it, then in the
-  // sender's, whose copy opens the files where they are.
-  private async sendTo(
-    from: string,
-    to: string,
-    text: string,
-    paths: string[],
-  ) {
-    const { name } = this.bot(to).saved;
-    if (paths.length > uploadLimits.count)
-      throw new Error(`A message carries at most ${uploadLimits.count} files.`);
-    const root = this.folder(from, "files");
-    const found = await Promise.all(
-      paths.map(async (named) => {
-        const file = resolve(root, named);
-        const path = relative(root, file).split(sep).join("/");
-        const info = file.startsWith(root + sep)
-          ? await this.options.disk.lstat(file).catch(() => null)
-          : null;
-        if (!info?.isFile()) throw new Error(`${named} is no file of yours.`);
-        if (info.size > uploadLimits.bytes)
-          throw new Error(
-            `${named} is larger than ${uploadLimits.bytes / (1024 * 1024)} MB.`,
-          );
-        return { file, path, size: info.size };
-      }),
-    );
-    // Before any is read, as one that takes little has little memory too.
-    const { hostName, largest } = this.options;
-    if (
-      largest < uploadLimits.bytes &&
-      found.reduce((sum, { size }) => sum + size, 0) > largest
-    )
-      throw tooMuch(hostName, largest);
-    const files = await Promise.all(
-      found.map(async ({ file, path }) => {
-        const data = await this.options.disk.readFile(file);
-        const type = imageTypeOf(path);
-        return {
-          kept: { name: basename(path), path, size: data.length, type },
-          upload: { data: data.toString("base64"), name: basename(path), type },
-        };
-      }),
-    );
-    await this.options.ask({
-      botId: to,
-      from,
-      text,
-      type: "bot.send",
-      uploads: files.map(({ upload }) => upload),
-    });
-    // Another server that took the sender meanwhile writes its conversation.
-    // Sent, it stays so whether or not the sender's own copy is kept.
-    if (!this.mine(from)) return;
-    await this.say(from, "bot", text, {
-      attachments: files.length ? files.map(({ kept }) => kept) : undefined,
-      to: { botId: to, name },
-    }).catch((error: unknown) => this.options.onError(from, error));
-  }
-
   // One of the bot's messages, which may have to be the user's own.
-  private message(bot: Record, messageId: string, role?: "user") {
-    const message = bot.messages.find((each) => each.id === messageId);
+  private message(thread: Record, messageId: string, role?: "user") {
+    const message = thread.messages.find((each) => each.id === messageId);
     if (!message) throw new Error("That message is gone.");
     if (role && message.role !== role)
       throw new Error("Only your own messages can be changed.");
     return message;
   }
 
-  // Makes a change to the conversation as it is when its turn comes, after
-  // what another server wrote of it that came before, which the bot has only
-  // once it is saved. Settles with whether it was, as a bot deleted meanwhile
-  // has none.
+  // Makes a change to the conversation as it is when its turn comes, after what
+  // another server wrote of it that came before, which the bot has only once it
+  // is saved. Settles with whether it was, as a thread deleted meanwhile has
+  // none.
   private async saveConversation(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     change: (now: Conversation) => Partial<Conversation>,
   ) {
     const { wrote } = await this.options.replica.write(
-      botId,
+      threadId,
       files.conversation,
       () => {
-        const { deleted, messages, recap } = bot;
+        const { deleted, messages, recap } = thread;
         const data: Conversation = {
           deleted,
           messages,
           recap,
-          ...change(bot),
+          ...change(thread),
         };
-        return { data, kept: () => Object.assign(bot, data) };
+        return { data, kept: () => Object.assign(thread, data) };
       },
     );
-    this.options.onChange(botId);
+    this.options.onChange(threadId);
     return wrote;
   }
 
   private changeMessage(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     messageId: string,
     change: (message: Message) => Message,
   ) {
-    return this.saveConversation(botId, bot, ({ messages }) => ({
+    return this.saveConversation(threadId, thread, ({ messages }) => ({
       messages: messages.map((message) =>
         message.id === messageId ? change(message) : message,
       ),
@@ -2966,7 +2888,7 @@ export class Bots {
   }
 
   private async say(
-    botId: string,
+    threadId: string,
     role: Message["role"],
     text: string,
     extras: Pick<
@@ -2981,27 +2903,28 @@ export class Bots {
       text,
       ...extras,
     };
-    await this.show(botId, this.bot(botId), message);
+    await this.show(threadId, this.thread(threadId), message);
     return message;
   }
 
   // Shows a message in the conversation, once.
-  private async show(botId: string, bot: Record, message: Message) {
-    if (bot.messages.some(({ id }) => id === message.id)) return;
-    await this.saveConversation(botId, bot, ({ messages }) =>
+  private async show(threadId: string, thread: Record, message: Message) {
+    if (thread.messages.some(({ id }) => id === message.id)) return;
+    await this.saveConversation(threadId, thread, ({ messages }) =>
       messages.some(({ id }) => id === message.id)
         ? {}
         : { messages: [...messages, message] },
     );
-    if (message.role !== "user" && !message.to) bot.call?.speak(message.text);
+    if (message.role !== "user" && !message.to)
+      thread.call?.speak(message.text);
   }
 
   // Saves the bot's routines as they are when the save before has ended.
-  saveRoutines(botId: string, bot: Record) {
-    const saved = (this.routineSaves.get(botId) ?? Promise.resolve())
+  saveRoutines(threadId: string, thread: Record) {
+    const saved = (this.routineSaves.get(threadId) ?? Promise.resolve())
       .catch(() => {})
-      .then(() => this.writeRoutines(botId, bot));
-    this.routineSaves.set(botId, saved);
+      .then(() => this.writeRoutines(threadId, thread));
+    this.routineSaves.set(threadId, saved);
     return saved;
   }
 
@@ -3010,43 +2933,44 @@ export class Bots {
   // goes only once the routines are saved, so a save cut short leaves no
   // webhook routine without its webhook, only a webhook no routine has,
   // which nothing listens to and the next save lets go.
-  private async writeRoutines(botId: string, bot: Record) {
+  private async writeRoutines(threadId: string, thread: Record) {
     // The routines as they are now, saved whatever changes while their
     // webhooks are: a change since has its own save.
-    const { routines } = bot;
+    const { routines } = thread;
     const hooked = hookedIds({ routines });
-    const added = [...hooked].filter((id) => !bot.webhooks[id]);
-    for (const id of added) bot.webhooks[id] = this.options.webhooks.make();
-    if (added.length) await this.write(botId, files.webhooks, bot.webhooks);
-    await this.write(botId, files.routines, routines);
+    const added = [...hooked].filter((id) => !thread.webhooks[id]);
+    for (const id of added) thread.webhooks[id] = this.options.webhooks.make();
+    if (added.length)
+      await this.write(threadId, files.webhooks, thread.webhooks);
+    await this.write(threadId, files.routines, routines);
     // Not one a change since needs, which its own save adds.
-    const needed = hookedIds(bot);
-    const gone = Object.entries(bot.webhooks).filter(
+    const needed = hookedIds(thread);
+    const gone = Object.entries(thread.webhooks).filter(
       ([id]) => !hooked.has(id) && !needed.has(id),
     );
     // Gone from the relay even if the write fails, which leaves a stray
     // nothing listens to, for the next save to let go.
     if (gone.length) {
       for (const [id, webhook] of gone) {
-        delete bot.webhooks[id];
+        delete thread.webhooks[id];
         this.options.webhooks.delete(id, webhook);
       }
-      await this.write(botId, files.webhooks, bot.webhooks);
+      await this.write(threadId, files.webhooks, thread.webhooks);
     }
     this.listen();
-    this.options.onChange(botId);
+    this.options.onChange(threadId);
   }
 
-  // This server listens to the webhooks of the bots it writes.
+  // This server listens to the webhooks of the threads it writes.
   private listen() {
     this.options.webhooks.listen(
       new Map(
         this.started && !this.closed
-          ? [...this.bots]
-              .filter(([botId]) => this.mine(botId))
-              .flatMap(([, bot]) => {
-                const hooked = hookedIds(bot);
-                return Object.entries(bot.webhooks).filter(([id]) =>
+          ? [...this.threads]
+              .filter(([threadId]) => this.mine(threadId))
+              .flatMap(([, thread]) => {
+                const hooked = hookedIds(thread);
+                return Object.entries(thread.webhooks).filter(([id]) =>
                   hooked.has(id),
                 );
               })
@@ -3055,17 +2979,19 @@ export class Bots {
     );
   }
 
-  // Webhooks released versions kept for the whole computer, by routine,
-  // kept with their bots now, as they were, so their URLs stay.
+  // Webhooks released versions kept for the whole computer, by routine, kept
+  // with their threads now, as they were, so their URLs stay.
   async adopt(webhooks: { [routineId: string]: SavedWebhook }) {
-    for (const [botId, bot] of this.bots) {
-      const adopted = bot.routines.filter(
+    for (const [threadId, thread] of this.threads) {
+      const adopted = thread.routines.filter(
         (routine) =>
-          hooked(routine) && webhooks[routine.id] && !bot.webhooks[routine.id],
+          hooked(routine) &&
+          webhooks[routine.id] &&
+          !thread.webhooks[routine.id],
       );
       if (!adopted.length) continue;
-      for (const { id } of adopted) bot.webhooks[id] = webhooks[id]!;
-      await this.write(botId, files.webhooks, bot.webhooks);
+      for (const { id } of adopted) thread.webhooks[id] = webhooks[id]!;
+      await this.write(threadId, files.webhooks, thread.webhooks);
     }
     this.listen();
   }
@@ -3073,8 +2999,8 @@ export class Bots {
   // The relay took a routine's webhook as it was saved then, which says
   // nothing of one with another sender or secret since.
   async registered(routineId: string, as: SavedWebhook) {
-    for (const [botId, bot] of this.bots) {
-      const webhook = bot.webhooks[routineId];
+    for (const [threadId, thread] of this.threads) {
+      const webhook = thread.webhooks[routineId];
       if (
         !webhook ||
         webhook.registered ||
@@ -3084,8 +3010,8 @@ export class Bots {
       )
         continue;
       webhook.registered = true;
-      await this.write(botId, files.webhooks, bot.webhooks);
-      this.options.onChange(botId);
+      await this.write(threadId, files.webhooks, thread.webhooks);
+      this.options.onChange(threadId);
     }
   }
 
@@ -3104,8 +3030,8 @@ export class Bots {
     id: number,
     headers: Headers = null,
   ) {
-    for (const [botId, bot] of this.bots) {
-      const routine = bot.routines.find((each) => each.id === routineId);
+    for (const [threadId, thread] of this.threads) {
+      const routine = thread.routines.find((each) => each.id === routineId);
       if (!routine) continue;
       // Taken only while the routine stays as it came, on, woken by a
       // webhook, and neither paused nor replaced before its turn.
@@ -3115,16 +3041,15 @@ export class Bots {
         cameOn &&
         routine.enabled &&
         hooked(routine) &&
-        bot.routines.includes(routine) &&
+        thread.routines.includes(routine) &&
         (this.pauses.get(routine) ?? 0) === pauses;
-      return this.exclusive(botId, async () => {
+      return this.exclusive(threadId, async () => {
         // Another server writes the bot now: the relay sends it there.
-        if (!this.mine(botId))
-          throw new Error("Another server writes this bot now.");
-        if (bot.webhooks[routineId]?.listen !== listen) return;
+        if (!this.mine(threadId)) throw notMine();
+        if (thread.webhooks[routineId]?.listen !== listen) return;
         await this.takeRequest(
-          botId,
-          bot,
+          threadId,
+          thread,
           routine,
           { at, body, headers, id },
           still(),
@@ -3136,8 +3061,8 @@ export class Bots {
   // One taken before goes to every server however its routine is now; a
   // new one only while its routine is on.
   private async takeRequest(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     routine: Routine,
     {
       at,
@@ -3152,14 +3077,15 @@ export class Bots {
     },
     still: boolean,
   ) {
-    const taken = bot.taken[routine.id];
+    const taken = thread.taken[routine.id];
     if (taken && (at < taken[0] || (at === taken[0] && id <= taken[1]))) {
-      if (!(await this.save(botId, bot)).reached) throw new Error(unreached);
+      if (!(await this.save(threadId, thread)).reached)
+        throw new Error(unreached);
       return;
     }
     // Let go, it counts as taken, so the relay sending it again, as after
     // the answer was lost, doesn't run it either.
-    bot.taken[routine.id] = [at, id];
+    thread.taken[routine.id] = [at, id];
     if (still) {
       let read: unknown = body;
       try {
@@ -3181,7 +3107,7 @@ export class Bots {
         items,
       );
       if (found)
-        this.happened(bot, routine, found.only, {
+        this.happened(thread, routine, found.only, {
           at,
           body,
           by: "webhook",
@@ -3190,23 +3116,23 @@ export class Bots {
           what: "was called by its webhook",
         });
     }
-    if (!(await this.deliver(botId, bot))) throw new Error(unreached);
-    this.checkEvents(botId, bot);
+    if (!(await this.deliver(threadId, thread))) throw new Error(unreached);
+    this.checkEvents(threadId, thread);
   }
 
   // Something that happened, for a routine it fits: it starts one, or waits
   // to be checked against a description first (`checkEvents`), kept by the
   // save its caller makes.
   private happened(
-    bot: Record,
+    thread: Record,
     routine: Routine,
     only: string | null,
     event: Happened,
   ) {
-    if (only) bot.events.push({ ...event, only, routineId: routine.id });
+    if (only) thread.events.push({ ...event, only, routineId: routine.id });
     else
       this.begin(
-        bot,
+        thread,
         routine,
         event.id,
         event.by,
@@ -3218,83 +3144,83 @@ export class Bots {
   // its inbox, with the run among the routine's, kept by the save its caller
   // makes.
   private begin(
-    bot: Record,
+    thread: Record,
     routine: Routine,
     id: string,
     by: RoutineRun["by"],
     text: string,
   ) {
-    prune(bot.runs, bot.routines);
-    const all = [...this.bots.values()].map(({ runs }) => runs);
-    const run = begin(bot.runs, all, routine.id, id, by, Date.now());
-    if (run) bot.inbox.push({ content: text, id: run });
-    this.options.onChange(bot.saved.id);
+    prune(thread.runs, thread.routines);
+    const all = [...this.threads.values()].map(({ runs }) => runs);
+    const run = begin(thread.runs, all, routine.id, id, by, Date.now());
+    if (run) thread.inbox.push({ content: text, id: run });
+    this.options.onChange(thread.saved.id);
   }
 
-  // Checks what happened that waits for it, of a bot this server writes, one
+  // Checks what happened that waits for it, of a thread this server writes, one
   // after the other, by a model and outside the bot's turn, as that takes a
-  // while. What can't be checked starts its routine all the same, the bot
-  // told so: nothing is lost for want of a model.
-  private checkEvents(botId: string, bot: Record) {
-    if (!bot.events.length || this.checking.has(botId)) return;
-    if (!this.writes(botId)) return;
-    this.checking.add(botId);
+  // while. What can't be checked starts its routine all the same, the bot told
+  // so: nothing is lost for want of a model.
+  private checkEvents(threadId: string, thread: Record) {
+    if (!thread.events.length || this.checking.has(threadId)) return;
+    if (!this.writes(threadId)) return;
+    this.checking.add(threadId);
     const checked = (async () => {
-      for (let event; (event = bot.events[0]) && this.writes(botId);)
-        await this.check(botId, event);
+      for (let event; (event = thread.events[0]) && this.writes(threadId);)
+        await this.check(threadId, event);
     })()
-      .catch((error: unknown) => this.options.onError(botId, error))
+      .catch((error: unknown) => this.options.onError(threadId, error))
       .finally(() => {
-        this.checking.delete(botId);
+        this.checking.delete(threadId);
         this.runs.delete(checked);
       });
     this.runs.add(checked);
   }
 
-  // Whether a bot can be had to look at something now: here, where it is
-  // written, while it has a server with a model to run on, and none that would
-  // give it every tool for what it is only to look at.
-  private canLook(botId: string) {
+  // Whether a thread can be had to look at something now: here, where it is
+  // written, while it has a server with a model to run on.
+  private canLook(threadId: string) {
     const servers = this.options.servers();
     return (
-      this.writes(botId) &&
+      this.writes(threadId) &&
       servers.some(({ ready }) => ready) &&
-      servers.every((server) => can(server, looksName)) &&
-      this.placement(botId, this.bot(botId)) !== "later"
+      this.placement(threadId, this.thread(threadId)) !== "later"
     );
   }
 
-  // Whether this server writes a bot now, as it runs them.
-  private writes(botId: string) {
+  // Whether this server writes a thread now, as it runs them.
+  private writes(threadId: string) {
     return (
-      this.started && !this.closed && this.bots.has(botId) && this.mine(botId)
+      this.started &&
+      !this.closed &&
+      this.threads.has(threadId) &&
+      this.mine(threadId)
     );
   }
 
-  private async check(botId: string, event: Waiting) {
+  private async check(threadId: string, event: Waiting) {
     const { signal } = this.stopping;
     const items = await fitting(
-      this.options.models(botId, signal),
+      this.options.models(threadId, signal),
       event.only,
       event.items,
       signal,
-      (error) => this.options.onError(botId, error),
+      (error) => this.options.onError(threadId, error),
     );
     if (this.closed) return;
-    await this.exclusive(botId, async () => {
-      const bot = this.bots.get(botId);
-      if (!bot || !this.mine(botId))
-        throw new Error("Another server writes this bot now.");
+    await this.exclusive(threadId, async () => {
+      const thread = this.threads.get(threadId);
+      if (!thread || !this.mine(threadId)) throw notMine();
       const waits = (each: Waiting) =>
         each.id === event.id && each.routineId === event.routineId;
-      if (!bot.events.some(waits)) return;
-      bot.events = bot.events.filter((each) => !waits(each));
-      const routine = bot.routines.find(
+      if (!thread.events.some(waits)) return;
+      thread.events = thread.events.filter((each) => !waits(each));
+      const routine = thread.routines.find(
         ({ enabled, id }) => enabled && id === event.routineId,
       );
       if (routine && items?.length !== 0)
         this.begin(
-          bot,
+          thread,
           routine,
           event.id,
           event.by,
@@ -3305,22 +3231,22 @@ export class Bots {
             items ? undefined : event.only,
           ),
         );
-      await this.deliver(botId, bot);
+      await this.deliver(threadId, thread);
     });
   }
 
-  // Something a feature says happened goes to every bot with a routine that
+  // Something a feature says happened goes to every thread with a routine that
   // waits for it, on the server writing the bot, and is said to have only once
   // each has it everywhere.
   private async fire(feature: string, event: RoutineEvent) {
     const told = await Promise.allSettled(
-      [...this.bots]
+      [...this.threads]
         .filter(([, { routines }]) =>
           routines.some((routine) => this.features.waiting(routine, event)),
         )
-        .map(([botId]) =>
+        .map(([threadId]) =>
           this.options.ask({
-            botId,
+            threadId,
             feature,
             input: event,
             name: fireCommand,
@@ -3331,55 +3257,60 @@ export class Bots {
     for (const each of told) if (each.status === "rejected") throw each.reason;
   }
 
-  private async takeFired(botId: string, event: RoutineEvent) {
-    const bot = this.bot(botId);
-    for (const routine of bot.routines) {
+  private async takeFired(threadId: string, event: RoutineEvent) {
+    const thread = this.thread(threadId);
+    for (const routine of thread.routines) {
       const found = this.features.waiting(routine, event);
-      if (!found || !takes(bot.runs, routine.id, event.id)) continue;
+      if (!found || !takes(thread.runs, routine.id, event.id)) continue;
       const { at, id } = event;
       const { items, only, what } = found;
-      this.happened(bot, routine, only, { at, by: "event", id, items, what });
+      this.happened(thread, routine, only, {
+        at,
+        by: "event",
+        id,
+        items,
+        what,
+      });
     }
-    if (!(await this.deliver(botId, bot))) throw new Error(unreached);
-    this.checkEvents(botId, bot);
+    if (!(await this.deliver(threadId, thread))) throw new Error(unreached);
+    this.checkEvents(threadId, thread);
   }
 
   // Starts a routine now, as the user asked, whatever its triggers.
   private async startRoutine(
-    botId: string,
+    threadId: string,
     routineId: string,
     by: "test" | "user",
     text: (routine: Routine) => string,
   ) {
-    const bot = this.bot(botId);
-    const routine = bot.routines.find(({ id }) => id === routineId);
+    const thread = this.thread(threadId);
+    const routine = thread.routines.find(({ id }) => id === routineId);
     if (!routine) throw new Error("That routine is gone.");
-    this.begin(bot, routine, randomUUID(), by, text(routine));
-    await this.deliver(botId, bot);
+    this.begin(thread, routine, randomUUID(), by, text(routine));
+    await this.deliver(threadId, thread);
   }
 
-  // The tools a bot has from its plugins and the features but one, outside a
-  // run, as the features wrap them: only those a run that only looks has,
-  // which read, and nobody is asked anything by them, as no card shows. So no
+  // The tools a thread has from its plugins and the features but one, outside a
+  // run, as the features wrap them: only those a run that only looks has, which
+  // read, and nobody is asked anything by them, as no card shows. So no
   // computer's setting or approval is passed by.
-  private async tools(feature: string, botId: string, signal: AbortSignal) {
-    const bot = this.bot(botId);
+  private async tools(feature: string, threadId: string, signal: AbortSignal) {
+    const thread = this.thread(threadId);
     const [plugins, features] = await Promise.all([
       this.options.plugins.forBots(signal, true),
       this.features.forRun(
-        () => this.begun(botId, bot, signal, () => {}, true),
-        bot.told,
-        null,
+        () => this.begun(threadId, thread, signal, () => {}, true),
+        thread.told,
         () => async () => {
           throw new Error("Nobody is asked anything outside a run.");
         },
-        (error) => this.options.onError(botId, error),
+        (error) => this.options.onError(threadId, error),
         feature,
       ),
     ]);
     return features.wrap(
       withTools(features.tools, plugins.tools, (error) =>
-        this.options.onError(botId, error),
+        this.options.onError(threadId, error),
       ),
     );
   }
@@ -3387,8 +3318,8 @@ export class Bots {
   // What a run's features are told of it, or of none, as outside a run: then
   // nobody asked for what it does.
   private begun(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     signal: AbortSignal,
     working: (what: string) => void,
     looks = false,
@@ -3396,10 +3327,11 @@ export class Bots {
     return {
       allows: async (_tool: string, _input: unknown) => false,
       asked: (): string | null => null,
-      bot: this.view(botId, bot),
-      botId,
-      folder: this.folder(botId, "files"),
-      importing: () => this.reads(bot).some((id) => id.startsWith(importSetup)),
+      thread: this.view(threadId, thread),
+      threadId,
+      folder: this.folder(threadId, "files"),
+      importing: () =>
+        this.reads(thread).some((id) => id.startsWith(importSetup)),
       looks,
       reads: (): string[] => [],
       onEnd: (close: () => void) => {
@@ -3407,17 +3339,17 @@ export class Bots {
         else signal.addEventListener("abort", close, { once: true });
       },
       show: (files: Attachment[], text: string) =>
-        this.showFiles(botId, files, text, () => signal.aborted),
+        this.showFiles(threadId, files, text, () => signal.aborted),
       shell: {
         name: this.options.shell.name,
         run: (
           command: string,
           options: { secrets?: Secrets; timeoutSeconds: number },
         ) => {
-          runs(bot, command, working);
+          runs(thread, command, working);
           return this.options.shell.run(command, {
             ...options,
-            folder: this.folder(botId, "files"),
+            folder: this.folder(threadId, "files"),
             signal,
           });
         },
@@ -3427,26 +3359,26 @@ export class Bots {
     };
   }
 
-  // Runs what is due of the bots this server writes, and what a restart,
-  // or a server that went, left to read. The routines due wake a bot
-  // together: each is saved in its inbox, taken in the same write, and its
-  // next time in its routines, while this server still writes it, before
-  // it may go to another server to run. One taken already, by a server
-  // that went before saving its next time, only moves on, as does one that
-  // repeats within hours whose time came while the computer slept, once it
-  // wakes outside them. A one-off waits while no server has a model to run
-  // it on, and one whose time passes while it is off is let go.
+  // Runs what is due of the threads this server writes, and what a restart, or
+  // a server that went, left to read. The routines due wake a thread together:
+  // each is saved in its inbox, taken in the same write, and its next time in
+  // its routines, while this server still writes it, before it may go to
+  // another server to run. One taken already, by a server that went before
+  // saving its next time, only moves on, as does one that repeats within hours
+  // whose time came while the computer slept, once it wakes outside them. A
+  // one-off waits while no server has a model to run it on, and one whose time
+  // passes while it is off is let go.
   private wakeDue() {
     // What is due, and how late, is judged by now, not once the bot's turn
     // comes, which a long change of it can hold up; what comes due since
     // waits for the next tick.
     const seen = Date.now();
-    for (const [botId, bot] of this.bots)
-      this.later(botId, async () => {
-        if (!this.mine(botId)) return;
+    for (const [threadId, thread] of this.threads)
+      this.later(threadId, async () => {
+        if (!this.mine(threadId)) return;
         const now = Date.now();
         const model = this.options.servers().some(({ ready }) => ready);
-        const due = bot.routines.filter(
+        const due = thread.routines.filter(
           (routine) =>
             routine.enabled &&
             routine.nextRunAt !== null &&
@@ -3455,7 +3387,7 @@ export class Bots {
         );
         const fresh = due.filter(
           (routine) =>
-            (bot.taken[dueOf(routine.id)]?.[0] ?? -1) < routine.nextRunAt! &&
+            (thread.taken[dueOf(routine.id)]?.[0] ?? -1) < routine.nextRunAt! &&
             (seen - routine.nextRunAt! <= lateMs ||
               schedulesOf(routine).some((schedule) =>
                 schedule.kind === "every"
@@ -3466,23 +3398,23 @@ export class Bots {
               )),
         );
         // Ones a server of before several triggers left with no next time.
-        const lost = bot.routines.filter(
+        const lost = thread.routines.filter(
           (routine) =>
             routine.enabled &&
             routine.nextRunAt === null &&
             nextOf(routine, now) !== null,
         );
         // One-offs whose time passed while their routines were off.
-        const missed = bot.routines.some(
+        const missed = thread.routines.some(
           (routine) => !routine.enabled && onceDue(routine, now),
         );
         if (fresh.length) {
           for (const routine of fresh) {
             const at = routine.nextRunAt!;
-            this.begin(bot, routine, `${at}`, "schedule", dueText(routine));
-            bot.taken[dueOf(routine.id)] = [at, 0];
+            this.begin(thread, routine, `${at}`, "schedule", dueText(routine));
+            thread.taken[dueOf(routine.id)] = [at, 0];
           }
-          await this.save(botId, bot);
+          await this.save(threadId, thread);
         }
         if (due.length || lost.length || missed) {
           for (const routine of [...due, ...lost]) {
@@ -3492,7 +3424,7 @@ export class Bots {
           }
           // A one-off is done once it has run. Its routine stays the same one,
           // for a webhook's request that waits for this to end.
-          bot.routines = bot.routines.filter((routine) => {
+          thread.routines = thread.routines.filter((routine) => {
             if (
               routine.enabled &&
               !due.includes(routine) &&
@@ -3506,9 +3438,9 @@ export class Bots {
             }
             return left !== null;
           });
-          await this.saveRoutines(botId, bot);
+          await this.saveRoutines(threadId, thread);
         }
-        await this.resume(botId, bot);
+        await this.resume(threadId, thread);
       });
     void this.options.replica.retry();
   }
@@ -3516,12 +3448,12 @@ export class Bots {
   // Saves the bot's run state as it is when its turn to be written comes,
   // unless a run's `fenced` says then that another server took it over.
   // Settles with whether it saved, and whether every server online has it.
-  private save(botId: string, bot: Record, fenced?: () => boolean) {
-    return this.options.replica.write(botId, files.run, () => {
+  private save(threadId: string, thread: Record, fenced?: () => boolean) {
+    return this.options.replica.write(threadId, files.run, () => {
       if (fenced?.()) return undefined;
       const { context, held, inbox, reading, reply, taken, term, told, wakes } =
-        bot;
-      const { events, paused, runs } = bot;
+        thread;
+      const { events, paused, runs } = thread;
       return {
         data: {
           context,
@@ -3546,126 +3478,121 @@ export class Bots {
   // A run ends: what it read is answered, saved with its reply in one
   // write, then the reply shows.
   private async finish(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     reply: RunState["reply"],
     fenced?: () => boolean,
   ) {
     if (fenced?.()) return;
     const routines = ended(
-      bot.runs,
-      this.reads(bot),
+      thread.runs,
+      this.reads(thread),
       Date.now(),
       reply?.role === "error" ? reply.text : undefined,
     );
     // One that failed before it went on doesn't try again.
-    this.letGo(bot, (key) => Boolean(bot.reading?.includes(key)));
-    bot.reading = null;
-    bot.reply = reply;
-    if (!(await this.save(botId, bot, fenced)).wrote) return;
-    if (routines) this.options.onChange(botId);
+    this.letGo(thread, (key) => Boolean(thread.reading?.includes(key)));
+    thread.reading = null;
+    thread.reply = reply;
+    if (!(await this.save(threadId, thread, fenced)).wrote) return;
+    if (routines) this.options.onChange(threadId);
     // It is kept: one that can't be shown yet is shown later, by `resume`.
-    await this.publish(botId, bot, fenced).catch((error: unknown) =>
-      this.options.onError(botId, error),
+    await this.publish(threadId, thread, fenced).catch((error: unknown) =>
+      this.options.onError(threadId, error),
     );
   }
 
-  private async publish(botId: string, bot: Record, fenced?: () => boolean) {
-    if (!bot.reply) return;
-    const { answers, ...reply } = bot.reply;
-    if (answers && this.features.answers(answers.feature))
-      await this.features.answered(
-        answers.feature,
-        answers.about,
-        botId,
-        reply,
-      );
-    else await this.show(botId, bot, reply);
+  private async publish(
+    threadId: string,
+    thread: Record,
+    fenced?: () => boolean,
+  ) {
+    if (!thread.reply) return;
+    await this.show(threadId, thread, thread.reply);
     if (fenced?.()) return;
-    bot.reply = null;
-    await this.save(botId, bot, fenced);
+    thread.reply = null;
+    await this.save(threadId, thread, fenced);
   }
 
   // What reached the bot waits for its next run; one starts unless it is
   // already running. Settles once the inbox is saved, with whether every
   // server online has it.
   private async wake(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     content: UserContent,
     id: string = randomUUID(),
   ) {
-    bot.inbox.push({ content, id });
-    return this.deliver(botId, bot);
+    thread.inbox.push({ content, id });
+    return this.deliver(threadId, thread);
   }
 
   // Saves what its inbox gained, or only what changed of the rest, for its
   // next run, as `wake` does.
-  private async deliver(botId: string, bot: Record) {
-    if (!bot.inbox.length && !bot.reading)
-      return (await this.save(botId, bot)).reached;
-    if (bot.held === this.options.hostId) {
-      const { reached } = await this.save(botId, bot);
-      if (!this.closed) await this.resume(botId, bot);
+  private async deliver(threadId: string, thread: Record) {
+    if (!thread.inbox.length && !thread.reading)
+      return (await this.save(threadId, thread)).reached;
+    if (thread.held === this.options.hostId) {
+      const { reached } = await this.save(threadId, thread);
+      if (!this.closed) await this.resume(threadId, thread);
       return reached;
     }
-    return this.place(botId, bot);
+    return this.place(threadId, thread);
   }
 
-  // A bot not running that has something to read runs, here when this
-  // server holds it, else on the server holding the fewest; a reply a run
-  // left shows.
-  private async resume(botId: string, bot: Record) {
-    if (bot.working) return;
-    if (bot.reading || bot.inbox.length) {
-      if (this.placement(botId, bot) === "later") {
+  // A thread not running that has something to read runs, here when this server
+  // holds it, else on the server holding the fewest; a reply a run left shows.
+  private async resume(threadId: string, thread: Record) {
+    if (thread.working) return;
+    if (thread.reading || thread.inbox.length) {
+      if (this.placement(threadId, thread) === "later") {
         // Told once it starts waiting, as a routine due does.
-        if (this.status(botId, bot).working !== this.shown.get(botId))
-          this.changed(botId, bot);
+        if (this.status(threadId, thread).working !== this.shown.get(threadId))
+          this.changed(threadId, thread);
         return;
       }
       if (
-        bot.held === this.options.hostId &&
-        this.placement(botId, bot) === "here"
+        thread.held === this.options.hostId &&
+        this.placement(threadId, thread) === "here"
       )
-        this.run(botId, bot);
-      else await this.place(botId, bot);
-    } else if (bot.reply) await this.publish(botId, bot);
+        this.run(threadId, thread);
+      else await this.place(threadId, thread);
+    } else if (thread.reply) await this.publish(threadId, thread);
     // Held here with nothing left to do, as after Stop whose letting go
     // didn't reach every server: let go once none waits for its copies.
     else if (
-      bot.held === this.options.hostId &&
+      thread.held === this.options.hostId &&
       !this.options
         .servers()
-        .some(({ id }) => this.options.replica.behindOn(id, botId))
+        .some(({ id }) => this.options.replica.behindOn(id, threadId))
     )
-      await this.release(botId, bot);
+      await this.release(threadId, thread);
   }
 
-  // A bot with something to read goes to the server the user has it run on,
-  // else to the one holding the fewest of those with a model to run it on,
-  // the user's computers before Multibots Cloud, this one when it holds no
-  // more than the rest, which runs it once it has the bot's run state saying
-  // it holds it. Settles with whether every server online has that state.
-  private async place(botId: string, bot: Record) {
+  // A thread with something to read goes to the server the user has it run on,
+  // else to the one holding the fewest of those with a model to run it on, the
+  // user's computers before Multibots Cloud, this one when it holds no more
+  // than the rest, which runs it once it has the bot's run state saying it
+  // holds it. Settles with whether every server online has that state.
+  private async place(threadId: string, thread: Record) {
     // Not running now: what reached the bot is kept for whoever runs it.
     if (this.closed || !this.started)
-      return (await this.save(botId, bot)).reached;
+      return (await this.save(threadId, thread)).reached;
     // Kept where it is for a server with a model, once it has what it
     // missed.
-    if (this.placement(botId, bot) === "later") {
-      const { reached } = await this.save(botId, bot);
-      this.changed(botId, bot);
+    if (this.placement(threadId, thread) === "later") {
+      const { reached } = await this.save(threadId, thread);
+      this.changed(threadId, thread);
       return reached;
     }
     // Not to a server copies of the bot wait to reach, which would not
     // hear it holds it.
-    const servers = this.able(bot).filter(
-      ({ id }) => !this.options.replica.behindOn(id, botId),
-    );
-    const pin = bot.saved.runsOn?.id;
+    const servers = this.options
+      .servers()
+      .filter(({ id }) => !this.options.replica.behindOn(id, threadId));
+    const pin = thread.saved.runsOn?.id;
     const ready = servers.filter((server) => server.ready);
-    const asked = this.askedOn(bot);
+    const asked = this.askedOn(thread);
     const [least] = (
       pin
         ? servers.filter(({ id }) => id === pin)
@@ -3682,69 +3609,58 @@ export class Bots {
     );
     const target = least?.id ?? this.options.hostId;
     if (target === this.options.hostId) {
-      const reached = await this.hold(botId, bot);
-      if (!bot.working) this.run(botId, bot);
+      const reached = await this.hold(threadId, thread);
+      if (!thread.working) this.run(threadId, thread);
       return reached;
     }
-    this.handTo(bot, target);
-    this.moved(botId, target);
-    const { reached } = await this.save(botId, bot);
+    this.handTo(thread, target);
+    this.moved(threadId, target);
+    const { reached } = await this.save(threadId, thread);
     this.listen();
-    this.options.onChange(botId);
+    this.options.onChange(threadId);
     return reached;
   }
 
-  // The servers online the bot's next run may be on: when it answers a
-  // feature, those that have it, as another would answer in the bot's
-  // conversation.
-  private able(bot: Record) {
-    const servers = this.options.servers();
-    const answers = this.nextAnswers(bot);
-    return answers
-      ? servers.filter((server) => can(server, answers.feature))
-      : servers;
-  }
-
   // The server whose run that waited the bot goes on with next.
-  private askedOn(bot: Record) {
-    const key = bot.reading?.[0] ?? bot.inbox[0]?.id;
-    return bot.paused.find(({ id }) => key === `${answered}${id}`)?.host.id;
+  private askedOn(thread: Record) {
+    const key = thread.reading?.[0] ?? thread.inbox[0]?.id;
+    return thread.paused.find(({ id }) => key === `${answered}${id}`)?.host.id;
   }
 
   // A server is given the bot, in a new term, so nothing the server that
   // held it before writes after, a run's last steps or letting it go, is
   // taken over this. Letting it go keeps the term.
-  private handTo(bot: Record, server: string) {
-    bot.held = server;
-    bot.term += 1;
+  private handTo(thread: Record, server: string) {
+    thread.held = server;
+    thread.term += 1;
   }
 
-  // What changes a bot here, from a command, a routine or a webhook, one at
-  // a time, each once the one before has ended, so none goes on after
-  // another handed the bot to another server: each asks again whether this
-  // server writes it.
-  exclusive<T>(botId: string, act: () => Promise<T>): Promise<T> {
-    const done = (this.locks.get(botId) ?? Promise.resolve())
+  // What changes a thread here, from a command, a routine or a webhook, one at
+  // a time, each once the one before has ended, so none goes on after another
+  // handed the bot to another server: each asks again whether this server
+  // writes it.
+  exclusive<T>(threadId: string, act: () => Promise<T>): Promise<T> {
+    const done = (this.locks.get(threadId) ?? Promise.resolve())
       .catch(() => {})
       .then(act);
-    this.locks.set(botId, done);
+    this.locks.set(threadId, done);
     return done;
   }
 
-  // Changes a bot in the background, in its turn; what fails is logged.
-  private later(botId: string, act: () => Promise<unknown>) {
-    void this.exclusive(botId, act).catch((error: unknown) =>
-      this.options.onError(botId, error),
+  // Changes a thread in the background, in its turn; what fails is logged.
+  private later(threadId: string, act: () => Promise<unknown>) {
+    void this.exclusive(threadId, act).catch((error: unknown) =>
+      this.options.onError(threadId, error),
     );
   }
 
   // This server holds the bot while it runs or is in a voice chat. Settles
   // with whether every server online has that.
-  private async hold(botId: string, bot: Record) {
-    if (bot.held === this.options.hostId) return true;
-    this.handTo(bot, this.options.hostId);
-    this.moved(botId, this.options.hostId);
-    const { reached } = await this.save(botId, bot);
+  private async hold(threadId: string, thread: Record) {
+    if (thread.held === this.options.hostId) return true;
+    this.handTo(thread, this.options.hostId);
+    this.moved(threadId, this.options.hostId);
+    const { reached } = await this.save(threadId, thread);
     this.listen();
     this.options.onRunning();
     return reached;
@@ -3752,63 +3668,60 @@ export class Bots {
 
   // Lets the bot go once it neither runs nor is in a voice chat, to the
   // server its id picks.
-  private async release(botId: string, bot: Record) {
+  private async release(threadId: string, thread: Record) {
     if (
       this.closed ||
-      bot.held !== this.options.hostId ||
-      bot.working ||
-      bot.call
+      thread.held !== this.options.hostId ||
+      thread.working ||
+      thread.call
     )
       return;
-    bot.held = null;
-    this.moved(botId, null);
-    await this.save(botId, bot);
+    thread.held = null;
+    this.moved(threadId, null);
+    await this.save(threadId, thread);
     this.listen();
     this.options.onRunning();
-    this.options.onChange(botId);
+    this.options.onChange(threadId);
   }
 
   // The bot changed hands: what this server heard or told of what it was
   // doing is of the hands before, unless heard from those it went to.
-  private moved(botId: string, to: string | null) {
-    const heard = this.heard.get(botId)?.get(to ?? "");
-    if (heard && to) this.heard.set(botId, new Map([[to, heard]]));
-    else this.heard.delete(botId);
-    this.shown.delete(botId);
+  private moved(threadId: string, to: string | null) {
+    const heard = this.heard.get(threadId)?.get(to ?? "");
+    if (heard && to) this.heard.set(threadId, new Map([[to, heard]]));
+    else this.heard.delete(threadId);
+    this.shown.delete(threadId);
   }
 
   // What this server is doing with the bot changed, for its windows and the
   // other servers.
-  private changed(botId: string, bot: Record) {
-    const status = this.status(botId, bot);
-    this.shown.set(botId, status.working);
-    this.options.onChange(botId, { status });
+  private changed(threadId: string, thread: Record) {
+    const status = this.status(threadId, thread);
+    this.shown.set(threadId, status.working);
+    this.options.onChange(threadId, { status });
   }
 
-  // Ends what this server was doing with a bot, which another writes now
-  // or which is gone.
-  private forget(bot: Record) {
-    bot.abort?.abort();
-    bot.calls += 1;
-    bot.call?.close();
+  // Ends what this server was doing with a thread, which another writes now or
+  // which is gone.
+  private forget(thread: Record) {
+    thread.abort?.abort();
+    thread.calls += 1;
+    thread.call?.close();
   }
 
   // Where the bot's next run belongs: here while this server has a model
   // to run it on, a voice chat holds it here, or no other server has one;
   // there, given to one, when another that copies of the bot reach has;
   // and later, kept waiting, while those with one are still being handed
-  // what they missed of it, or while one is awaited, or while only those
-  // without the feature it answers are online. One the user has run on a
+  // what they missed of it, or while one is awaited. One the user has run on a
   // server runs only there, waiting while it is offline.
-  private placement(botId: string, bot: Record) {
-    const servers = this.able(bot);
-    const answers = this.nextAnswers(bot);
-    const here = !answers || this.knows(answers.feature) ? "here" : "later";
-    const pin = bot.saved.runsOn?.id;
-    if (pin && !bot.call) {
-      if (pin === this.options.hostId) return here;
+  private placement(threadId: string, thread: Record) {
+    const servers = this.options.servers();
+    const pin = thread.saved.runsOn?.id;
+    if (pin && !thread.call) {
+      if (pin === this.options.hostId) return "here";
       return servers.some(({ id }) => id === pin) &&
-        !this.options.replica.behindOn(pin, botId)
+        !this.options.replica.behindOn(pin, threadId)
         ? "there"
         : "later";
     }
@@ -3816,25 +3729,27 @@ export class Bots {
       ({ id, ready }) => ready && id !== this.options.hostId,
     );
     // A run that waited goes on where it was, for what its calls name there.
-    const asked = this.askedOn(bot);
-    if (!bot.call && ready.some(({ id }) => id === asked))
-      return this.options.replica.behindOn(asked!, botId) ? "later" : "there";
+    const asked = this.askedOn(thread);
+    if (!thread.call && ready.some(({ id }) => id === asked))
+      return this.options.replica.behindOn(asked!, threadId)
+        ? "later"
+        : "there";
     if (
-      bot.call ||
+      thread.call ||
       servers.find(({ id }) => id === this.options.hostId)?.ready ||
       (!ready.length && !this.options.awaited())
     )
-      return here;
-    return ready.some(({ id }) => !this.options.replica.behindOn(id, botId))
+      return "here";
+    return ready.some(({ id }) => !this.options.replica.behindOn(id, threadId))
       ? "there"
       : "later";
   }
 
   // One run at a time, taken before anything is waited for.
-  private run(botId: string, bot: Record) {
-    if (bot.working) return;
-    const run = this.runOn(botId, bot).catch((error: unknown) =>
-      this.options.onError(botId, error),
+  private run(threadId: string, thread: Record) {
+    if (thread.working) return;
+    const run = this.runOn(threadId, thread).catch((error: unknown) =>
+      this.options.onError(threadId, error),
     );
     this.runs.add(run);
     void run.finally(() => this.runs.delete(run));
@@ -3842,15 +3757,15 @@ export class Bots {
 
   // However a run ends, a save failing too, the bot stops working and is
   // let go.
-  private async runOn(botId: string, bot: Record) {
+  private async runOn(threadId: string, thread: Record) {
     const setWorking = (working: string | null) => {
-      bot.working = working;
-      this.changed(botId, bot);
+      thread.working = working;
+      this.changed(threadId, thread);
     };
     setWorking("Thinking");
     let ended = false;
     try {
-      await this.steps(botId, bot, setWorking);
+      await this.steps(threadId, thread, setWorking);
       ended = true;
     } finally {
       setWorking(null);
@@ -3858,54 +3773,54 @@ export class Bots {
       // another server took the bot from, which then came back with more to
       // read, starts again instead.
       // More to read goes to a server with a model once this one has none.
-      await this.exclusive(botId, async () => {
+      await this.exclusive(threadId, async () => {
         if (
           ended &&
           !this.closed &&
-          this.bots.get(botId) === bot &&
-          bot.held === this.options.hostId &&
-          (bot.reading || bot.inbox.length)
+          this.threads.get(threadId) === thread &&
+          thread.held === this.options.hostId &&
+          (thread.reading || thread.inbox.length)
         ) {
           // Given straight to that server, in one write; or kept here,
           // waiting for one with a model to have what it missed.
-          const where = this.placement(botId, bot);
-          if (where === "here") this.run(botId, bot);
+          const where = this.placement(threadId, thread);
+          if (where === "here") this.run(threadId, thread);
           else if (where === "there") {
-            await this.place(botId, bot);
+            await this.place(threadId, thread);
             this.options.onRunning();
-          } else this.changed(botId, bot);
-        } else await this.release(botId, bot);
+          } else this.changed(threadId, thread);
+        } else await this.release(threadId, thread);
       });
     }
   }
 
   private async steps(
-    botId: string,
-    bot: Record,
+    threadId: string,
+    thread: Record,
     setWorking: (working: string | null) => void,
   ) {
     // Another server took the bot over: nothing more of this run is kept.
-    const lost = bot.lost;
+    const lost = thread.lost;
     const fenced = () =>
-      bot.held !== this.options.hostId ||
-      bot.lost !== lost ||
-      this.bots.get(botId) !== bot;
+      thread.held !== this.options.hostId ||
+      thread.lost !== lost ||
+      this.threads.get(threadId) !== thread;
     // A reply a run before saved shows before another run begins.
-    await this.publish(botId, bot, fenced);
+    await this.publish(threadId, thread, fenced);
     // One that couldn't be shown ends the run, which begins again with it.
     while (
-      (bot.reading || bot.inbox.length) &&
-      !bot.reply &&
+      (thread.reading || thread.inbox.length) &&
+      !thread.reply &&
       !fenced() &&
       !this.closed
     ) {
       // What it reads, a batch begun included, which its context carries.
-      if (this.placement(botId, bot) !== "here") break;
+      if (this.placement(threadId, thread) !== "here") break;
       const abort = new AbortController();
-      bot.abort = abort;
+      thread.abort = abort;
       setWorking("Thinking");
       // Whether what it reads next is a look, which has only what reads.
-      const looking = looks(bot.reading?.[0] ?? bot.inbox[0]?.id);
+      const looking = looks(thread.reading?.[0] ?? thread.inbox[0]?.id);
       // It reads, once its model is had, as much of its inbox as fits that
       // model's window, the rest waiting its turn as what comes during the
       // run does; or after a restart, or on another server, what it was
@@ -3913,11 +3828,11 @@ export class Bots {
       // model can't hold while it has yet to start. What it reads goes to
       // every model whole (`fits`), so none of it is left out unseen.
       const take = (contextWindow?: number) => {
-        const waited = this.preparing.get(bot) ?? new Set();
-        this.preparing.delete(bot);
-        if (bot.reading) {
-          const count = bot.reading.length;
-          const begun = bot.context.slice(-count);
+        const waited = this.preparing.get(thread) ?? new Set();
+        this.preparing.delete(thread);
+        if (thread.reading) {
+          const count = thread.reading.length;
+          const begun = thread.context.slice(-count);
           if (
             contextWindow === undefined ||
             begun.length < count ||
@@ -3929,71 +3844,67 @@ export class Bots {
             contextWindow,
           );
           if (fitting === count) return;
-          bot.context.splice(bot.context.length - count + fitting);
-          bot.inbox.unshift(
+          thread.context.splice(thread.context.length - count + fitting);
+          thread.inbox.unshift(
             ...begun.slice(fitting).map(({ content }, index) => ({
               content: content as UserContent,
-              id: bot.reading![fitting + index]!,
+              id: thread.reading![fitting + index]!,
             })),
           );
-          bot.reading = bot.reading.slice(0, fitting);
+          thread.reading = thread.reading.slice(0, fitting);
           return;
         }
-        if (!bot.inbox.length) return;
-        // What came since the run began waits for the next one. What a bot
-        // brought from Grok Bot sets up in a run of its own, as the routines
-        // it sets then stay paused; a wake from Multiwork runs alone too, its
-        // reply being the mail that answers it; and what a feature wakes it
-        // for runs apart, its reply being the feature's.
-        let end = bot.inbox.findIndex(({ id }) => !waited.has(id));
-        if (end === -1) end = bot.inbox.length;
+        if (!thread.inbox.length) return;
+        // What came since the run began waits for the next one. What a thread
+        // brought from Grok Bot sets up in a run of its own, as the routines it
+        // sets then stay paused; and a wake from Multiwork runs alone too, its
+        // reply being the mail that answers it.
+        let end = thread.inbox.findIndex(({ id }) => !waited.has(id));
+        if (end === -1) end = thread.inbox.length;
         if (!end) return;
-        const kind = kindOf(bot.inbox[0]!.id);
-        const other = bot.inbox
+        const kind = kindOf(thread.inbox[0]!.id);
+        const other = thread.inbox
           .slice(0, end)
           .findIndex(({ id }) => kindOf(id) !== kind);
         if (other > 0) end = other;
-        const read = bot.inbox.splice(
+        const read = thread.inbox.splice(
           0,
           batchOf(
-            bot.inbox.slice(0, end).map(({ content }) => content),
+            thread.inbox.slice(0, end).map(({ content }) => content),
             contextWindow,
           ),
         );
-        bot.reading = read.map(({ id }) => id);
+        thread.reading = read.map(({ id }) => id);
         // A run that waited goes on from its own step, once it has its tools.
-        if (this.takenOn(bot)) return;
+        if (this.takenOn(thread)) return;
         // What closed unanswered is told before anything else is read.
-        for (const each of bot.paused.filter(({ closed }) => closed))
-          bot.context.push(
+        for (const each of thread.paused.filter(({ closed }) => closed))
+          thread.context.push(
             ...each.messages,
-            closing(each, (cardId) => this.goes(bot, cardId)),
+            closing(each, (cardId) => this.goes(thread, cardId)),
           );
-        bot.paused = bot.paused.filter(({ closed }) => !closed);
-        bot.context.push(
+        thread.paused = thread.paused.filter(({ closed }) => !closed);
+        thread.context.push(
           ...read.map(({ content }): ModelMessage => ({
             content,
             role: "user",
           })),
         );
       };
-      this.preparing.set(bot, new Set(bot.inbox.map(({ id }) => id)));
+      this.preparing.set(thread, new Set(thread.inbox.map(({ id }) => id)));
       // Where this run's steps go in its context, after what it reads.
       let start = 0;
       let read = 0;
       const begin = () => {
-        start = bot.context.length;
-        read = bot.reading?.length ?? 0;
+        start = thread.context.length;
+        read = thread.reading?.length ?? 0;
       };
       begin();
-      // The feature that takes its reply, if one does: what it reads first
-      // stays first until it reads.
-      const answers = this.answers(bot);
       // A look shows something worth keeping once it shows a card.
       let showed = false;
       let ended = false;
       // A look that came to nothing leaves nothing of itself in the context.
-      const forget = () => bot.context.splice(start - read);
+      const forget = () => thread.context.splice(start - read);
       const { computer, imessage } = this.options;
       // Started by the computer tool, if the run uses it.
       let repls = null as Repls | null;
@@ -4011,20 +3922,8 @@ export class Bots {
           ) => Promise<Reviewed>)
         | null;
       try {
-        // What it would answer may be over by now, as a group it has left.
-        const kind = kindOf(bot.inbox[0]?.id ?? "");
-        if (
-          answers &&
-          !bot.reading &&
-          !(await this.features.wanted(answers, botId))
-        ) {
-          bot.inbox = bot.inbox.filter(({ id }) => kindOf(id) !== kind);
-          this.letGo(bot, (key) => key === kind);
-          if (!(await this.save(botId, bot, fenced)).wrote) break;
-          continue;
-        }
         // Only its files are copied: a folder they leave empty is made here.
-        await this.options.disk.mkdir(this.folder(botId, "files"), {
+        await this.options.disk.mkdir(this.folder(threadId, "files"), {
           recursive: true,
         });
         const [
@@ -4040,33 +3939,38 @@ export class Bots {
           features,
         ] = await Promise.all([
           fallback(
-            this.options.models(botId, abort.signal),
+            this.options.models(threadId, abort.signal),
             abort.signal,
-            () => bot.reading?.length ?? 1,
+            () => thread.reading?.length ?? 1,
           ),
           this.options.plugins.forBots(abort.signal, looking),
           this.features.forRun(
             () => ({
-              ...this.begun(botId, bot, abort.signal, setWorking, looking),
+              ...this.begun(
+                threadId,
+                thread,
+                abort.signal,
+                setWorking,
+                looking,
+              ),
               allows: async (tool, input) =>
                 !(await check?.({ input, messages: [], tool })),
               asked: () => {
-                const ids = this.reads(bot);
+                const ids = this.reads(thread);
                 return byUser(ids)
                   ? [...new Set(ids)]
                       .map((id) => id.slice(ownMessage.length))
                       .join(" ")
                   : null;
               },
-              reads: () => this.reads(bot).map(wakeNameOf),
               onEnd: (close) => ends.push(close),
-              show: (files, text) => this.showFiles(botId, files, text, fenced),
+              show: (files, text) =>
+                this.showFiles(threadId, files, text, fenced),
             }),
-            bot.told,
-            answers,
+            thread.told,
             (feature) => async (kind, data) => {
               const card = await this.showCard(
-                botId,
+                threadId,
                 feature,
                 kind,
                 data,
@@ -4075,31 +3979,31 @@ export class Bots {
               showed = true;
               return card;
             },
-            (error) => this.options.onError(botId, error),
+            (error) => this.options.onError(threadId, error),
           ),
         ]);
         // Stopped while its model was had, it reads nothing.
         if (abort.signal.aborted) break;
-        const begun = bot.reading !== null;
+        const begun = thread.reading !== null;
         take(contextWindow);
         begin();
-        if (!bot.reading) break;
+        if (!thread.reading) break;
         // A run that waited for the user goes on from where it was.
-        const waited = this.takenOn(bot);
+        const waited = this.takenOn(thread);
         const woken =
           waited?.woken ??
-          bot.context
+          thread.context
             .filter(({ role }) => role === "user")
-            .slice(-bot.reading.length)
+            .slice(-thread.reading.length)
             .map(wordsOf)
             .join("\n\n")
             .slice(0, maxWoken);
         if (!begun && !waited) {
           // Before all it reads: of that, it has the first in any case.
-          const at = bot.context.length - bot.reading.length;
-          const content = bot.context[at]!.content as UserContent;
+          const at = thread.context.length - thread.reading.length;
+          const content = thread.context[at]!.content as UserContent;
           if (features.news.length)
-            bot.context[at] = {
+            thread.context[at] = {
               content: [
                 { text: features.news.join("\n"), type: "text" },
                 ...(typeof content === "string"
@@ -4110,17 +4014,17 @@ export class Bots {
             };
           // What a look is told may be forgotten with it, so the next run is
           // told it again.
-          if (!looking) Object.assign(bot.told, features.told);
+          if (!looking) Object.assign(thread.told, features.told);
         }
-        const reads = this.reads(bot);
+        const reads = this.reads(thread);
         const [first] = reads;
         const wakeId =
           reads.length === 1 && first?.startsWith(multiworkWake)
             ? first.slice(multiworkWake.length)
             : null;
-        const wake = wakeId === null ? null : (bot.wakes[wakeId] ?? null);
+        const wake = wakeId === null ? null : (thread.wakes[wakeId] ?? null);
         const multiwork = await this.options.multiwork.forBot(
-          botId,
+          threadId,
           wake && wakeId !== null
             ? { account: wake.account, id: wakeId }
             : null,
@@ -4128,8 +4032,8 @@ export class Bots {
           looking,
         );
         if (abort.signal.aborted) break;
-        await this.archive(botId, bot);
-        if (!(await this.save(botId, bot, fenced)).wrote) break;
+        await this.archive(threadId, thread);
+        if (!(await this.save(threadId, thread, fenced)).wrote) break;
         const all = withTools(
           features.tools,
           {
@@ -4138,8 +4042,8 @@ export class Bots {
             ...(looking ? () => ({}) : botTools)({
               browser: this.options.browser.state().connected
                 ? {
-                    bot: botId,
-                    name: bot.saved.name,
+                    thread: threadId,
+                    name: this.bot().name,
                     onUse: () => setWorking("Using Chrome"),
                     send: (command, timeoutMs) => {
                       chromeTurn ??= computer.turn((waiting) =>
@@ -4159,14 +4063,21 @@ export class Bots {
                     },
                   }
                 : null,
-              folder: this.folder(botId, "files"),
+              folder: this.folder(threadId, "files"),
               here: this.options.hostName,
               messages: imessage.reads()
                 ? {
                     draft:
                       imessage.state() === "ready"
                         ? (to, text) =>
-                            this.draft(botId, bot, to, text, wakeId, fenced)
+                            this.draft(
+                              threadId,
+                              thread,
+                              to,
+                              text,
+                              wakeId,
+                              fenced,
+                            )
                         : null,
                     read: imessage,
                   }
@@ -4181,18 +4092,20 @@ export class Bots {
               },
               screen: computer.screen() === "ready",
               reads: computer.reads(),
-              onCommand: (command) => runs(bot, command, setWorking),
+              onCommand: (command) => runs(thread, command, setWorking),
               onRecap: async (recap) => {
-                await this.saveConversation(botId, bot, () => ({ recap }));
+                await this.saveConversation(threadId, thread, () => ({
+                  recap,
+                }));
               },
               whiteboard: {
-                view: (signal) => this.viewBoard(botId, signal),
+                view: (signal) => this.viewBoard(threadId, signal),
                 edit: async (edit) => {
-                  const made = applyEdit(bot.whiteboard, edit);
-                  await this.draw(botId, made.changed);
+                  const made = applyEdit(thread.whiteboard, edit);
+                  await this.draw(threadId, made.changed);
                   return {
                     added: made.added,
-                    text: describeBoard(bot.whiteboard),
+                    text: describeBoard(thread.whiteboard),
                   };
                 },
               },
@@ -4201,7 +4114,7 @@ export class Bots {
             ...multiwork.tools,
             ...hosted,
           },
-          (error) => this.options.onError(botId, error),
+          (error) => this.options.onError(threadId, error),
         );
         const { review, wrap } = features;
         // A look has only what changes nothing, so there is nothing to ask.
@@ -4209,7 +4122,7 @@ export class Bots {
           check = (call) =>
             review({
               ...call,
-              conversation: () => bot.messages,
+              conversation: () => thread.messages,
               quick: async (system, prompt) => {
                 const { text } = await generateText({
                   abortSignal: AbortSignal.any([
@@ -4231,9 +4144,9 @@ export class Bots {
         let seen: ModelMessage | null = null;
         if (waited) {
           const { host } = waited;
-          seen = await results(waited, (cardId) => this.goes(bot, cardId), {
+          seen = await results(waited, (cardId) => this.goes(thread, cardId), {
             beforeRun: async (cardId) => {
-              const card = this.card(bot, cardId);
+              const card = this.card(thread, cardId);
               const found = card && this.features.kinds.get(card.kind);
               if (!found)
                 throw new Error("The approval is no longer available.");
@@ -4255,42 +4168,44 @@ export class Bots {
                   ),
                 ],
               };
-              return (await this.save(botId, bot, fenced)).wrote;
+              return (await this.save(threadId, thread, fenced)).wrote;
             },
             signal: abort.signal,
             tools: all,
             wrap,
           });
           if (!seen) break;
-          await this.options.replica.scan(botId);
+          await this.options.replica.scan(threadId);
           if (abort.signal.aborted || fenced()) break;
-          bot.context.push(...waited.messages, ...withScreens([seen], 0));
-          bot.paused = bot.paused.filter((each) => each !== waited);
-          bot.reading = waited.reading;
-          if (!(await this.save(botId, bot, fenced)).wrote) break;
+          thread.context.push(...waited.messages, ...withScreens([seen], 0));
+          thread.paused = thread.paused.filter((each) => each !== waited);
+          thread.reading = waited.reading;
+          if (!(await this.save(threadId, thread, fenced)).wrote) break;
         }
-        start = bot.context.length;
-        const read = seen ? [...bot.context.slice(0, -1), seen] : bot.context;
+        start = thread.context.length;
+        const read = seen
+          ? [...thread.context.slice(0, -1), seen]
+          : thread.context;
         const result = await generateText({
           ...model,
           abortSignal: abort.signal,
           messages: await withImages(
-            fits(read, contextWindow, bot.reading?.length),
-            this.folder(botId, "files"),
+            fits(read, contextWindow, thread.reading?.length),
+            this.folder(threadId, "files"),
             this.options.disk,
           ),
           // What the run said and its tools gave counts toward the
           // model's window too.
           prepareStep: ({ messages }) => ({
             messages: withScreens(
-              fits(messages, contextWindow, bot.reading?.length),
+              fits(messages, contextWindow, thread.reading?.length),
               shownScreens,
             ),
           }),
           stopWhen: [stepCountIs(100), () => asks.length > 0],
           system: this.instructions(
-            botId,
-            bot,
+            threadId,
+            thread,
             about,
             [
               looking
@@ -4302,7 +4217,7 @@ export class Bots {
             ]
               .filter(Boolean)
               .join("\n\n"),
-            wake ? "mail" : answers ? "feature" : "chat",
+            wake ? "mail" : "chat",
           ),
           // Reviewed as they are called: what a feature does in place of
           // one, it does outside that.
@@ -4324,7 +4239,7 @@ export class Bots {
                     };
                     asks.push(asked);
                     await this.showCard(
-                      botId,
+                      threadId,
                       feature,
                       kind,
                       data,
@@ -4362,7 +4277,7 @@ export class Bots {
               return;
             // Its files go to the other servers before the step that
             // made them.
-            await this.options.replica.scan(botId);
+            await this.options.replica.scan(threadId);
             if (fenced()) return abort.abort();
             // A look cut short begins again: it changed nothing.
             if (looking) return;
@@ -4374,8 +4289,11 @@ export class Bots {
               );
               return;
             }
-            bot.context.push(...keep(withScreens(step.response.messages, 0)));
-            if (!(await this.save(botId, bot, fenced)).wrote) abort.abort();
+            thread.context.push(
+              ...keep(withScreens(step.response.messages, 0)),
+            );
+            if (!(await this.save(threadId, thread, fenced)).wrote)
+              abort.abort();
           },
         });
         // A run stopped at its last step returns what it had: kept only by
@@ -4384,8 +4302,8 @@ export class Bots {
         if (asks.length) {
           if (abort.signal.aborted) break;
           const untils = asks.flatMap(({ until }) => until ?? []);
-          bot.paused = [
-            ...bot.paused,
+          thread.paused = [
+            ...thread.paused,
             {
               calls: asks.map(({ callId, cardId, input, tool }) => ({
                 callId,
@@ -4396,37 +4314,36 @@ export class Bots {
               host: { id: this.options.hostId, name: this.options.hostName },
               id: randomUUID(),
               messages: waiting,
-              reading: bot.reading ?? [],
+              reading: thread.reading ?? [],
               until: untils.length ? Math.min(...untils) : null,
               woken,
             },
           ];
-          bot.reading = null;
-          const { wrote } = await this.save(botId, bot, fenced);
+          thread.reading = null;
+          const { wrote } = await this.save(threadId, thread, fenced);
           if (wrote)
             for (const { cardId } of asks.splice(0)) this.asking.delete(cardId);
           // Answered while the step's other calls ran, it goes on at once.
-          this.later(botId, () => this.goOn(botId, bot));
+          this.later(threadId, () => this.goOn(threadId, thread));
           continue;
         }
-        bot.context.splice(
+        thread.context.splice(
           start,
           Infinity,
           ...keep(withScreens(result.responseMessages, 0)),
         );
         const text = result.text.trim();
         if (looking && !text && !showed) forget();
-        await this.options.replica.scan(botId);
+        await this.options.replica.scan(threadId);
         // A wake's reply is the bot's mail in Multiwork, kept with the
         // wake, in the run's last write, until Multiwork has it.
-        const answered = wakeId === null ? undefined : bot.wakes[wakeId];
+        const answered = wakeId === null ? undefined : thread.wakes[wakeId];
         if (answered && text) answered.mail = text;
         await this.finish(
-          botId,
-          bot,
+          threadId,
+          thread,
           text && wakeId === null
             ? {
-                ...(answers && { answers }),
                 at: Date.now(),
                 id: randomUUID(),
                 role: "bot",
@@ -4443,11 +4360,11 @@ export class Bots {
         // when no model can be had. A stop clears what it read itself; a
         // quit, or another server taking the bot over, leaves it, to be read
         // again.
-        if (!abort.signal.aborted && this.preparing.has(bot)) {
+        if (!abort.signal.aborted && this.preparing.has(thread)) {
           take();
           begin();
-          await this.archive(botId, bot);
-          start = bot.context.length;
+          await this.archive(threadId, thread);
+          start = thread.context.length;
         }
         if (!abort.signal.aborted) {
           this.options.analytics.capture("bot replied", { succeeded: false });
@@ -4459,12 +4376,11 @@ export class Bots {
           // A look that failed says nothing: nobody asked for it.
           if (looking && !fenced()) forget();
           await this.finish(
-            botId,
-            bot,
+            threadId,
+            thread,
             looking
               ? null
               : {
-                  ...(answers && { answers }),
                   at: Date.now(),
                   id: randomUUID(),
                   role: "error",
@@ -4475,25 +4391,25 @@ export class Bots {
           this.sendMail();
         }
       } finally {
-        this.preparing.delete(bot);
-        bot.abort = null;
+        this.preparing.delete(thread);
+        thread.abort = null;
         repls?.close();
         for (const end of ends) end();
         // So with one the user stopped, which let go of what it read.
         if (
           looking &&
           abort.signal.aborted &&
-          !bot.reading &&
+          !thread.reading &&
           !ended &&
           !fenced() &&
           forget().length
         )
-          await this.save(botId, bot, fenced);
+          await this.save(threadId, thread, fenced);
         // Stopped before it could wait, it asks nothing.
         if (asks.length) {
-          await this.closeCards(botId, bot, ({ id }) =>
+          await this.closeCards(threadId, thread, ({ id }) =>
             asks.some(({ cardId }) => cardId === id),
-          ).catch((error: unknown) => this.options.onError(botId, error));
+          ).catch((error: unknown) => this.options.onError(threadId, error));
           for (const { cardId } of asks) this.asking.delete(cardId);
         }
       }
@@ -4505,45 +4421,58 @@ export class Bots {
   // history/, written once, and are not saved again with every step. They
   // leave the context once that file is written, and only while the context
   // is still this run's, not one another server's takeover brought.
-  private async archive(botId: string, bot: Record) {
-    const { context } = bot;
-    const cut = unsent(context, bot.reading?.length);
+  private async archive(threadId: string, thread: Record) {
+    const { context } = thread;
+    const cut = unsent(context, thread.reading?.length);
     if (!cut) return;
     await this.options.replica.write(
-      botId,
+      threadId,
       `history/${Date.now()}.json`,
       () => ({ data: context.slice(0, cut) }),
     );
-    if (bot.context === context) context.splice(0, cut);
+    if (thread.context === context) context.splice(0, cut);
   }
 
-  // What the voice of a bot in a voice chat knows of it, beside ChatGPT's
+  // Which of the bot's threads one is, as it is told.
+  private where(thread: Record) {
+    const { title } = this.own(thread);
+    if (title) return `This one is ${JSON.stringify(title)}.`;
+    return thread.saved.id === this.main()
+      ? "This is the main one."
+      : "This one has no name yet.";
+  }
+
+  // What the voice of a thread in a voice chat knows of it, beside ChatGPT's
   // own instructions to hand what the user asks on and say what comes back.
-  private async voiceContext(botId: string, { saved }: Record) {
-    const { language, speed } = saved.voice;
+  private async voiceContext(threadId: string, thread: Record) {
+    const { instructions, name, voice } = this.bot();
+    const own = this.own(thread).instructions.trim();
     return [
-      `You are the voice of ${saved.name}, a bot in Multibots that runs on the user's own computers. To the user, you are ${saved.name}.`,
-      saved.instructions.trim()
-        ? `The user's instructions for ${saved.name}:\n${saved.instructions.trim()}`
+      `You are the voice of ${name}, the user's bot in Multibots, which runs on their own computers. To the user, you are ${name}. They talk with it in threads. ${this.where(thread)}`,
+      instructions.trim()
+        ? `The user's instructions for ${name}:\n${instructions.trim()}`
         : "",
-      ...(await this.features.forVoice(botId)),
-      language ? `Speak ${language}.` : "",
-      speed === "slow" ? "Speak very slowly." : "",
+      own ? `The user's instructions for this thread:\n${own}` : "",
+      ...(await this.features.forVoice(threadId)),
+      voice.language ? `Speak ${voice.language}.` : "",
+      voice.speed === "slow" ? "Speak very slowly." : "",
     ]
       .filter(Boolean)
       .join("\n\n");
   }
 
   private instructions(
-    botId: string,
-    { call, messages, recap, saved }: Record,
+    threadId: string,
+    thread: Record,
     model: string,
     plugins: string,
-    // What the reply is: a message in its conversation, mail to the user in
-    // Multiwork, answering a wake, or the feature's to say.
-    reply: "chat" | "feature" | "mail",
+    // What the reply is: a message in its conversation, or mail to the user in
+    // Multiwork, answering a wake.
+    reply: "chat" | "mail",
   ) {
+    const { instructions, name, voice } = this.bot();
     const timeZone = this.options.timeZone();
+    const { call, messages, recap } = thread;
     const drafts = messages.flatMap(({ draft }) => (draft ? [draft] : []));
     // Those that ask something, or may: of a kind this server has yet to know.
     const cards = messages.flatMap(({ cards = [] }) =>
@@ -4554,14 +4483,18 @@ export class Bots {
     );
     return [
       ...(this.options.introduction
-        ? [this.options.introduction(botId, model)]
+        ? [this.options.introduction(threadId, model)]
         : [
-            `You are ${saved.name}, a bot in Multibots. This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. Your conversation, routines, whiteboard and folder are the same on each.`,
-            saved.instructions.trim()
-              ? `The user's instructions for you:\n${saved.instructions.trim()}`
+            `You are ${name}, the user's bot in Multibots. They talk with you in threads: a main one, and others for what they want kept apart, each with a conversation, routines, a whiteboard and a folder of its own. ${this.where(thread)}`,
+            `This run is on ${this.options.hostName} (${this.options.system}), one of the user's Multibots servers, on ${model}; another run may be on another. This thread is the same on each.`,
+            instructions.trim()
+              ? `The user's instructions for you:\n${instructions.trim()}`
+              : "",
+            this.own(thread).instructions.trim()
+              ? `The user's instructions for this thread:\n${this.own(thread).instructions.trim()}`
               : "",
           ]),
-      `Your folder is ${this.folder(botId, "files")} here. Your shell starts there, and what you keep there is your library, which the user sees; packages installed in node_modules stay on the server that installed them. ${this.options.reach}`,
+      `This thread's folder is ${this.folder(threadId, "files")} here. Your shell starts there, and what you keep there is its library, which the user sees; packages installed in node_modules stay on the server that installed them. ${this.options.reach}`,
       this.options.computer.screen() === "ready" ||
       this.options.computer.others().length
         ? `The computer tool sees and uses a computer's screen, for what only its apps can do. The user may be working on it: prefer elements' press and setValue, which leave the pointer alone.${this.options.computer.reads() ? " Read text an app's elements don't name with text(), and a long list or page with scrollCapture, which keeps track of what it read." : ""}`
@@ -4584,14 +4517,12 @@ export class Bots {
         ? `The cards you showed the user last, and what came of them: ${JSON.stringify(cards.slice(-10).map(({ at, kind, state, text }) => ({ at: timeIn(timeZone, at), kind, state, text: excerpt(text) })))}`
         : "",
       plugins,
-      reply === "feature"
-        ? ""
-        : call?.kind === "own"
-          ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${saved.voice.language ? ` Answer in ${saved.voice.language}.` : ""}`
-          : reply === "mail"
-            ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
-            : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
-      `The user sees the recap you write with write_recap at the end of your conversation, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
+      call?.kind === "own"
+        ? `The user is in a voice chat with you, and your reply is read aloud: answer in a few short spoken sentences, without Markdown, lists, links or code.${voice.language ? ` Answer in ${voice.language}.` : ""}`
+        : reply === "mail"
+          ? "Your reply is an email to the user in Multiwork: its body, plain and direct, in Markdown when it helps. They read it in Mail, not in your conversation here."
+          : "Your reply is a chat message to the user: plain, short and direct, in Markdown when it helps.",
+      `The user sees the recap you write with write_recap at the end of this thread, after your replies too. Write one when you start on something that takes more than a few steps, and again whenever what you have in progress changes, so it always says what that is.${recap ? ` Your recap now: ${JSON.stringify(recap)}` : ""}`,
       `Times are in ${timeZone}. It is now ${timeIn(timeZone, Date.now())}.`,
     ]
       .filter(Boolean)

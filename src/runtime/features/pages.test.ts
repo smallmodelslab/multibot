@@ -5,11 +5,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import type { PageInfo, PagesCommands } from "../../shared/features/pages";
-import { bot, folder, rested, server, started, type Server } from "../rig";
+import { thread, folder, rested, server, started, type Server } from "../rig";
 
-// A bot's pages (./features/pages.ts) from the bot's tools to what its user
-// and a link's visitors open, with a relay that keeps them in memory and
-// checks who changes one as relay/src/pages.ts does.
+// A thread's pages (./features/pages.ts) from the bot's tools to what its user
+// and a link's visitors open, with a relay that keeps them in memory and checks
+// who changes one as relay/src/pages.ts does.
 
 // What the review of a call that makes or changes a page answers
 // (./approvals.ts).
@@ -43,10 +43,10 @@ const makeRelay = () => {
 };
 
 const ask =
-  ({ bots }: Server, botId: string) =>
+  ({ threads }: Server, threadId: string) =>
   <K extends keyof PagesCommands>(name: K, input: PagesCommands[K]["input"]) =>
-    bots.handle({
-      botId,
+    threads.handle({
+      threadId,
       feature: "pages",
       input,
       name,
@@ -55,12 +55,12 @@ const ask =
 
 const say = async (
   at: Server,
-  botId: string,
+  threadId: string,
   text: string,
   replies: number,
 ) => {
-  await at.bots.handle({ botId, text, type: "bot.send", uploads: [] });
-  return rested(at, botId, replies);
+  await at.threads.handle({ threadId, text, type: "thread.send", uploads: [] });
+  return rested(at, threadId, replies);
 };
 
 const pixel =
@@ -73,11 +73,11 @@ test("a page is edited in place, its numbers without its layout, and shows a car
   const dir = await folder();
   const one = await started(server({ asked, dir, says }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const library = join(dir, botId, "files", "charts");
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    const library = join(dir, threadId, "files", "charts");
     await mkdir(library, { recursive: true });
     await writeFile(join(library, "one.png"), Buffer.from(pixel, "base64"));
-    const page = ask(one, botId);
+    const page = ask(one, threadId);
 
     says.push(
       {
@@ -91,7 +91,7 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       },
       allow,
     );
-    const made = await say(one, botId, "Make a page", 2);
+    const made = await say(one, threadId, "Make a page", 2);
     assert.ok(
       asked.some((each) => each.includes("The image no.png is not in")),
     );
@@ -110,7 +110,7 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       tool: "edit_page",
     });
     says.push(edit({ data: { total: 13 } }), allow);
-    await say(one, botId, "Refresh it", 3);
+    await say(one, threadId, "Refresh it", 3);
     const [refreshed] = await page("list", null);
     assert.equal(refreshed!.layoutAt, first!.layoutAt);
     assert.ok(refreshed!.at > first!.at);
@@ -122,7 +122,7 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       edit({ data: { best: 5 }, title: "Growth" }),
     ]);
     says.push(allow, allow);
-    await say(one, botId, "Refresh it again", 5);
+    await say(one, threadId, "Refresh it again", 5);
     assert.deepEqual(await page("data", first!.id), { best: 5, total: 14 });
 
     says.push(
@@ -131,13 +131,13 @@ test("a page is edited in place, its numbers without its layout, and shows a car
       edit({ edits: [{ find: "<h1>Signups</h1>", replace: "<h1>New</h1>" }] }),
       allow,
     );
-    const changed = await say(one, botId, "Rename its heading", 7);
+    const changed = await say(one, threadId, "Rename its heading", 7);
     assert.ok(asked.some((each) => each.includes("Nothing was changed.")));
     assert.ok((await page("frame", first!.id)).includes("<h1>New</h1>"));
     assert.equal((await page("list", null))[0]!.title, "Growth");
     assert.equal(changed.messages.flatMap(({ cards = [] }) => cards).length, 3);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -154,9 +154,11 @@ test("a shared page's link follows its changes, says when it is behind, and dies
   const dir = await folder();
   const one = await started(server({ dir, relay: relay.ask, says }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    const page = ask(one, botId);
-    await say(one, botId, "Make a page", 2);
+    // Its main thread, which stays.
+    await one.threads.handle(thread("Main"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    const page = ask(one, threadId);
+    await say(one, threadId, "Make a page", 2);
     const only = async () => (await page("list", null))[0] as PageInfo;
     const { id, shared } = await only();
     assert.equal(shared, null);
@@ -169,13 +171,13 @@ test("a shared page's link follows its changes, says when it is behind, and dies
         allow,
       );
     edit(2);
-    await say(one, botId, "Refresh it", 3);
+    await say(one, threadId, "Refresh it", 3);
     assert.ok(relay.at(url)!.html.includes('{"total":2}'));
     assert.deepEqual((await only()).shared, { current: true, url });
 
     relay.down = true;
     edit(3);
-    await say(one, botId, "Refresh it", 4);
+    await say(one, threadId, "Refresh it", 4);
     assert.deepEqual((await only()).shared, { current: false, url });
     // One that can't be taken back now still says it is shared.
     await assert.rejects(page("unshare", id), /can't be reached/);
@@ -194,27 +196,27 @@ test("a shared page's link follows its changes, says when it is behind, and dies
     assert.deepEqual(await page("list", null), []);
     await assert.rejects(page("frame", id), /gone/);
 
-    // A deleted bot's links die with it, once the relay is reached, if only
+    // A deleted thread's links die with it, once the relay is reached, if only
     // after a restart.
     says.push(
       { input: { html: "<p>Last</p>", title: "Last" }, tool: "make_page" },
       allow,
     );
-    await say(one, botId, "Make another", 6);
+    await say(one, threadId, "Make another", 6);
     const last = await page("share", (await only()).id);
     relay.down = true;
-    await one.bots.handle({ botId, type: "bot.delete" });
-    await one.bots.close();
+    await one.threads.handle({ threadId, type: "thread.delete" });
+    await one.threads.close();
     assert.ok(relay.at(last));
     relay.down = false;
     const next = await started(server({ dir, relay: relay.ask }));
-    next.bots.tick();
+    next.threads.tick();
     for (let tries = 0; relay.at(last) && tries < 100; tries += 1)
       await new Promise((done) => setTimeout(done, 5));
     assert.equal(relay.at(last), undefined);
-    await next.bots.close();
+    await next.threads.close();
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -250,9 +252,9 @@ test("a page two servers share and change apart keeps one link, and one stopped 
   try {
     await started(one);
     await started(two);
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await say(one, botId, "Make a page", 2);
-    const [here, there] = [ask(one, botId), ask(two, botId)];
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await say(one, threadId, "Make a page", 2);
+    const [here, there] = [ask(one, threadId), ask(two, threadId)];
     const [{ id }] = (await there("list", null)) as [PageInfo];
 
     // Shared on one while the other, which doesn't hear of it, renames it.
@@ -276,8 +278,8 @@ test("a page two servers share and change apart keeps one link, and one stopped 
     for (const at of [here, there])
       assert.equal((await at("list", null))[0]!.shared, null);
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
@@ -287,21 +289,21 @@ test("comments go to the bot with the parts they are on", async () => {
   const dir = await folder();
   const one = await started(server({ asked, dir }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     const comment = {
       feature: "pages",
       on: "Chart under Growth",
       part: "At body > figure",
       text: "Use months",
     };
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       comments: [comment],
       text: "",
-      type: "bot.send",
+      type: "thread.send",
       uploads: [],
     });
-    const { messages } = await rested(one, botId, 1);
+    const { messages } = await rested(one, threadId, 1);
     assert.deepEqual(messages[0]!.comments, [comment]);
     assert.ok(
       asked[0]!.includes(
@@ -309,7 +311,7 @@ test("comments go to the bot with the parts they are on", async () => {
       ),
     );
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

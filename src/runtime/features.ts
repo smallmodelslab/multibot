@@ -7,9 +7,9 @@ import {
   sharedId,
   type Attachment,
   type Bot,
+  type Thread,
   type Card,
   type Command,
-  type Commands,
   type FeatureCommands,
   type GrokRecipe,
   type Message,
@@ -19,7 +19,7 @@ import {
   type Screen,
 } from "@wrkrsh/multibots-runtime";
 import type { Written } from "../shared/features/drafts";
-import type { Server } from "./bots";
+import type { Server } from "./threads";
 import type { Browser } from "./browser";
 import type { Computer } from "./computer";
 import type { VoiceTurn } from "../shared/voice";
@@ -33,18 +33,18 @@ import type { Ran, Secrets, Shell } from "./tools";
 import type { ServerVoice } from "./voice";
 
 // What a feature adds to the runtime, in a file of its own under ./features,
-// named in ./features/index.ts: the tools it gives a bot and what it tells
+// named in ./features/index.ts: the tools it gives a thread and what it tells
 // it, its commands, the cards it shows, and what it keeps (README, "Adding a
-// feature"). Each part is left out by a feature without it, and costs a run,
-// a list and a start nothing then.
+// feature"). Each part is left out by a feature without it, and costs a run, a
+// list and a start nothing then.
 
-// A feature's own files, as JSON: in a bot's folder, which the server
-// writing the bot writes, or in the folder all the bots share, which any
-// server writes, the newest write of a file winning but for what the
-// feature's `merge` keeps of the older. Every server keeps both. A feature named `memory` keeps
-// `memory.json`, files under `memory/`, and `memory.sealed`, sealed by each
-// server's own key, or `memory.<key>.sealed` where each of several changes on
-// its own.
+// A feature's own files, as JSON: in a thread's folder, which the server
+// writing it writes, or in the folder all the threads share, which any
+// server writes, the newest write of a file winning but for what the feature's
+// `merge` keeps of the older. Every server keeps both. A feature named `memory`
+// keeps `memory.json`, files under `memory/`, and `memory.sealed`, sealed by
+// each server's own key, or `memory.<key>.sealed` where each of several changes
+// on its own.
 export type Kept = {
   // What a file holds, or `fallback` when the feature has yet to write it.
   read: <T>(file: string, fallback: T) => Promise<T>;
@@ -56,43 +56,18 @@ export type Kept = {
   list: () => string[];
 };
 
-// A bot a feature makes.
-export type NewBot = Commands["bot.create"]["args"] &
-  Partial<Pick<Bot, "runsOn" | "voice">> & {
-    // Its id, as a card's for the bot the card makes, so that making it again
-    // answers the one there is; made anew when left out, or when the bot of
-    // that id was deleted.
-    id?: string;
-    // The files its folder starts with, by path.
-    files?: [path: string, content: string][];
-    // Its routines, each on or paused: one woken by a webhook gets a webhook
-    // of its own.
-    routines?: Pick<
-      Routine,
-      "enabled" | "instructions" | "schedule" | "title" | "triggers"
-    >[];
-    // What it brings from elsewhere, as a bot of Grok Bot's or one someone
-    // shared does, which each feature takes its part of (`onImport`).
-    recipe?: GrokRecipe;
-    // The bot it is a copy of, whose settings the features keep in its folder
-    // (`Feature.copied`) go with it.
-    copyOf?: string;
-    // Its first message, from another bot, which it has from the first and
-    // starts on.
-    hello?: { from: string; text: string };
-  };
-// A message a bot writes to someone for the user, to go out through one of
+// A message a thread writes to someone for the user, to go out through one of
 // their apps, such as an email or a chat message.
 export type Outgoing = Written & {
   // What sends it, by its name in a feature's `sends`, and what that needs
   // beside what is here, as JSON, such as the thread it answers.
   by: string;
   with?: unknown;
-  // The files that go with it, by their paths in the bot's folder.
+  // The files that go with it, by their paths in the thread's folder.
   files?: string[];
   // The draft it is written in place of, by its id, dropped if it still waits.
   replaces?: string;
-  // It waits for the user as a draft even where the bot's messages go out at
+  // It waits for the user as a draft even where the thread's messages go out at
   // once: its feature already had it reviewed, and the user is to see it.
   waits?: true;
 };
@@ -110,7 +85,7 @@ export type Sent = Omit<Outgoing, "files" | "replaces" | "waits"> & {
 // tell.
 export type Sender = (
   message: Sent,
-  at: { botId: string; host: FeatureHost },
+  at: { threadId: string; host: FeatureHost },
 ) => Promise<unknown>;
 
 // What a feature has of the server it is on.
@@ -118,73 +93,55 @@ export type FeatureHost = {
   // This server, by its id and name.
   id: string;
   name: string;
-  // The user's time zone, which what a bot is told of times is in.
+  // The user's time zone, which what a thread is told of times is in.
   timeZone: () => string;
   // Where this server keeps files (./disk.ts), for what is no JSON.
   disk: Disk;
-  // The feature's files in a bot's folder; and the bot's library, its `files`
-  // folder: `folder` is where that is on this server; `add` keeps what the
-  // feature makes for the user there, under the path given, numbered when that
-  // is taken, and sent to the other servers; `keep` does so with files the
+  // The feature's files in a thread's folder; and the thread's library, its
+  // `files` folder: `folder` is where that is on this server; `add` keeps what
+  // the feature makes for the user there, under the path given, numbered when
+  // that is taken, and sent to the other servers; `keep` does so with files the
   // user gives it, as with those that come with a message; and `scan` sends on
   // what else was written there.
-  bot: (botId: string) => Kept & {
+  thread: (threadId: string) => Kept & {
     folder: string;
     add: (path: string, data: Uint8Array) => Promise<Attachment>;
     keep: (uploads: Upload[]) => Promise<Attachment[]>;
     scan: () => Promise<void>;
   };
-  // The feature's files in the folder all the bots share, and its folder of
-  // any files there, such as a skill's, sent on to the other servers by
-  // `scan` and once a minute.
+  // The feature's files in the folder all the threads share, and its folder of
+  // any files there, such as a skill's, sent on to the other servers by `scan`
+  // and once a minute.
   shared: Kept & { folder: string; scan: () => Promise<void> };
-  bots: {
-    // Every bot of the user's, as a window lists them.
-    list: () => Bot[];
-    // What a bot has here, from memory, to read and never to change: its
+  // Who the bot is, whose threads these are.
+  bot: () => Bot;
+  threads: {
+    // Every thread, as a window lists them, and the main one's id.
+    list: () => Thread[];
+    main: () => string;
+    // What a thread has here, from memory, to read and never to change: its
     // conversation, oldest first, and the files of its library by path, with
     // when each was written. Nothing for one that is gone.
-    messages: (botId: string) => readonly Message[];
-    files: (botId: string) => [path: string, writtenAt: number][];
-    // A message from a bot this server writes to another, in both their
-    // conversations, which wakes the other; settles once it is there. The
-    // `files` go with it, by their paths in the sender's folder. In a bot's
-    // turn (a command about it, or one of its cards decided) it settles once
-    // it is on its way, as waiting on another bot's turn there could wait for
-    // good, and what fails is logged; to the bot whose turn it is, it fails:
-    // use `wake`.
-    send: (
-      from: string,
-      to: string,
-      text: string,
-      files?: string[],
-    ) => Promise<void>;
-    // A new bot, whole on every server online once it settles.
-    create: (bot: NewBot) => Promise<Bot>;
-    // What a copy of a bot for someone else starts with beside its looks and
-    // its routines: its name, its instructions, and what the features say goes
-    // with it (`onShare`), never anything it knows of the user.
-    recipe: (botId: string) => Promise<GrokRecipe>;
+    messages: (threadId: string) => readonly Message[];
+    files: (threadId: string) => [path: string, writtenAt: number][];
+    // Names one this server writes, in its turn.
+    rename: (threadId: string, title: string) => Promise<void>;
   };
   // Asks the relay, Multibots' place on the internet (relay/), at a path of
   // its.
   relay: (path: string, init?: RequestInit) => Promise<Response>;
-  // What this server writes down of what the user says, and reads out in a
+  // What this server writes down of what the user says, and reads out in the
   // bot's voice, where it has the models that takes.
   voice: Pick<ServerVoice, "hears" | "speaks" | "transcribe"> & {
-    say: (
-      botId: string,
-      text: string,
-      signal?: AbortSignal,
-    ) => ReturnType<ServerVoice["say"]>;
+    say: (text: string, signal?: AbortSignal) => ReturnType<ServerVoice["say"]>;
   };
   cards: {
-    // Shows a card of one of the feature's kinds in a bot's conversation,
+    // Shows a card of one of the feature's kinds in a thread's conversation,
     // waiting for the user when its kind asks something of them.
-    show: <D>(botId: string, kind: string, data: D) => Promise<Card<D>>;
+    show: <D>(threadId: string, kind: string, data: D) => Promise<Card<D>>;
     // Changes one, as when what it asks about changed meanwhile.
     change: <D>(
-      botId: string,
+      threadId: string,
       cardId: string,
       change: (card: Card<D>) => Partial<Pick<Card<D>, "data" | "state">>,
     ) => Promise<void>;
@@ -195,10 +152,10 @@ export type FeatureHost = {
   plugins: Pick<Plugins, "apps" | "ready" | "run" | "upload">;
   // The user's servers online that have the feature, this one first.
   servers: () => Pick<Server, "cloud" | "id" | "name">[];
-  // This server's Chrome, for a bot's own tabs there, when it is connected.
+  // This server's Chrome, for a thread's own tabs there, when it is connected.
   browser: Pick<Browser, "send" | "state">;
-  // Asks a server, by its id, one of the feature's commands about no bot,
-  // for what that server alone has, as its plugins or its Chrome: a bot's
+  // Asks a server, by its id, one of the feature's commands about no thread,
+  // for what that server alone has, as its plugins or its Chrome: a thread's
   // card may be decided on another server than its run was on.
   askServer: (
     hostId: string,
@@ -206,8 +163,8 @@ export type FeatureHost = {
     input: unknown,
   ) => Promise<unknown>;
   // Sends a message by its sender, whichever feature has it.
-  send: (botId: string, message: Sent) => Promise<unknown>;
-  // This computer, as the bots here use it.
+  send: (threadId: string, message: Sent) => Promise<unknown>;
+  // This computer, as the threads here use it.
   computer: {
     // Whether they can use its screen, and the user's Chrome on it.
     screen: () => Screen;
@@ -219,41 +176,42 @@ export type FeatureHost = {
     // close.
     repls: Computer["repls"];
     // The user takes its screen in a view of it, by `screen.view`'s session:
-    // the bots here wait to use it, or Chrome, until that view is closed.
+    // the threads here wait to use it, or Chrome, until that view is closed.
     take: (session: string) => void;
   };
   // Check again before a feature uses a screen, including after a card waited.
   checkScreen: (computer: string | null) => Promise<void>;
   // The largest file this server keeps.
   largest: number;
-  // What the user sends a bot, from a command about it: a message of theirs,
-  // with files already in its folder, which wakes the bot.
+  // What the user sends a thread, from a command about it: a message of theirs,
+  // with files already in its folder, which wakes it.
   receive: (
-    botId: string,
+    threadId: string,
     message: Pick<Message, "attachments" | "comments" | "text"> & {
       replyTo?: string;
     },
   ) => Promise<Message>;
-  // Wakes a bot this server writes with what happened, as a routine does:
-  // from a command about the bot, one of its cards or its tools.
-  wake: (botId: string, text: string, as?: Wake) => Promise<void>;
-  // Has a bot this server writes look at something, from its turn: a run of
+  // Wakes a thread this server writes with what happened, as a routine does:
+  // from a command about it, one of its cards or its tools.
+  wake: (threadId: string, text: string) => Promise<void>;
+  // Has a thread this server writes look at something, from its turn: a run of
   // its own that nobody asked for (`Run.looks`), so it has only what changes
-  // nothing: the web, the tools of the user's apps that say they only read,
-  // and the features' tools in their `looksWith`. One that ends with no reply
-  // and no card leaves nothing behind, nor does one that fails or is stopped.
+  // nothing: the web, the tools of the user's apps that say they only read, and
+  // the features' tools in their `looksWith`. One that ends with no reply and
+  // no card leaves nothing behind, nor does one that fails or is stopped.
   // `canLook` says whether it can now: not while no server has a model to run
-  // it on, or one of a release before this is online.
-  look: (botId: string, text: string) => Promise<void>;
-  canLook: (botId: string) => boolean;
-  // Asks one of the feature's own commands about a bot, on the server writing
-  // it, as a window does. In a bot's turn it settles once it is asked, as
-  // `bots.send` does. What fails goes to `failed`; with none it fails, or is
-  // logged in a bot's turn.
+  // it on.
+  look: (threadId: string, text: string) => Promise<void>;
+  canLook: (threadId: string) => boolean;
+  // Asks one of the feature's own commands about a thread, on the server
+  // writing it, as a window does. In a thread's turn it settles once it is
+  // asked, as waiting on another thread's turn there could wait for good. What
+  // fails goes to `failed`; with none it
+  // fails, or is logged in a thread's turn.
   ask: (
     name: string,
     input: unknown,
-    botId: string,
+    threadId: string,
     failed?: (error: unknown) => unknown,
   ) => Promise<void>;
   // Whether this server is the one that does what one alone should for them
@@ -270,90 +228,70 @@ export type FeatureHost = {
     method: string;
     path: string;
   }) => Record<string, string> | null;
-  // Whether this server writes a bot now.
-  writes: (botId: string) => boolean;
-  // Changes what is kept of a bot this server writes in the bot's turn, for
+  // Whether this server writes a thread now.
+  writes: (threadId: string) => boolean;
+  // Changes what is kept of a thread this server writes in its turn, for
   // what runs in the background; fails once another server writes it.
-  turn: <T>(botId: string, act: () => Promise<T>) => Promise<T>;
+  turn: <T>(threadId: string, act: () => Promise<T>) => Promise<T>;
   // Starts the routines that wait for something that happened, of one of the
   // feature's kinds of trigger, with what there is of it in `items`, on the
-  // servers writing their bots. Any one server says it, outside a bot's turn.
-  // It settles once every server online has it, and else fails, to be said
-  // again: a routine takes what has one `id` once.
+  // servers writing their threads. Any one server says it, outside a thread's
+  // turn. It settles once every server online has it, and else fails, to be
+  // said again: a routine takes what has one `id` once.
   fire: (event: RoutineEvent) => Promise<void>;
   routines: {
-    of: (botId: string) => Routine[];
-    // Every bot's, by the bot's id.
-    all: () => [botId: string, routines: Routine[]][];
-    // Keeps a bot's routines as `change` makes them, from its run or turn.
+    of: (threadId: string) => Routine[];
+    // Every thread's, by its id.
+    all: () => [threadId: string, routines: Routine[]][];
+    // Keeps a thread's routines as `change` makes them, from its run or turn.
     change: (
-      botId: string,
+      threadId: string,
       change: (routines: Routine[]) => Routine[],
     ) => Promise<void>;
-    // Starts one now for the user to see what it does, in the bot's turn.
-    test: (botId: string, routineId: string) => Promise<void>;
+    // Starts one now for the user to see what it does, in the thread's turn.
+    test: (threadId: string, routineId: string) => Promise<void>;
     // Starts one now because the user asked for it elsewhere, such as with a
-    // button of the feature's, in the bot's turn: `why` says how, to the bot.
-    run: (botId: string, routineId: string, why: string) => Promise<void>;
-    // Keeps that one could not start, with why, in the bot's turn.
-    failed: (botId: string, routineId: string, why: string) => Promise<void>;
+    // button of the feature's, in the thread's turn: `why` says how, to the bot.
+    run: (threadId: string, routineId: string, why: string) => Promise<void>;
+    // Keeps that one could not start, with why, in the thread's turn.
+    failed: (threadId: string, routineId: string, why: string) => Promise<void>;
     // The kinds of trigger every feature adds, by name.
     kinds: ReadonlyMap<string, TriggerKind>;
   };
-  // What a bot does outside a run, as a routine's check does, with no model:
+  // What a thread does outside a run, as a routine's check does, with no model:
   // a command in its shell, and the tools its plugins and the other features
   // give it, which close what they start once `signal` aborts.
   shell: (
-    botId: string,
+    threadId: string,
     command: string,
     options: Omit<Parameters<Shell["run"]>[1], "folder">,
   ) => ReturnType<Shell["run"]>;
-  tools: (botId: string, signal: AbortSignal) => Promise<ToolSet>;
-  // What makes images and videos for this server's bots, in the order the
-  // user put them in: models they host, or "chatgpt" for their ChatGPT
-  // sign-in, which `chatgpt` asks.
+  tools: (threadId: string, signal: AbortSignal) => Promise<ToolSet>;
+  // What makes images and videos for this server's threads, in the order the
+  // user put them in: models they host, or "chatgpt" for their ChatGPT sign-in,
+  // which `chatgpt` asks.
   makers: (of: "images" | "videos") => (OwnModel | "chatgpt")[];
   chatgpt: (path: string, init: RequestInit) => Promise<Response>;
   // Whether a window open on this computer can do something, by name.
   window: (name: string) => boolean;
-  // Says what the feature answers about a bot, or with none about them all,
-  // changed, so the windows that asked ask again. What it keeps says so
-  // itself. Of a bot of its own elsewhere, the bot itself changed, or only
-  // its whiteboard.
-  changed: (botId?: string, only?: { whiteboard: true }) => void;
+  // Says what the feature answers about a thread, or with none about them all,
+  // changed, so the windows that asked ask again. What it keeps says so itself.
+  // Of a thread of its own elsewhere, the thread itself changed, or only its
+  // whiteboard.
+  changed: (threadId?: string, only?: { whiteboard: true }) => void;
 };
 
-// A wake whose reply isn't for the bot's own conversation.
-export type Wake = {
-  // What the run answers, by a name of the feature's own, as a group chat's
-  // id. The run reads only wakes of that name, all that wait, and what it
-  // says goes to the feature's `answered`.
-  about: string;
-  // The wake's own name: one of that name still waiting stands for it.
-  id?: string;
-  // Kept in the bot's folder and shown to its model, as those a message
-  // brings.
-  files?: Upload[];
-};
-
-// A bot's run, as the features see it.
+// A thread's run, as the features see it.
 export type Run = {
-  botId: string;
-  // What it answers, for a run one of the feature's own wakes with `about`
-  // began.
-  about?: string;
-  // Which of those wakes it answers, by their own names (`Wake.id`), oldest
-  // first: for its tools, as none is read while they are gathered.
-  reads: () => string[];
-  // The bot as a window lists it when the run begins.
-  bot: Bot;
+  threadId: string;
+  // The thread as a window lists it when the run begins.
+  thread: Thread;
   // Its folder on this server, where its shell starts.
   folder: string;
-  // The user's own messages it answers, by their ids, the same for the same
-  // run once it goes on after a restart or on another server; null when
-  // anything else is among what it reads, as a routine, a webhook, another
-  // bot or a wake: then no one asked for it just now. Known once its tools
-  // are called.
+  // The user's own messages it answers, by their ids, the same for the same run
+  // once it goes on after a restart or on another server; null when anything
+  // else is among what it reads, as a routine, a webhook or a
+  // wake: then no one asked for it just now. Known once its tools are called.
   asked: () => string | null;
   // What the feature's `prompt` gave as `told` when the bot last began to
   // read, but in a look, undefined if it never has.
@@ -367,7 +305,7 @@ export type Run = {
   // Aborted when the run is stopped.
   signal: AbortSignal;
   host: FeatureHost;
-  // The bot's shell on this server, from its folder: `secrets` are in the
+  // The thread's shell on this server, from its folder: `secrets` are in the
   // command's environment by name, and left out of its output.
   shell: {
     name: string;
@@ -383,14 +321,14 @@ export type Run = {
   importing: () => boolean;
   // Closes what the run started, such as a program, once the run is over.
   onEnd: (close: () => void) => void;
-  // Shows a card in the bot's conversation, unless the run is over.
+  // Shows a card in the thread's conversation, unless the run is over.
   card: <D>(kind: string, data: D) => Promise<Card<D>>;
-  // Has the user send a message: it waits in the bot's conversation as a
+  // Has the user send a message: it waits in the thread's conversation as a
   // draft they can change, with Send and Discard, or goes out at once when
-  // they asked for it and turned drafts off for the bot. Settles with what to
+  // they asked for it and turned drafts off for the thread. Settles with what to
   // tell the bot.
   send: (message: Outgoing) => Promise<unknown>;
-  // Shows files of the bot's library in its conversation, unless the run is
+  // Shows files of the thread's library in its conversation, unless the run is
   // over. `text` says the same in plain words, for a window that doesn't
   // draw them.
   show: (files: Attachment[], text: string) => Promise<void>;
@@ -416,7 +354,7 @@ export type Action = {
   messages: ModelMessage[];
   // What the run began with, as the model read it.
   woken: string;
-  // The bot's conversation as it is now.
+  // The thread's conversation as it is now.
   conversation: () => Message[];
   // Asks the run's model something on the side, which thinks little and
   // answers in words; nothing of it is kept.
@@ -445,12 +383,12 @@ export type Verdict =
 // "expired". Such a card wakes no one: the run that waits goes on.
 export type CardKind<D = unknown> = {
   text: (card: Pick<Card<D>, "choice" | "data" | "state">) => string;
-  // The user knows what it shows, as they did it: it marks no bot as unread.
+  // The user knows what it shows, as they did it: it marks no thread as unread.
   known?: boolean;
   decide?: (
     card: Card<D>,
     decision: { choice: string; input: unknown },
-    at: { botId: string; host: FeatureHost },
+    at: { threadId: string; host: FeatureHost },
   ) => Promise<{ data?: D; state?: Card["state"]; wake?: string } | void>;
   // Recheck a target after the card waited, on the server executing the call.
   beforeRun?: (data: D, host: FeatureHost) => Promise<void>;
@@ -470,32 +408,29 @@ export type RoutineEvent = {
 };
 
 // A kind of thing a routine can wait for: what it is, for the bot, with the
-// fields its items have; what the bot says of one, which the routine keeps;
-// and that in words, as the user reads it under When to run ("Mail from
+// fields its items have; what the bot says of one, which the routine keeps; and
+// that in words, as the user reads it under When to run ("Mail from
 // *@example.com"). `matches` says whether something that happened is what one
 // waits for, all of the kind without it. `check` tries one before the routine
 // is kept, failing with why it can't be, and answers what to tell the bot.
-// `shared` says one that goes with a bot the user shares with someone else, with
-// all they should see before they take it; null, or without it, it stays here.
 export type TriggerKind<S = unknown> = {
   about: string;
   input: z.ZodType<S>;
   text: (spec: S) => string;
-  shared?: (spec: S) => string | null;
   matches?: (spec: S, event: RoutineEvent) => boolean;
   check?: (
     spec: S,
     at: {
-      botId: string;
+      threadId: string;
       routineId: string;
       host: FeatureHost;
       signal: AbortSignal;
     },
   ) => Promise<string | void>;
 };
-// What a feature tells a bot: what its instructions say of the feature, if
+// What a feature tells a thread: what its instructions say of the feature, if
 // anything (`about`); what changed since it was last told (`news`), which goes
-// in its conversation, before what it now reads, as a bot believes that over
+// in its conversation, before what it now reads, as a thread believes that over
 // its instructions where the two differ; and what it has been told once it
 // reads that, as JSON (`told`), for the next run to go by.
 type Said = string | { about: string; news?: string; told?: unknown };
@@ -503,7 +438,7 @@ type Said = string | { about: string; news?: string; told?: unknown };
 export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // What servers and windows say they can do (`Host.can`), its commands'
   // feature, and what its files are named for: small letters and digits, a
-  // letter first, and no name of a file every bot has.
+  // letter first, and no name of a file every thread has.
   name: string;
   // The tools a run has, by name, gathered as the run begins beside its
   // model; one that fails is left out, and the bot told why, and so is a
@@ -525,31 +460,16 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // What it tells ChatGPT's voice speaking for the bot in a voice chat, if
   // anything: the voice answers small things itself, and has none of the
   // bot's instructions but the user's own.
-  voice?: (at: { botId: string; host: FeatureHost }) => Promise<string>;
-  // Takes what a bot said in a run one of the feature's wakes with `about`
-  // began, or why it failed (`role`), in the bot's turn. A run that ends with
-  // nothing to say has none. It is asked again, with the same id, until it
-  // settles, so what it does goes by the message's id.
-  answered?: (
-    message: Pick<Message, "at" | "id" | "role" | "text">,
-    at: { about: string; botId: string; host: FeatureHost },
-  ) => Promise<void>;
-  // Whether what such a wake asks is still to be answered, asked before the
-  // run that would: one that isn't is let go.
-  wanted?: (at: {
-    about: string;
-    botId: string;
-    host: FeatureHost;
-  }) => Promise<boolean>;
+  voice?: (at: { threadId: string; host: FeatureHost }) => Promise<string>;
   // Those of its tools whose calls are plainly harmless, all of them or by
   // what they are given, and run without a review: one that only reads what
   // is the bot's, or only shows the user a card. Any other is reviewed as
   // whatever else the bot does.
   harmless?: { [tool: string]: true | ((input: never) => boolean) };
-  // What a call of one of its tools does, in words the user knows, for a
-  // card that asks them about it and the review that decides: its input may
-  // name things by ids only the bot knows. Null leaves it to the reviewer;
-  // what it says is shown, so it holds no value the user keeps from bots.
+  // What a call of one of its tools does, in words the user knows, for a card
+  // that asks them about it and the review that decides: its input may name
+  // things by ids only the bot knows. Null leaves it to the reviewer; what it
+  // says is shown, so it holds no value the user keeps from threads.
   shown?: {
     [tool: string]: (input: never, run: Run) => Promise<Shown | null>;
   };
@@ -563,52 +483,42 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // Why no command may run on this server outside a run, as in a routine's
   // check, where no one can be asked; nothing when one may.
   unattended?: (host: FeatureHost) => Promise<string | void>;
-  // What windows ask of it (`feature`), by name: about a bot, on the server
-  // writing it, in the bot's turn; or about none, on any server.
+  // What windows ask of it (`feature`), by name: about a thread, on the server
+  // writing it, in its turn; or about none, on any server.
   commands?: {
     [K in keyof C]: (
       input: C[K]["input"],
-      at: { botId?: string; host: FeatureHost },
+      at: { threadId?: string; host: FeatureHost },
     ) => Promise<C[K]["result"]>;
   };
   // Those of its commands no press of the user's asks, such as what only
   // reads, which analytics leaves out.
   quiet?: (keyof C & string)[];
-  // Those of its commands that don't take the bot's turn, as they only read,
-  // or may wait on the internet: what else the user asks of the bot
+  // Those of its commands that don't take the thread's turn, as they only read,
+  // or may wait on the internet: what else the user asks of the thread
   // meanwhile, such as to stop, doesn't wait for them. They change no more
   // than the feature's own files.
   anytime?: (keyof C & string)[];
-  // A voice chat the user had with a bot ended, on the server it ran on, in
-  // the bot's turn: told only when something was said in it.
+  // A voice chat the user had with a thread ended, on the server it ran on, in
+  // the thread's turn: told only when something was said in it.
   voiceChat?: (
     chat: { began: number; ended: number; turns: VoiceTurn[] },
-    at: { botId: string; host: FeatureHost },
+    at: { threadId: string; host: FeatureHost },
   ) => Promise<void>;
   // The kinds of card it shows, by kind.
   cards?: { [kind: string]: CardKind<never> };
-  // What of it goes with a bot the user shares with someone else, as its
-  // skills do: never what it knows of the user. Failing, nothing is shared.
-  onShare?: (at: {
-    botId: string;
-    host: FeatureHost;
-  }) => Promise<Partial<Pick<GrokRecipe, "skills">>>;
-  // What it keeps of a bot brought over from Grok Bot, or from someone who
-  // shared it, from its recipe, in the new bot's folder before the bot is
-  // there; failing, no bot is made.
+  // What it keeps of a thread brought over from Grok Bot, from its recipe, in
+  // the new thread's folder before the thread is there; failing, none is made.
   onImport?: (
     recipe: GrokRecipe,
-    at: { botId: string; host: FeatureHost },
+    at: { threadId: string; host: FeatureHost },
   ) => Promise<void>;
-  // What goes with a bot the user deletes beyond its folder, such as what the
-  // feature keeps of it in the folder the bots share, on the server deleting
-  // it, while its folder is still there. What fails is logged, and the bot is
-  // deleted all the same.
-  onDelete?: (at: { botId: string; host: FeatureHost }) => Promise<void>;
-  // Its JSON files in a bot's folder that a copy of the bot starts with: what
-  // the user set, not what came of the bot's conversation.
-  copied?: string[];
-  // What sends the messages its bots write, by name, which no other feature
+  // What goes with a thread the user deletes beyond its folder, such as what
+  // the feature keeps of it in the folder the threads share, on the server
+  // deleting it, while its folder is still there. What fails is logged, and the
+  // thread is deleted all the same.
+  onDelete?: (at: { threadId: string; host: FeatureHost }) => Promise<void>;
+  // What sends the messages its threads write, by name, which no other feature
   // has (`Outgoing.by`).
   sends?: { [name: string]: Sender };
   // Takes what every feature's `run.send` sends, as one feature does
@@ -617,9 +527,9 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   // The kinds of thing it has routines wait for, by name; it says when one
   // happens (`host.fire`).
   triggers?: { [on: string]: TriggerKind<never> };
-  // What it keeps going on a server while that runs the bots, such as a
-  // connection: begun once the server has caught up with the others, and
-  // ended by what it answers as the server stops.
+  // What it keeps going on a server while that runs the threads, such as a
+  // connection: begun once the server has caught up with the others, and ended
+  // by what it answers as the server stops.
   start?: (host: FeatureHost) => () => void;
   // Looks at what is due, every 15 seconds and not again before the last look
   // has ended; on a server that sleeps between, as Multibots Cloud does,
@@ -629,15 +539,15 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
     host: FeatureHost,
     now: number,
   ) => number | null | Promise<number | null>;
-  // What answers for the feature's own bots, which no server of the user's
-  // runs, such as one someone else shares: what a window asks of a bot whose
+  // What answers for the feature's own threads, which no server of the user's
+  // runs, such as one someone else shares: what a window asks of a thread whose
   // id is `<name>-` and then the feature's own comes here, on any server.
   elsewhere?: (
-    command: BotCommand,
+    command: ThreadCommand,
     at: { host: FeatureHost },
   ) => Promise<unknown>;
   // What its `<name>.json`, JSON under `<name>/`, or a sealed file of its own
-  // (`file`), in a bot's folder or the one they share, holds once a newer
+  // (`file`), in a thread's folder or the one they share, holds once a newer
   // version of it comes from another server over the one here: the newer, with
   // what it lacks of the older, or nothing when the newer has it all. It is
   // asked every time one comes, not only after servers wrote apart, so it
@@ -646,8 +556,8 @@ export type Feature<C extends FeatureCommands = FeatureCommands> = {
   merge?: (file: string, older: unknown, newer: unknown) => unknown;
 };
 
-// What a window asks of one bot.
-export type BotCommand = Extract<Command, { botId: string }>;
+// What a window asks of one thread.
+export type ThreadCommand = Extract<Command, { threadId: string }>;
 
 // A kind of card, with what its cards hold typed.
 export const defineCard = <D>(kind: CardKind<D>) =>
@@ -662,29 +572,29 @@ export const defineFeature = <C extends FeatureCommands = Record<never, never>>(
   feature: Feature<C>,
 ) => feature as unknown as Feature;
 
-// What takes something that happened for a bot, beside a feature's commands.
+// What takes something that happened for a thread, beside a feature's commands.
 export const fireCommand = "fire";
 
 const named = /^[a-z][a-z0-9]*$/;
 
-// The feature whose own bot elsewhere an id is (`Feature.elsewhere`), if it
-// is one's: every other bot's is a UUID.
-export const elsewhereOf = (botId: string) =>
-  /^[0-9a-f]{8}-/.test(botId)
+// The feature whose own thread elsewhere an id is (`Feature.elsewhere`), if it is
+// one's: every other thread's is a UUID.
+export const elsewhereOf = (threadId: string) =>
+  /^[0-9a-f]{8}-/.test(threadId)
     ? undefined
-    : /^([a-z][a-z0-9]*)-/.exec(botId)?.[1];
+    : /^([a-z][a-z0-9]*)-/.exec(threadId)?.[1];
 
-// The feature a file of a bot's folder, or of the folder the bots share, is
-// named for.
+// The feature a file of a thread's folder, or of the folder the threads share,
+// is named for.
 export const featureOf = (path: string) =>
   /^(?:files\/)?([a-z][a-z0-9]*)(?:[./]|$)/.exec(path)?.[1];
 
-// What the features need of the server's bots (./bots.ts).
+// What the features need of the server's threads (./threads.ts).
 type Base = Omit<
   FeatureHost,
   | "ask"
   | "askServer"
-  | "bot"
+  | "thread"
   | "shared"
   | "cards"
   | "changed"
@@ -699,41 +609,45 @@ type Base = Omit<
   | "wake"
 > & {
   servers: () => Server[];
-  add: (botId: string, path: string, data: Uint8Array) => Promise<Attachment>;
+  add: (
+    threadId: string,
+    path: string,
+    data: Uint8Array,
+  ) => Promise<Attachment>;
   leads: (feature: string) => boolean;
-  // Asks a server a feature's command about no bot.
+  // Asks a server a feature's command about no thread.
   askServer: (
     hostId: string,
     feature: string,
     command: string,
     input: unknown,
   ) => Promise<unknown>;
-  look: (feature: string, botId: string, text: string) => Promise<void>;
-  // Files the user gives a bot, kept in its folder.
-  keep: (botId: string, uploads: Upload[]) => Promise<Attachment[]>;
-  // Says something happened to the bots whose routines wait for it, and takes
-  // it for one of them, in its turn.
+  look: (feature: string, threadId: string, text: string) => Promise<void>;
+  // Files the user gives a thread, kept in its folder.
+  keep: (threadId: string, uploads: Upload[]) => Promise<Attachment[]>;
+  // Says something happened to the threads whose routines wait for it, and
+  // takes it for one of them, in its turn.
   fire: (feature: string, event: RoutineEvent) => Promise<void>;
-  take: (botId: string, event: RoutineEvent) => Promise<void>;
+  take: (threadId: string, event: RoutineEvent) => Promise<void>;
   routines: Omit<FeatureHost["routines"], "kinds">;
-  // The tools a bot has from its plugins and the features but one.
+  // The tools a thread has from its plugins and the features but one.
   tools: (
     feature: string,
-    botId: string,
+    threadId: string,
     signal: AbortSignal,
   ) => Promise<ToolSet>;
   ask: (
     feature: string,
-  ) => (name: string, input: unknown, botId: string) => Promise<void>;
-  wake: (feature: string) => FeatureHost["wake"];
-  // What failed in the background for a bot.
-  failed: (botId: string, error: unknown) => void;
+  ) => (name: string, input: unknown, threadId: string) => Promise<void>;
+  wake: FeatureHost["wake"];
+  // What failed in the background for a thread.
+  failed: (threadId: string, error: unknown) => void;
   dir: string;
-  // The names a bot's own files have, which no feature takes.
+  // The names a thread's own files have, which no feature takes.
   reserved: string[];
   replica: Pick<Replica, "has" | "paths" | "scan" | "write">;
-  // A feature's file of a bot's, or of the folder they share, changed; or
-  // a bot of a feature's elsewhere did.
+  // A feature's file of a thread's, or of the folder they share, changed; or a
+  // thread of a feature's elsewhere did.
   changed: (id: string, extra: { feature?: string; whiteboard?: true }) => void;
   cards: (feature: string) => FeatureHost["cards"];
 };
@@ -769,7 +683,7 @@ const kept = (base: Base, id: string, feature: string, turns: Turns): Kept => {
     const { reached, wrote } = await base.replica.write(id, file, () => ({
       data: value,
     }));
-    if (!wrote) throw new Error("That bot is gone.");
+    if (!wrote) throw new Error("That thread is gone.");
     base.changed(id, { feature });
     return reached;
   };
@@ -861,16 +775,16 @@ export const featureSet = (features: Feature[], base: Base) => {
         // the routine is set in.
         ...(check && {
           check: (spec, at) =>
-            check(spec, { ...at, host: inTurn(feature.name, at.botId) }),
+            check(spec, { ...at, host: inTurn(feature.name, at.threadId) }),
         }),
       });
       firing.set(on, feature.name);
     }
   }
   const drafter = features.find(({ drafts }) => drafts);
-  // The feature that answers for a bot of its own elsewhere, by the bot's id.
-  const elsewhere = (botId: string) => {
-    const feature = byName.get(elsewhereOf(botId) ?? "");
+  // The feature that answers for a thread of its own elsewhere, by its id.
+  const elsewhere = (threadId: string) => {
+    const feature = byName.get(elsewhereOf(threadId) ?? "");
     return feature?.elsewhere ? feature : null;
   };
   const tooled = features.filter(({ tools }) => tools);
@@ -886,28 +800,29 @@ export const featureSet = (features: Feature[], base: Base) => {
         askServer: (hostId, command, input) =>
           base.askServer(hostId, feature, command, input),
         browser: base.browser,
-        bot: (botId) => ({
-          ...kept(base, botId, feature, turns),
-          add: (path, data) => base.add(botId, path, data),
-          folder: join(base.dir, botId, "files"),
-          keep: (uploads) => base.keep(botId, uploads),
+        thread: (threadId) => ({
+          ...kept(base, threadId, feature, turns),
+          add: (path, data) => base.add(threadId, path, data),
+          folder: join(base.dir, threadId, "files"),
+          keep: (uploads) => base.keep(threadId, uploads),
           scan: async () => {
-            await base.replica.scan(botId);
+            await base.replica.scan(threadId);
           },
         }),
-        ask: (name, input, botId, failed) => {
-          const asked = base.ask(feature)(name, input, botId);
+        ask: (name, input, threadId, failed) => {
+          const asked = base.ask(feature)(name, input, threadId);
           return failed
             ? asked.catch(async (error) => void (await failed(error)))
             : asked;
         },
-        bots: base.bots,
+        threads: base.threads,
+        bot: base.bot,
         canLook: base.canLook,
         cards: base.cards(feature),
-        changed: (botId, only = undefined) =>
+        changed: (threadId, only = undefined) =>
           base.changed(
-            botId ?? sharedId,
-            botId && elsewhere(botId) ? { ...only } : { feature },
+            threadId ?? sharedId,
+            threadId && elsewhere(threadId) ? { ...only } : { feature },
           ),
         chatgpt: base.chatgpt,
         computer: base.computer,
@@ -924,17 +839,17 @@ export const featureSet = (features: Feature[], base: Base) => {
         id: base.id,
         largest: base.largest,
         leads: () => base.leads(feature),
-        look: (botId, text) => base.look(feature, botId, text),
+        look: (threadId, text) => base.look(feature, threadId, text),
         makers: base.makers,
         name: base.name,
         plugins: base.plugins,
-        send: async (botId, message) => {
+        send: async (threadId, message) => {
           const sender = senders.get(message.by);
           if (!sender)
             throw new Error(
               `${base.name} can't send by ${message.app}. Update Multibots there.`,
             );
-          return sender.send(message, { botId, host: host(sender.feature) });
+          return sender.send(message, { threadId, host: host(sender.feature) });
         },
         relay: base.relay,
         servers: () =>
@@ -953,11 +868,11 @@ export const featureSet = (features: Feature[], base: Base) => {
         asUser: base.asUser,
         sleeps: base.sleeps,
         timeZone: base.timeZone,
-        tools: (botId, signal) => base.tools(feature, botId, signal),
+        tools: (threadId, signal) => base.tools(feature, threadId, signal),
         turn: base.turn,
         receive: base.receive,
         voice: base.voice,
-        wake: base.wake(feature),
+        wake: base.wake,
         writes: base.writes,
         shared: {
           ...kept(base, sharedId, feature, turns),
@@ -973,13 +888,16 @@ export const featureSet = (features: Feature[], base: Base) => {
     }
     return made;
   };
-  // A feature's host in a bot's turn.
-  const inTurn = (feature: string, botId: string | undefined): FeatureHost => {
+  // A feature's host in a thread's turn.
+  const inTurn = (
+    feature: string,
+    threadId: string | undefined,
+  ): FeatureHost => {
     const whole = host(feature);
-    if (botId === undefined) return whole;
+    if (threadId === undefined) return whole;
     // Either would wait for the turn it is in, for good.
     const outside = (what: string) => async () => {
-      throw new Error(`${what} waits for a bot's turn: not from one.`);
+      throw new Error(`${what} waits for a thread's turn: not from one.`);
     };
     return {
       ...whole,
@@ -989,18 +907,6 @@ export const featureSet = (features: Feature[], base: Base) => {
           .catch((error: unknown) => base.failed(about, error)),
       fire: outside("fire"),
       turn: outside("turn"),
-      bots: {
-        ...whole.bots,
-        send: async (from, to, text, files) => {
-          if (to === botId)
-            throw new Error(
-              "A bot is woken in its own turn with wake, not sent a message.",
-            );
-          void whole.bots
-            .send(from, to, text, files)
-            .catch((error: unknown) => base.failed(to, error));
-        },
-      },
     };
   };
   const ticking = features.filter(({ tick }) => tick);
@@ -1020,16 +926,16 @@ export const featureSet = (features: Feature[], base: Base) => {
     byName.get(name)?.anytime?.includes(command as never) ?? false;
   const called = features.filter(({ voiceChat }) => voiceChat);
   return {
-    // The files a copy of a bot starts with.
-    copied: features.flatMap(({ copied = [] }) => copied),
     anytime,
-    // Answers what is asked of a bot of a feature's elsewhere; null for any
+    // Whether a feature here shows cards of a kind.
+    shows: (kind: string) => kinds.has(kind),
+    // Answers what is asked of a thread of a feature's elsewhere; null for any
     // other.
-    elsewhere: (botId: string) => {
-      const feature = elsewhere(botId);
+    elsewhere: (threadId: string) => {
+      const feature = elsewhere(threadId);
       return (
         feature &&
-        ((command: BotCommand) =>
+        ((command: ThreadCommand) =>
           feature.elsewhere!(command, { host: host(feature.name) }))
       );
     },
@@ -1073,85 +979,55 @@ export const featureSet = (features: Feature[], base: Base) => {
       ),
     // Tells the features a voice chat ended.
     voiceChat: async (
-      botId: string,
+      threadId: string,
       chat: { began: number; ended: number; turns: VoiceTurn[] },
     ) => {
       for (const feature of called)
         try {
           await feature.voiceChat!(chat, {
-            botId,
-            host: inTurn(feature.name, botId),
+            threadId,
+            host: inTurn(feature.name, threadId),
           });
         } catch (error) {
-          base.failed(botId, error);
+          base.failed(threadId, error);
         }
     },
     // What each server says it can do.
     names: features.map(({ name }) => name),
-    // Whether a feature takes what a run of its own says.
-    answers: (name: string) => Boolean(byName.get(name)?.answered),
-    answered: (
-      name: string,
-      about: string,
-      botId: string,
-      message: Message,
-    ) => {
-      const { at, id, role, text } = message;
-      return byName.get(name)!.answered!(
-        { at, id, role, text },
-        { about, botId, host: inTurn(name, botId) },
-      );
-    },
-    wanted: async (
-      { about, feature }: { about: string; feature: string },
-      botId: string,
-    ) =>
-      (await byName
-        .get(feature)!
-        .wanted?.({ about, botId, host: host(feature) })) ?? true,
-    // A feature's command, for a bot or for none.
+    // A feature's command, for a thread or for none.
     command: (
       name: string,
       command: string,
       input: unknown,
-      botId: string | undefined,
+      threadId: string | undefined,
     ) => {
-      // Every feature with triggers takes what it fired for a bot.
+      // Every feature with triggers takes what it fired for a thread.
       if (
         command === fireCommand &&
-        botId !== undefined &&
+        threadId !== undefined &&
         byName.get(name)?.triggers
       )
-        return base.take(botId, input as RoutineEvent).then(() => null);
+        return base.take(threadId, input as RoutineEvent).then(() => null);
       const commands = byName.get(name)?.commands;
       if (!commands || !Object.hasOwn(commands, command))
         throw new Error(
           `${base.name} has no ${name} ${command}. Update Multibots there.`,
         );
       return commands[command]!(input, {
-        botId,
-        host: anytime(name, command) ? host(name) : inTurn(name, botId),
+        threadId,
+        host: anytime(name, command) ? host(name) : inTurn(name, threadId),
       });
     },
-    // What of each goes with a bot shared with someone else.
-    shared: async (botId: string) => {
-      const skills: GrokRecipe["skills"] = [];
-      for (const { name, onShare } of features) {
-        const gave = await onShare?.({ botId, host: host(name) });
-        skills.push(...(gave?.skills ?? []));
-      }
-      return { skills };
-    },
-    imported: async (botId: string, recipe: GrokRecipe) => {
+    imported: async (threadId: string, recipe: GrokRecipe) => {
       for (const { name, onImport } of features)
-        await onImport?.(recipe, { botId, host: host(name) });
+        await onImport?.(recipe, { threadId, host: host(name) });
     },
-    deleted: async (botId: string) => {
+    deleted: async (threadId: string) => {
       for (const { name, onDelete } of features)
         try {
-          await onDelete?.({ botId, host: host(name) });
+          await onDelete?.({ threadId, host: host(name) });
         } catch (error) {
-          base.failed(botId, error);
+          base.failed(threadId, error);
         }
     },
     // What of something that happened starts a routine (./routines.ts).
@@ -1194,15 +1070,15 @@ export const featureSet = (features: Feature[], base: Base) => {
         return null;
       }
     },
-    // What the features tell the voice of a bot in a voice chat.
-    forVoice: async (botId: string) =>
+    // What the features tell the voice of a thread in a voice chat.
+    forVoice: async (threadId: string) =>
       (
         await Promise.all(
           features.map(async ({ name, voice }) => {
             try {
-              return await voice?.({ botId, host: host(name) });
+              return await voice?.({ threadId, host: host(name) });
             } catch (error) {
-              base.failed(botId, error);
+              base.failed(threadId, error);
             }
           }),
         )
@@ -1211,10 +1087,8 @@ export const featureSet = (features: Feature[], base: Base) => {
     // each tells the bot, and what they make of all its tools. One that fails
     // gives none, and the bot is told so; a run stopped meanwhile fails.
     forRun: async (
-      begun: () => Omit<Run, "about" | "host" | "card" | "send" | "told">,
+      begun: () => Omit<Run, "host" | "card" | "send" | "told">,
       told: { [feature: string]: unknown },
-      // What the run answers, when it is a feature's.
-      answers: { about: string; feature: string } | null,
       card: (feature: string) => Run["card"],
       onError: (error: unknown) => void,
       // One whose tools are left out, and what any tells the bot, as outside
@@ -1226,9 +1100,6 @@ export const featureSet = (features: Feature[], base: Base) => {
       const run = begun();
       const of = (feature: Feature): Run => ({
         ...run,
-        ...(answers?.feature === feature.name
-          ? { about: answers.about }
-          : { reads: () => [] }),
         card: card(feature.name),
         host: host(feature.name),
         send: async (message) => {

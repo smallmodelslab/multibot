@@ -6,31 +6,23 @@ import { test } from "node:test";
 import { z } from "zod";
 
 import {
-  featuresName,
+  protocol,
   sharedId,
   type Card,
   type Command,
 } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
-import type { Bots } from "./bots";
+import type { Threads } from "./threads";
 import { defineCard, defineFeature } from "./features";
 import type { Replica } from "./replica";
-import {
-  bot,
-  folder,
-  rested,
-  server,
-  started,
-  type Said,
-  type Server,
-} from "./rig";
+import { thread, folder, rested, server, started, type Server } from "./rig";
 import { router } from "./route";
 
 // A feature as one is written (README, "Adding a feature"), on servers of
 // ./rig.ts.
 
 type Notes = { notes: string[] };
-// The notes a bot's user kept, by the card that asked.
+// The notes a thread's user kept, by the card that asked.
 type Kept = { [cardId: string]: string };
 type NotesCommands = {
   list: { input: null; result: string[] };
@@ -38,19 +30,20 @@ type NotesCommands = {
   remember: { input: { note: string; secret?: string }; result: null };
   nudge: { input: { text: string }; result: null };
   suggest: { input: { note: string }; result: Card<{ note: string }> };
-  tellSelf: { input: { from: string }; result: null };
 };
 
 const none: Notes = { notes: [] };
 const notes = defineFeature<NotesCommands>({
   cards: {
     keep: defineCard<{ note: string }>({
-      decide: async (card, { choice }, { botId, host }) => {
+      decide: async (card, { choice }, { threadId, host }) => {
         if (choice !== "keep") return;
-        await host.bot(botId).update<Kept>("notes/kept.json", {}, (kept) => ({
-          ...kept,
-          [card.id]: card.data.note,
-        }));
+        await host
+          .thread(threadId)
+          .update<Kept>("notes/kept.json", {}, (kept) => ({
+            ...kept,
+            [card.id]: card.data.note,
+          }));
         return { wake: `The user kept the note “${card.data.note}”.` };
       },
       text: ({ choice, data, state }) =>
@@ -62,14 +55,16 @@ const notes = defineFeature<NotesCommands>({
     }),
   },
   commands: {
-    list: async (_input, { botId, host }) =>
-      botId
-        ? Object.values(await host.bot(botId).read<Kept>("notes/kept.json", {}))
+    list: async (_input, { threadId, host }) =>
+      threadId
+        ? Object.values(
+            await host.thread(threadId).read<Kept>("notes/kept.json", {}),
+          )
         : (await host.shared.read("notes.json", none)).notes,
-    suggest: ({ note }, { botId, host }) =>
-      host.cards.show(botId!, "keep", { note }),
-    nudge: async ({ text }, { botId, host }) => {
-      await host.wake(botId!, text);
+    suggest: ({ note }, { threadId, host }) =>
+      host.cards.show(threadId!, "keep", { note }),
+    nudge: async ({ text }, { threadId, host }) => {
+      await host.wake(threadId!, text);
       return null;
     },
     remember: async ({ note, secret }, { host }) => {
@@ -81,10 +76,6 @@ const notes = defineFeature<NotesCommands>({
     },
     secret: (_input, { host }) =>
       host.shared.read<string | null>("notes.sealed", null),
-    tellSelf: async ({ from }, { botId, host }) => {
-      await host.bots.send(from, botId!, "Hello");
-      return null;
-    },
   },
   // The newer's notes, then those only the older has.
   merge: (_file, older, newer) => {
@@ -107,14 +98,6 @@ const notes = defineFeature<NotesCommands>({
       },
       inputSchema: z.object({ note: z.string() }),
     }),
-    tell: tool({
-      description: "Tells another bot something.",
-      execute: async ({ text, to }) => {
-        await run.host.bots.send(run.botId, to, text);
-        return "Told.";
-      },
-      inputSchema: z.object({ text: z.string(), to: z.string() }),
-    }),
   }),
 });
 
@@ -133,11 +116,16 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
       says: [{ input: { note: "Buy milk" }, tool: "suggestNote" }],
     }),
   );
-  const { bots, changes } = one;
+  const { threads, changes } = one;
   try {
-    const { id: botId } = await bots.handle(bot("Ada"));
-    await bots.handle({ botId, text: "Hello", type: "bot.send", uploads: [] });
-    const shown = await rested(one, botId, 2);
+    const { id: threadId } = await threads.handle(thread("Ada"));
+    await threads.handle({
+      threadId,
+      text: "Hello",
+      type: "thread.send",
+      uploads: [],
+    });
+    const shown = await rested(one, threadId, 2);
 
     // The run had the feature's tool and what it tells the bot.
     assert.ok(told(asked, "You suggest notes with suggestNote."));
@@ -152,33 +140,36 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
       ["keep", "waiting", { note: "Buy milk" }],
     );
     assert.equal(message.text, "Keep the note “Buy milk”?");
-    assert.equal((await bots.handle({ type: "bots.list" }))[0]!.waiting, 1);
+    assert.equal(
+      (await threads.handle({ type: "threads.list" })).threads[0]!.waiting,
+      1,
+    );
 
     // Deciding it does what its kind does, keeps the outcome, and wakes the
     // bot, which is told what came of the card.
     const decide = (choice: string) =>
-      bots.handle({
-        botId,
+      threads.handle({
+        threadId,
         cardId: card.id,
         choice,
         messageId: message.id,
         type: "card.decide",
       });
     await decide("keep");
-    const after = await rested(one, botId, 3);
+    const after = await rested(one, threadId, 3);
     const decided = after.messages.find(({ cards }) => cards)!.cards![0]!;
     assert.deepEqual(
       [decided.state, decided.choice, decided.text],
       ["done", "keep", "Kept the note “Buy milk”."],
     );
-    assert.equal(after.bot.waiting, undefined);
+    assert.equal(after.thread.waiting, 0);
     assert.ok(told(asked, "The user kept the note “Buy milk”."));
     assert.ok(told(asked, "Kept the note “Buy milk”."));
 
     // What it kept is in the bot's folder, and a window is told to ask again.
     assert.deepEqual(
-      await bots.handle({
-        botId,
+      await threads.handle({
+        threadId,
         feature: "notes",
         name: "list",
         type: "feature",
@@ -189,7 +180,7 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
       changes.some(
         (change) =>
           JSON.stringify(change) ===
-          JSON.stringify({ botId, feature: "notes" }),
+          JSON.stringify({ threadId, feature: "notes" }),
       ),
     );
 
@@ -197,103 +188,70 @@ test("a feature's tool shows a card, and what the user decides wakes the bot", a
     await decide("keep");
     await assert.rejects(decide("drop"), /That is already decided\./);
 
-    // A command about the bot wakes it, and can't wait on the turn it holds.
-    const ask = (name: "nudge" | "tellSelf", input: unknown) =>
-      bots.handle({ botId, feature: "notes", input, name, type: "feature" });
-    await ask("nudge", { text: "The notes were exported." });
-    await rested(one, botId, 4);
+    // A command about a thread wakes the bot there.
+    await threads.handle({
+      threadId,
+      feature: "notes",
+      input: { text: "The notes were exported." },
+      name: "nudge",
+      type: "feature",
+    });
+    await rested(one, threadId, 4);
     assert.ok(told(asked, "The notes were exported."));
-    const other = await bots.handle(bot("Bob"));
-    await assert.rejects(
-      ask("tellSelf", { from: other.id }),
-      /woken in its own turn with wake/,
-    );
   } finally {
-    await bots.close();
+    await threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
 
-test("a file in a bot's folder whose write was cut short is finished at the next start", async () => {
+test("a file in a thread's folder whose write was cut short is finished at the next start", async () => {
   const dir = await folder();
   const one = await started(server({ dir, features: [notes] }));
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await one.bots.handle({
-      botId,
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await one.threads.handle({
+      threadId,
       feature: "notes",
       input: { note: "Buy milk" },
       name: "suggest",
       type: "feature",
     });
-    const detail = await one.bots.handle({ botId, type: "bot.get" });
+    const detail = await one.threads.handle({ threadId, type: "thread.get" });
     const message = detail!.messages.find(({ cards }) => cards)!;
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       cardId: message.cards![0]!.id,
       choice: "keep",
       messageId: message.id,
       type: "card.decide",
     });
-    await rested(one, botId, 2);
-    await one.bots.close();
+    await rested(one, threadId, 2);
+    await one.threads.close();
     // As when the runtime dies once the write is recorded, before the file
     // is in its place.
-    const file = join(dir, botId, "notes", "kept.json");
+    const file = join(dir, threadId, "notes", "kept.json");
     await rename(file, `${file}.tmp`);
     const again = await started(server({ dir, features: [notes] }));
     try {
       assert.deepEqual(
-        await again.bots.handle({
-          botId,
+        await again.threads.handle({
+          threadId,
           feature: "notes",
           name: "list",
           type: "feature",
         }),
         ["Buy milk"],
       );
-      assert.ok(await again.replica.copy(botId, "notes/kept.json"));
+      assert.ok(await again.replica.copy(threadId, "notes/kept.json"));
     } finally {
-      await again.bots.close();
+      await again.threads.close();
     }
   } finally {
     await rm(dir, { force: true, recursive: true });
   }
 });
 
-test("a bot's message to another is in its conversation, from the bot", async () => {
-  const dir = await folder();
-  const asked: string[] = [];
-  const says: Said[] = [];
-  const one = await started(server({ asked, dir, features: [notes], says }));
-  const { bots } = one;
-  try {
-    const ada = await bots.handle(bot("Ada"));
-    const bob = await bots.handle(bot("Bob"));
-    says.push({
-      input: { text: "Lunch is at noon.", to: bob.id },
-      tool: "tell",
-    });
-    await bots.handle({
-      botId: ada.id,
-      text: "Tell Bob about lunch",
-      type: "bot.send",
-      uploads: [],
-    });
-    await rested(one, ada.id, 1);
-    const [heard] = (await rested(one, bob.id, 1)).messages;
-    assert.deepEqual(
-      [heard!.role, heard!.text, heard!.from],
-      ["user", "Lunch is at noon.", { botId: ada.id, name: "Ada" }],
-    );
-    assert.ok(told(asked, "Ada, another of the user's bots"));
-  } finally {
-    await bots.close();
-    await rm(dir, { force: true, recursive: true });
-  }
-});
-
-test("what a feature keeps for all the bots reaches every server", async () => {
+test("what a feature keeps for all the threads reaches every server", async () => {
   const dirs = [await folder(), await folder()];
   let linked = true;
   const all = new Map<string, Server>();
@@ -311,11 +269,11 @@ test("what a feature keeps for all the bots reaches every server", async () => {
     );
   const [one, two] = [all.get("one")!, all.get("two")!];
   const ask = (at: Server, name: "list" | "secret") =>
-    at.bots.handle({ feature: "notes", name, type: "feature" });
+    at.threads.handle({ feature: "notes", name, type: "feature" });
   const listed = async (at: Server) =>
     ((await ask(at, "list")) as string[]).toSorted();
   const remember = (at: Server, input: NotesCommands["remember"]["input"]) =>
-    at.bots.handle({
+    at.threads.handle({
       feature: "notes",
       input,
       name: "remember",
@@ -331,11 +289,14 @@ test("what a feature keeps for all the bots reaches every server", async () => {
       two.changes.some(
         (change) =>
           JSON.stringify(change) ===
-          JSON.stringify({ botId: sharedId, feature: "notes" }),
+          JSON.stringify({ threadId: sharedId, feature: "notes" }),
       ),
     );
-    // The folder they share is no bot.
-    assert.deepEqual(await two.bots.handle({ type: "bots.list" }), []);
+    // The folder they share is no thread.
+    assert.deepEqual(
+      (await two.threads.handle({ type: "threads.list" })).threads,
+      [],
+    );
 
     // Written apart, the two servers' files are what the feature makes of
     // both once they meet.
@@ -363,23 +324,28 @@ test("what a feature keeps for all the bots reaches every server", async () => {
 
     // A server that has the feature answers only the commands it has.
     await assert.rejects(
-      one.bots.handle({ feature: "notes", name: "missing", type: "feature" }),
+      one.threads.handle({
+        feature: "notes",
+        name: "missing",
+        type: "feature",
+      }),
       /one has no notes missing\./,
     );
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
 
 test("a server of before a feature is asked nothing of it", async () => {
-  const host = (id: string, can?: string[]): HostInfo => ({
+  const host = (id: string, can: string[]): HostInfo => ({
     can,
     id,
     model: null,
     name: id,
     os: "macOS",
+    protocol,
     running: 0,
     screen: null,
     server: true,
@@ -388,7 +354,7 @@ test("a server of before a feature is asked nothing of it", async () => {
   const asked: string[] = [];
   const route = (servers: HostInfo[]) =>
     router({
-      bots: () => null,
+      threads: () => null,
       computer: () => null,
       hostId: "window",
       imessage: () => null,
@@ -404,24 +370,21 @@ test("a server of before a feature is asked nothing of it", async () => {
     });
   const command: Command = { feature: "notes", name: "list", type: "feature" };
   const card: Command = {
-    botId: "b",
+    threadId: "b",
     cardId: "c",
     choice: "keep",
     messageId: "m",
     type: "card.decide",
   };
-  const old = host("old");
-  const before = host("before", [featuresName]);
-  const knows = host("knows", [featuresName, "notes"]);
+  const before = host("before", []);
+  const knows = host("knows", ["notes"]);
 
-  await assert.rejects(route([old])(command), /Update Multibots on old/);
-  await assert.rejects(route([old])(card), /Update Multibots on old/);
   await assert.rejects(route([before])(command), /Update Multibots on before/);
-  assert.equal(await route([old, before, knows])(command), "answered");
-  assert.equal(await route([old, before])(card), "answered");
+  assert.equal(await route([before, knows])(command), "answered");
+  assert.equal(await route([before])(card), "answered");
   assert.deepEqual(asked, ["knows", "before"]);
-  // So is a bot of a feature's own elsewhere.
-  const own: Command = { botId: "notes-1", type: "bot.get" };
+  // So is a thread of a feature's own elsewhere.
+  const own: Command = { threadId: "notes-1", type: "thread.get" };
   assert.equal(await route([before, knows])(own), "answered");
   assert.equal(asked.at(-1), "knows");
 
@@ -429,10 +392,10 @@ test("a server of before a feature is asked nothing of it", async () => {
   const here = {
     handle: async () => "answered here",
     knows: (feature: string) => feature === "other",
-  } as unknown as Bots;
+  } as unknown as Threads;
   const from = (servers: HostInfo[]) =>
     router({
-      bots: () => here,
+      threads: () => here,
       computer: () => null,
       hostId: "here",
       imessage: () => null,
@@ -443,39 +406,39 @@ test("a server of before a feature is asked nothing of it", async () => {
       },
       replica: {} as Replica,
     });
-  assert.equal(await from([old, knows])(command), "answered by knows");
-  assert.equal(await from([old])(command), "answered here");
+  assert.equal(await from([before, knows])(command), "answered by knows");
+  assert.equal(await from([before])(command), "answered here");
   assert.equal(
     await from([knows])({ ...command, feature: "other" }),
     "answered here",
   );
 });
 
-test("what is asked of a feature's own bot elsewhere goes to the feature", async () => {
+test("what is asked of a feature's own thread elsewhere goes to the feature", async () => {
   const dir = await folder();
   const asked: string[] = [];
   const far = defineFeature({
     elsewhere: async (command, { host }) => {
       asked.push(command.type);
-      host.changed(command.botId);
+      host.changed(command.threadId);
       return null;
     },
     name: "far",
   });
-  const { bots, changes } = await started(server({ dir, features: [far] }));
+  const { threads, changes } = await started(server({ dir, features: [far] }));
   try {
-    const { id } = await bots.handle(bot("Ada"));
+    const { id } = await threads.handle(thread("Ada"));
     changes.length = 0;
-    await bots.handle({ botId: "far-1", type: "bot.get" });
-    assert.deepEqual(asked, ["bot.get"]);
-    // As any bot's change is told, not a feature's.
-    assert.deepEqual(changes, [{ botId: "far-1" }]);
+    await threads.handle({ threadId: "far-1", type: "thread.get" });
+    assert.deepEqual(asked, ["thread.get"]);
+    // As any thread's change is told, not a feature's.
+    assert.deepEqual(changes, [{ threadId: "far-1" }]);
     assert.equal(
-      (await bots.handle({ botId: id, type: "bot.get" }))?.bot.id,
+      (await threads.handle({ threadId: id, type: "thread.get" }))?.thread.id,
       id,
     );
   } finally {
-    await bots.close();
+    await threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

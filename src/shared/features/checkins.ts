@@ -1,14 +1,5 @@
 import type { Routine, Trigger } from "@wrkrsh/multibots-runtime";
 
-// The user's primary bot: their main point of contact, which they pick.
-
-export type PrimaryCommands = {
-  // Which bot is, by its id; null while none is.
-  get: { input: null; result: string | null };
-  // Makes the bot it is asked about the primary one, in place of any other.
-  pick: { input: null; result: null };
-};
-
 // What a Suggested routine card holds (`suggested-routine`), which is `add` or
 // `dismiss`.
 export type SuggestedRoutine = Pick<Routine, "instructions" | "title"> & {

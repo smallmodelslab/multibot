@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
-import type { Bot } from "@wrkrsh/multibots-runtime";
+import type { Thread } from "@wrkrsh/multibots-runtime";
 import {
   seenOf,
   type NotificationsCommands,
 } from "../../shared/features/notifications";
-import { bot, folder, rested, server, started, type Server } from "../rig";
+import { thread, folder, rested, server, started, type Server } from "../rig";
 
 // Apart, one server has the bot turn its notifications off while the other
 // is told how far the user has seen it: together, both keep both.
@@ -38,7 +38,7 @@ test("a bot turns its notifications off, and servers keep it with what was seen"
     name: K,
     input: NotificationsCommands[K]["input"],
   ) =>
-    at.bots.handle({
+    at.threads.handle({
       feature: "notifications",
       input,
       name,
@@ -47,12 +47,12 @@ test("a bot turns its notifications off, and servers keep it with what was seen"
   try {
     await started(one);
     await started(two);
-    const { id } = (await one.bots.handle(bot("Ada"))) as Bot;
+    const { id } = (await one.threads.handle(thread("Ada"))) as Thread;
     linked = false;
-    await one.bots.handle({
-      botId: id,
+    await one.threads.handle({
+      threadId: id,
       text: "Stop notifying me",
-      type: "bot.send",
+      type: "thread.send",
       uploads: [],
     });
     await rested(one, id, 1);

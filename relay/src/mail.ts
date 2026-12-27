@@ -18,7 +18,7 @@ import {
   sha256,
 } from "./http";
 
-// The bots' email addresses, at a domain of ours: a user claims one name
+// The bot's email addresses, at a domain of ours: a user claims one name
 // there, for good, and their computers take what comes for it and send from
 // it. Resend receives and sends for the domain. A name is held by a secret of
 // its user's, whose hash is all that is kept, and each is a Durable Object

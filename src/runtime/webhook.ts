@@ -8,10 +8,10 @@ import { relay } from "./relay";
 // Webhook routines' webhooks. Multibots has no server of its own on the
 // internet, so they are at a relay (relay/, at hooks.wrkrsh.com) that holds
 // each request until the server writing the routine's bot takes it. Each
-// webhook is kept with its bot (src/runtime/bots.ts), sealed on every server:
-// who calls it, which the user picks; the secret that sender proves itself
-// with, made here for a sender that takes one and pasted by the user from
-// one that makes its own; and the secret its server listens with, whose
+// webhook is kept with its bot (src/runtime/threads.ts), sealed on every
+// server: who calls it, which the user picks; the secret that sender proves
+// itself with, made here for a sender that takes one and pasted by the user
+// from one that makes its own; and the secret its server listens with, whose
 // hash names the webhook at the relay. The bot never sees either secret.
 
 export type SavedWebhook = {
@@ -79,7 +79,7 @@ export const changeWebhook = (
   };
 };
 
-// A bot's hook for Multiwork's wakes, which sign with its secret.
+// A thread's hook for Multiwork's wakes, which sign with its secret.
 export const newHook = (): SavedWebhook => ({
   listen: randomBytes(32).toString("base64url"),
   registered: false,

@@ -8,8 +8,8 @@ import { relay } from "../../relay";
 import { collectResend, sendResend } from "./resend";
 import { wordsOf } from "./words";
 
-// The bots' email address, at the relay (relay/src/mail.ts), and their mail,
-// kept in the folder the bots share: each as it came, and what is read and
+// The threads' email address, at the relay (relay/src/mail.ts), and their mail,
+// kept in the folder the threads share: each as it came, and what is read and
 // searched of it as JSON.
 
 // A mail, as it is kept in email/<id>.json, its id its day and a hash, so
@@ -38,10 +38,10 @@ export type Mail = {
   files: { name: string; size: number; type: string }[];
 };
 
-// Who the bots are, and the secret that says so, which every server of the
+// Who the threads are, and the secret that says so, which every server of the
 // user's has, sealed: the relay's, or the user's own Resend API key for an
-// address of theirs that Resend receives at (`resend`, with when it was
-// linked: mail that came before is not theirs to take).
+// address of theirs that Resend receives at (`resend`, with when it was linked:
+// mail that came before is not theirs to take).
 const addressFile = "email/address.json";
 const secretFile = "email.sealed";
 // The Resend key, apart, so it never stands for the relay's secret.
@@ -54,11 +54,11 @@ export const fileOf = (id: string) => `email/${id}.json`;
 const wholeOf = (host: FeatureHost, id: string) =>
   join(host.shared.folder, `${id}.eml`);
 
-// The mail that came, by id, oldest first, and when bots marked it done:
-// every bot is told of the rest until one does. Each only grows, so servers
+// The mail that came, by id, oldest first, and when threads marked it done:
+// every thread is told of the rest until one does. Each only grows, so servers
 // that change them at once merge them (`mergeOpen`), in one order whichever
-// merged; mail is forgotten a while after it was marked done, as no older
-// write brings it back by then.
+// merged; mail is forgotten a while after it was marked done, as no older write
+// brings it back by then.
 export const openFile = "email/open.json";
 type Open = { ids: string[]; done: Record<string, number> };
 const none: Open = { done: {}, ids: [] };
@@ -196,7 +196,7 @@ export const free = async (host: FeatureHost, name: string) => {
   return address;
 };
 
-// Makes an address the bots', unless they have one: settles with theirs.
+// Makes an address the threads', unless they have one: settles with theirs.
 const settle = async (host: FeatureHost, address: Address) => {
   const had = await host.shared.update<Address | null>(
     addressFile,
@@ -204,7 +204,7 @@ const settle = async (host: FeatureHost, address: Address) => {
     (held) => held ?? address,
   );
   if (had?.address !== address.address)
-    throw new Error(`Your bots have an address already: ${had?.address}.`);
+    throw new Error(`There is an address already: ${had?.address}.`);
   return had;
 };
 
@@ -215,15 +215,15 @@ export const claim = async (host: FeatureHost, name: string) => {
   const held = await addressOf(host);
   if (held) {
     if (held.name === name) return held;
-    throw new Error(`Your bots have an address already: ${held.address}.`);
+    throw new Error(`There is an address already: ${held.address}.`);
   }
   const fault = nameFault(name);
   if (fault) throw new Error(fault);
   await mustBeOpen(host);
-  // An address linked meanwhile is the bots' instead.
+  // An address linked meanwhile is the threads' instead.
   const linked = await addressOf(host);
   if (linked)
-    throw new Error(`Your bots have an address already: ${linked.address}.`);
+    throw new Error(`There is an address already: ${linked.address}.`);
   const { secret } = await host.shared.update<{ secret: string }>(
     secretFile,
     { secret: "" },
@@ -247,7 +247,7 @@ const holding = async (host: FeatureHost) => {
 };
 export type Held = NonNullable<Awaited<ReturnType<typeof holding>>>;
 
-// Makes an address at Resend the bots', with the key that has its mail, or
+// Makes an address at Resend the threads', with the key that has its mail, or
 // gives the one they have a new key.
 export const link = async (
   host: FeatureHost,
@@ -256,8 +256,8 @@ export const link = async (
 ) => {
   const held = await addressOf(host);
   if (held && !(held.resend && held.address === address.address))
-    throw new Error(`Your bots have an address already: ${held.address}.`);
-  // Its key, once it is surely the bots' address.
+    throw new Error(`There is an address already: ${held.address}.`);
+  // Its key, once it is surely the threads' address.
   const linked = held ?? (await settle(host, address));
   await host.shared.write(resendFile, { secret });
   return linked;
@@ -347,7 +347,7 @@ const keep = async (
   return kept(host, waiting, bytes);
 };
 
-// A mail as it came, kept in the folder the bots share, and what is read of
+// A mail as it came, kept in the folder the threads share, and what is read of
 // it.
 export const kept = async (
   host: FeatureHost,
@@ -648,7 +648,7 @@ export const deliver = async (
   letter: Letter,
 ) => {
   const held = await holding(host);
-  if (!held) throw new Error("Your bots have no email address.");
+  if (!held) throw new Error("There is no email address yet.");
   const { alias, forward, reply } = letter.with;
   const answered = reply ? await mailOf(host, reply) : null;
   if (reply && !answered) throw new Error("The email it answers is gone.");

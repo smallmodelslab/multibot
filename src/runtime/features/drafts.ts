@@ -30,12 +30,12 @@ import {
 import { MaybeSent } from "../plugins";
 import { draftingByApp, sendByApp } from "./appMessages";
 
-// The messages bots write to someone for the user (`run.send`): each waits in
-// the bot's conversation as a card the user changes, sends or discards. Once
-// they turn drafts off for a bot, on a card, what they ask it to send goes
+// The messages threads write to someone for the user (`run.send`): each waits
+// in the bot's conversation as a card the user changes, sends or discards. Once
+// they turn drafts off for a thread, on a card, what they ask it to send goes
 // out at once, and what it writes unasked, as in a routine, still waits.
 
-// What a bot keeps: whether drafts are off, and the drafts being sent or
+// What a thread keeps: whether drafts are off, and the drafts being sent or
 // sent, the last of them, so that none goes out twice.
 type Mark = "replaced" | "sending" | "sent";
 type Kept = { off?: boolean; sends?: { [cardId: string]: Mark } };
@@ -45,12 +45,12 @@ const file = "drafts.json";
 // had if one did: so one being sent is not replaced, nor the other way round.
 const claim = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   id: string,
   as: Mark,
 ) => {
   let was: Mark | undefined;
-  await host.bot(botId).update<Kept>(file, {}, (kept) => {
+  await host.thread(threadId).update<Kept>(file, {}, (kept) => {
     was = kept.sends?.[id];
     return was ? kept : marked(kept, id, as);
   });
@@ -71,10 +71,10 @@ const marked = (
   };
 };
 
-const isOff = async (host: FeatureHost, botId: string) =>
-  Boolean((await host.bot(botId).read<Kept>(file, {})).off);
+const isOff = async (host: FeatureHost, threadId: string) =>
+  Boolean((await host.thread(threadId).read<Kept>(file, {})).off);
 const direct = async (run: Run) =>
-  run.asked() !== null && (await isOff(run.host, run.botId));
+  run.asked() !== null && (await isOff(run.host, run.threadId));
 
 // The types of the files people send; the others go as bytes.
 const types: { [extension: string]: string } = {
@@ -109,17 +109,17 @@ const typeOf = (name: string) =>
 
 const hashOf = (data: Buffer) =>
   createHash("sha256").update(data).digest("hex");
-const read = (host: FeatureHost, botId: string, path: string) =>
+const read = (host: FeatureHost, threadId: string, path: string) =>
   host.disk
-    .readFile(join(host.bot(botId).folder, path))
+    .readFile(join(host.thread(threadId).folder, path))
     .catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
 
-// The files a bot names, in its folder, as they are now.
+// The files a thread names, in its folder, as they are now.
 const filesOf = async (run: Run, paths: string[]) => {
-  const { botId, folder, host } = run;
+  const { threadId, folder, host } = run;
   if (paths.length > uploadLimits.count)
     throw new Error(`A message carries at most ${uploadLimits.count} files.`);
   const found: { data: Buffer; file: DraftFile }[] = [];
@@ -130,7 +130,7 @@ const filesOf = async (run: Run, paths: string[]) => {
       .join("/");
     if (path.startsWith("..") || isAbsolute(path))
       throw new Error(`${given} isn't in your folder. Copy it there first.`);
-    const data = await read(host, botId, path);
+    const data = await read(host, threadId, path);
     if (!data) throw new Error(`There is no ${given} in your folder.`);
     if (data.length > uploadLimits.bytes)
       throw new Error(
@@ -150,15 +150,15 @@ const filesOf = async (run: Run, paths: string[]) => {
 };
 
 // A draft the bot writes again: the one before goes, if it still waits.
-const replace = async (host: FeatureHost, botId: string, id: string) => {
-  const was = await claim(host, botId, id, "replaced");
+const replace = async (host: FeatureHost, threadId: string, id: string) => {
+  const was = await claim(host, threadId, id, "replaced");
   if (was === "sending" || was === "sent")
     throw new Error(
       `Nothing was written: the draft it was to replace ${was === "sent" ? "was already sent" : "is being sent, or may have been"}. Tell the user, and write it without replaces_draft if they still want it.`,
     );
   // One that is gone, or that the user discarded, is in no one's way.
   await host.cards
-    .change<DraftCard>(botId, id, ({ data, state }) =>
+    .change<DraftCard>(threadId, id, ({ data, state }) =>
       state === "waiting"
         ? { data: { ...data, outcome: "replaced" }, state: "done" }
         : {},
@@ -168,9 +168,9 @@ const replace = async (host: FeatureHost, botId: string, id: string) => {
 
 const drafts = async (message: Outgoing, run: Run) => {
   const { files = [], replaces, waits, ...written } = message;
-  const { botId, host } = run;
+  const { threadId, host } = run;
   const found = await filesOf(run, files);
-  if (replaces) await replace(host, botId, replaces);
+  if (replaces) await replace(host, threadId, replaces);
   // One the user would be asked about waits for them too.
   if (
     !waits &&
@@ -178,7 +178,7 @@ const drafts = async (message: Outgoing, run: Run) => {
     (await run.allows("send_message", { ...written, files }))
   ) {
     const sent = await host
-      .send(botId, {
+      .send(threadId, {
         ...written,
         files: found.map(({ data, file: { name } }) => ({
           data,
@@ -236,11 +236,15 @@ const edited = (card: DraftCard, input: unknown) => {
 
 // Its files as they are now, marked where they are no longer what the user
 // was shown.
-const look = async (host: FeatureHost, botId: string, files: DraftFile[]) => {
+const look = async (
+  host: FeatureHost,
+  threadId: string,
+  files: DraftFile[],
+) => {
   const found = await Promise.all(
     files.map(async (file) => {
       const { changed: _, ...was } = file;
-      const data = await read(host, botId, was.path);
+      const data = await read(host, threadId, was.path);
       if (!data) return { file: { ...was, changed: "gone" as const } };
       const hash = hashOf(data);
       return hash === was.hash
@@ -270,14 +274,14 @@ const look = async (host: FeatureHost, botId: string, files: DraftFile[]) => {
 // through, or from here when that one is gone.
 const deliver = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   from: DraftCard["from"],
   message: Sent,
 ) => {
-  if (from.id === host.id) return host.send(botId, message);
+  if (from.id === host.id) return host.send(threadId, message);
   const there = await host.askServer(from.id, "here", null).catch(() => false);
   if (!there)
-    return host.send(botId, message).catch((error: unknown) => {
+    return host.send(threadId, message).catch((error: unknown) => {
       if (error instanceof MaybeSent) throw error;
       throw new Error(
         `${reason(error)} ${from.name}, which wrote it, is offline.`,
@@ -285,7 +289,7 @@ const deliver = async (
     });
   const went = (await host
     .askServer(from.id, "deliver", {
-      botId,
+      threadId,
       message: {
         ...message,
         files: message.files.map(({ data, ...rest }) => ({
@@ -314,11 +318,11 @@ export const draftsFeature = defineFeature<DraftsCommands>({
         ),
     }),
     outgoing: defineCard<DraftCard>({
-      decide: async ({ data, id }, { choice, input }, { botId, host }) => {
+      decide: async ({ data, id }, { choice, input }, { threadId, host }) => {
         if (choice === "discard")
           return { data: { ...edited(data, input), outcome: "discarded" } };
         if (choice !== "send") throw new Error(`A draft has no ${choice}.`);
-        const kept = host.bot(botId);
+        const kept = host.thread(threadId);
         const mark = (as: "sent" | null) =>
           kept.update<Kept>(file, {}, (now) => marked(now, id, as));
         const next = edited(data, input);
@@ -353,14 +357,14 @@ export const draftsFeature = defineFeature<DraftsCommands>({
             state: "waiting",
           };
         }
-        const { changed, files, sent } = await look(host, botId, next.files);
+        const { changed, files, sent } = await look(host, threadId, next.files);
         next.files = files;
         if (changed) return { data: next, state: "waiting" };
         const { by, edited: _e, files: _f, from, ...rest } = next;
-        if (await claim(host, botId, id, "sending"))
+        if (await claim(host, threadId, id, "sending"))
           return { data: { ...next, outcome: "replaced" } };
         try {
-          await deliver(host, botId, from, { ...rest, by, files: sent, id });
+          await deliver(host, threadId, from, { ...rest, by, files: sent, id });
         } catch (error) {
           await mark(null);
           return {
@@ -396,12 +400,12 @@ export const draftsFeature = defineFeature<DraftsCommands>({
     }),
   },
   commands: {
-    deliver: async ({ botId, message }, { host }) => {
+    deliver: async ({ threadId, message }, { host }) => {
       const { files, ...rest } = message as Omit<Sent, "files"> & {
         files: { data: string; name: string; type: string }[];
       };
       try {
-        await host.send(botId, {
+        await host.send(threadId, {
           ...rest,
           files: files.map(({ data, ...each }) => ({
             ...each,
@@ -417,10 +421,10 @@ export const draftsFeature = defineFeature<DraftsCommands>({
       }
     },
     here: () => Promise.resolve(true as const),
-    off: (_input, { botId, host }) => isOff(host, botId!),
-    setOff: async ({ off }, { botId, host }) => {
+    off: (_input, { threadId, host }) => isOff(host, threadId!),
+    setOff: async ({ off }, { threadId, host }) => {
       await host
-        .bot(botId!)
+        .thread(threadId!)
         .update<Kept>(file, {}, (kept) => ({ ...kept, off }));
       return null;
     },
@@ -432,7 +436,7 @@ export const draftsFeature = defineFeature<DraftsCommands>({
   sends: { plugins: sendByApp },
   // Off, the user has no draft to turn them on from.
   tools: async (run): Promise<ToolSet> => {
-    const { botId, host } = run;
+    const { threadId, host } = run;
     const tools: ToolSet = {
       draft_message: tool({
         description:
@@ -461,13 +465,13 @@ export const draftsFeature = defineFeature<DraftsCommands>({
         },
       }),
     };
-    if (await isOff(host, botId))
+    if (await isOff(host, threadId))
       tools.review_messages = tool({
         description:
           "The user turned drafts off for you, so the messages they ask you to send go out at once. This turns drafts back on, when they ask for that: they review each message before it is sent.",
         execute: async () => {
           await host
-            .bot(botId)
+            .thread(threadId)
             .update<Kept>(file, {}, (kept) => ({ ...kept, off: false }));
           return "Drafts are on.";
         },

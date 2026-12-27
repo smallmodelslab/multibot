@@ -16,11 +16,11 @@ import {
 import { logError } from "./log";
 import { RELEASE } from "./release";
 
-// The user's Messages on this Mac, which its bots search and read, and from
+// The user's Messages on this Mac, which its threads search and read, and from
 // which the texts they approve are sent. Both go through a small app of its
 // own, Multibots Messages (src/messages-app), which alone has what macOS asks
 // the user for: Full Disk Access to read Messages' database, and leave to
-// send from Messages. The runtime has neither, as its bots' shells would
+// send from Messages. The runtime has neither, as its threads' shells would
 // have them too. Nothing here runs until the user allows it in Settings.
 //
 // A text is sent once: the Mac that sends it keeps each by its message's id,
@@ -78,7 +78,7 @@ type Access = {
 };
 
 type Saved = {
-  // The user let bots read and send.
+  // The user let threads read and send.
   on: boolean;
   // Messages last let the app send, which macOS says only while it is open.
   sends: boolean;
@@ -473,7 +473,7 @@ export class Imessage {
       }));
   }
 
-  // The user lets bots read and send, and is shown what macOS needs told, or
+  // The user lets threads read and send, and is shown what macOS needs told, or
   // why it can't be.
   async allow() {
     if (this.current === "none" || this.current === "ready") return;
@@ -491,7 +491,7 @@ export class Imessage {
     } else if (this.reads() && !this.saved.sends) await this.askToSend();
   }
 
-  // Whether bots read Messages now, and whether they write texts to send.
+  // Whether threads read Messages now, and whether they write texts to send.
   reads() {
     return this.current === "needsMessages" || this.current === "ready";
   }

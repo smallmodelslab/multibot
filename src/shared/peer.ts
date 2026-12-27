@@ -2,7 +2,12 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
-import type { BotStatus, Change, Host } from "@wrkrsh/multibots-runtime";
+import {
+  protocol,
+  type ThreadStatus,
+  type Change,
+  type Host,
+} from "@wrkrsh/multibots-runtime";
 
 // How a client reaches another's Multibots over the user's tailnet: another
 // computer's (src/runtime/peers.ts), or the phone's (mobile/src/data.ts).
@@ -11,7 +16,7 @@ import type { BotStatus, Change, Host } from "@wrkrsh/multibots-runtime";
 // signed with it, and the computer answering proves it holds the code too,
 // so the code itself never crosses the tailnet: another user of one of the
 // computers, or whatever else listens at a computer's address, can neither
-// ask its bots anything nor learn the code. A page in a browser cannot sign
+// ask its threads anything nor learn the code. A page in a browser cannot sign
 // a request either, nor name an address as its host after rebinding a name.
 
 export const defaultPort = 47100;
@@ -74,7 +79,7 @@ export const signRequest = (
 export const skewMs = 5 * 60_000;
 
 // The headers that say to the relay whose request another than to a cloud is,
-// as for the bots' email address: there the user's cloud stands for them, so
+// as for the threads' email address: there the user's cloud stands for them, so
 // it is signed as one to the cloud at `address` is.
 export const userHeaders = (
   address: string,
@@ -93,6 +98,16 @@ export const userHeaders = (
     }),
   };
 };
+
+// What another Multibots knows this one by before either has asked for more: who
+// it is, which others it reaches, and what changes there.
+const greetings = new Set(["", "/events", "/hello", "/link", "/peers"]);
+// Why one won't take a request from another whose release says things another
+// way: its copies of the threads would replace this one's.
+export const apart = (path: string, spoken: string | null | undefined) =>
+  greetings.has(path) || spoken === String(protocol)
+    ? null
+    : "Update Multibots on all your computers and your phone.";
 
 // What the computer answering a signed request sends back with its answer.
 export const proofOf = (code: string, signature: string) =>
@@ -148,6 +163,7 @@ export const ask = async <A extends Answer = Response>(
     headers: {
       "content-type": "application/json",
       "x-openbots-at": at,
+      "x-openbots-protocol": String(protocol),
       "x-openbots-signature": signature,
     },
     method,
@@ -172,10 +188,12 @@ export type HostInfo = Omit<Host, "self" | "online"> & {
   cloudAddress?: string;
 };
 
-// What a computer's events stream says: a bot changed, or only its
-// whiteboard, or which there are, with what the server writing it is doing
-// with it when that is the one saying it; or the computer itself did.
-export type HostEvent = (Change & { status?: BotStatus }) | { host: HostInfo };
+// What a computer's events stream says: a thread changed, or only its
+// whiteboard, or which there are, with what the server writing it is doing with
+// it when that is the one saying it; or the computer itself did.
+export type HostEvent =
+  | (Change & { status?: ThreadStatus })
+  | { host: HostInfo };
 
 // A host's events as they come, until its stream ends. `heard` hears every
 // piece, its heartbeats included.

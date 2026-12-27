@@ -1,4 +1,4 @@
-// Keeps secret values out of what a bot reads: a command's output
+// Keeps secret values out of what a thread reads: a command's output
 // (src/runtime/tools.ts) and what its Chrome tabs say (src/extension).
 
 export const concealed = "•••";

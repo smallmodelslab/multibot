@@ -17,7 +17,7 @@ import {
 import { readSealed, removeSealed, writeSealed } from "./seal";
 import { startVoiceCall } from "./voice";
 
-// The model bots run on where the account offers it; else its best.
+// The model threads run on where the account offers it; else its best.
 const preferred = "gpt-6.3-astra";
 
 const sleep = (ms: number, signal: AbortSignal) =>
@@ -34,12 +34,12 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", stop, { once: true });
   });
 
-// This computer's ChatGPT sign-in, which its bots run on. It stays on this
-// computer: another computer signs in for itself, since a refresh token
-// works once and two holders would sign each other out. What a sign-in,
-// refresh or model list brings back counts only if the user has not since
-// signed out or in again (`session`), and a code being fetched only if no
-// sign-in began or was cancelled since (`attempt`).
+// This computer's ChatGPT sign-in, which its threads run on. It stays on this
+// computer: another computer signs in for itself, since a refresh token works
+// once and two holders would sign each other out. What a sign-in, refresh or
+// model list brings back counts only if the user has not since signed out or in
+// again (`session`), and a code being fetched only if no sign-in began or was
+// cancelled since (`attempt`).
 export class Chatgpt {
   private tokens: Tokens | null = null;
   private session = 0;
@@ -207,7 +207,7 @@ export class Chatgpt {
     return refresh;
   }
 
-  // The model bots run on, with one prompt cache per bot.
+  // The model threads run on, with one prompt cache per bot.
   async model(cacheKey: string, signal?: AbortSignal) {
     const session = this.session;
     const signedOut = () => {
@@ -243,7 +243,7 @@ export class Chatgpt {
     });
   }
 
-  // A voice chat with one of this computer's bots.
+  // A voice chat with one of this computer's threads.
   async voiceCall(options: Parameters<typeof startVoiceCall>[1]) {
     return startVoiceCall(await this.fresh(), options);
   }

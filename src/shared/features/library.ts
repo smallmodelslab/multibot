@@ -18,7 +18,7 @@ export const sendLimits = {
   images: 200 * mb,
 };
 
-// Where what the user sends a bot goes in its folder: theirs, so its library
+// Where what the user sends a thread goes in its folder: theirs, so its library
 // leaves it out.
 export const attachedIn = "attachments/";
 
@@ -71,6 +71,6 @@ export type LibraryCommands = {
   // What the user pinned of the bot's library, by its id there.
   pins: { input: null; result: string[] };
   pin: { input: { id: string; pinned: boolean }; result: null };
-  // About no bot: what the page at an address says it is.
+  // About no thread: what the page at an address says it is.
   link: { input: { url: string }; result: LinkPreview };
 };

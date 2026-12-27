@@ -34,8 +34,8 @@ import {
 } from "../features";
 
 // The vault: logins, contact info and secrets the user saves, or types into a
-// card a bot shows, which bots use by name. What is in it goes straight into a
-// page, an app or a command's environment, and never to a model: no tool
+// card a thread shows, which threads use by name. What is in it goes straight
+// into a page, an app or a command's environment, and never to a model: no tool
 // answers it, and what a tab or a command then says is had without it
 // (src/shared/conceal.ts).
 
@@ -298,7 +298,7 @@ const onApp = async (
 // Fills them on this server, and says what the bot reads next.
 const fillHere = async (
   host: FeatureHost,
-  { botId, place, values }: VaultCommands["fillHere"]["input"],
+  { threadId, place, values }: VaultCommands["fillHere"]["input"],
 ) => {
   if (place.kind === "app") {
     await onApp(host, place, values);
@@ -307,7 +307,7 @@ const fillHere = async (
   const { tab, title, url } = await host.browser.send(
     {
       action: "fill",
-      bot: botId,
+      thread: threadId,
       fields: values.map(({ hide, kind, ref, text }) => ({
         hide,
         password: kind === "password",
@@ -445,7 +445,7 @@ const whereSchema = <T extends z.ZodRawShape>(
 
 // Where a tool is to fill, checked to have the fields, as the user knows it.
 const placed = async (
-  { botId, host }: Run,
+  { threadId, host }: Run,
   { app, computer, fields, submit = false, tab }: Where,
 ): Promise<{ place: FormPlace; where: string }> => {
   // One or the other: a page isn't filled as an app, which is asked about
@@ -460,7 +460,7 @@ const placed = async (
     });
     const { origin } = await host.browser.send({
       action: "origin",
-      bot: botId,
+      thread: threadId,
       fields: wanted,
       tab,
     });
@@ -506,7 +506,7 @@ const tabTools = (run: Run) => ({
         websiteNeeded,
       ),
     execute: async ({ item: id, website, ...target }) => {
-      const { botId, host } = run;
+      const { threadId, host } = run;
       const item = (await read(host))[id];
       if (item?.kind !== "login" && item?.kind !== "contact")
         throw new Error(
@@ -544,7 +544,7 @@ const tabTools = (run: Run) => ({
         throw new Error(
           `That login is for ${siteName(item.website)}, and these fields are on ${where}. If that is the right page, ask with ask_to_fill, and the user decides.`,
         );
-      return `Filled. ${await fillHere(host, { botId, place, values })}`;
+      return `Filled. ${await fillHere(host, { threadId, place, values })}`;
     },
   }),
   ask_to_fill: tool({
@@ -691,7 +691,7 @@ export const vault = defineFeature<VaultCommands>({
     return {
       list_vault: tool({
         description:
-          "List what the user saved for their bots: logins by website and username, contact info by name, and secrets by name. You never see passwords, secrets or what the contact info says.",
+          "List what the user saved for you: logins by website and username, contact info by name, and secrets by name. You never see passwords, secrets or what the contact info says.",
         inputSchema: z.object({
           search: z
             .string()
@@ -786,7 +786,7 @@ export const vault = defineFeature<VaultCommands>({
         const kept = unseen(data);
         return `Filled into ${data.where}.${kept ? ` The bot isn't shown ${kept}.` : ""}`;
       },
-      decide: async (card, { choice, input }, { botId, host }) => {
+      decide: async (card, { choice, input }, { threadId, host }) => {
         const { data } = card;
         if (choice !== "fill") return;
         const { save = false, values: typed = [] } = (input ?? {}) as {
@@ -821,7 +821,7 @@ export const vault = defineFeature<VaultCommands>({
         let now = "";
         try {
           now = (await host.askServer(data.server.id, "fillHere", {
-            botId,
+            threadId,
             place: data.place,
             values,
           } satisfies VaultCommands["fillHere"]["input"])) as string;

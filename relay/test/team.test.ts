@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { after, before, test } from "node:test";
 
-import type { BotDetail, Command } from "@wrkrsh/multibots-runtime";
+import type { ThreadDetail, Command } from "@wrkrsh/multibots-runtime";
 import type { Server } from "../../src/runtime/rig";
 import type { Team, TeamAsk, TeamAsks } from "../../src/shared/features/team";
 import { asked, invite, key, machines, startRelay } from "./rig";
@@ -32,9 +32,9 @@ const computer = async (
   const dir = await folder();
   folders.push(dir);
   const made = server({ dir, features: [team], hostId, others });
-  const { bots, changes } = await started(made);
+  const { changes, threads } = await started(made);
   const ask = <T>(name: string, input: unknown = null) =>
-    bots.handle({
+    threads.handle({
       feature: "team",
       input,
       name,
@@ -46,29 +46,29 @@ const computer = async (
     input: TeamAsks[P]["input"],
   ) =>
     ask<TeamAsks[P]["result"]>("ask", { id, input, path } satisfies TeamAsk<P>);
-  // What a window asks of any bot.
+  // What a window asks of any thread.
   const chat = async (id: string) =>
-    (await bots.handle({
-      botId: `team-${id}`,
-      type: "bot.get",
-    })) as BotDetail;
+    (await threads.handle({
+      threadId: `team-${id}`,
+      type: "thread.get",
+    })) as ThreadDetail;
   return {
     server: made,
-    bots,
+    threads,
     changes,
     chat,
     // Says something, and gives the conversation once the bot answered.
     say: async (id: string, text: string) => {
       const { messages } = await chat(id);
-      await bots.handle({
-        botId: `team-${id}`,
+      await threads.handle({
+        threadId: `team-${id}`,
         text,
-        type: "bot.send",
+        type: "thread.send",
         uploads: [],
       });
       for (const until = Date.now() + 20_000; Date.now() < until;) {
         const now = await chat(id);
-        if (!now.bot.working && now.messages.length > messages.length + 1)
+        if (!now.thread.working && now.messages.length > messages.length + 1)
           return now;
         await new Promise((wait) => setTimeout(wait, 50));
       }
@@ -93,7 +93,7 @@ const computer = async (
     of,
     // Leaves it, or deletes their own, as its row in the sidebar does.
     remove: (id: string) =>
-      bots.handle({ botId: `team-${id}`, type: "bot.delete" }),
+      threads.handle({ threadId: `team-${id}`, type: "thread.delete" }),
   };
 };
 
@@ -239,7 +239,7 @@ const three = async () => {
   }
   return { ada, ben, cy, id };
 };
-const texts = ({ messages }: BotDetail) => messages.map(({ text }) => text);
+const texts = ({ messages }: ThreadDetail) => messages.map(({ text }) => text);
 
 const settled = async (look: () => Promise<boolean>) => {
   for (const until = Date.now() + 10_000; Date.now() < until;) {
@@ -257,13 +257,11 @@ test("each person's chat is theirs alone", async () => {
     "My salary is 90k",
     "You said: My salary is 90k",
   ]);
-  assert.equal(bens.bot.name, "Launch Bot");
-  assert.equal(bens.bot.instructions, "");
+  assert.equal(bens.thread.instructions, "");
   await cy.say(id, "Hello");
   const adas = await ada.say(id, "Who is here?");
   assert.deepEqual(texts(await cy.chat(id)), ["Hello", "You said: Hello"]);
   assert.deepEqual(texts(adas), ["Who is here?", "You said: Who is here?"]);
-  assert.equal(adas.bot.instructions, "Plan launches.");
 
   // Nor is the model asked for one shown another, and it is told whom it
   // talks to.
@@ -288,19 +286,19 @@ test("each person's chat is theirs alone", async () => {
     /That message is gone/,
   );
   await assert.rejects(
-    cy.of(id, "/chat", { botId: "other", type: "bot.get" } as never),
+    cy.of(id, "/chat", { threadId: "other", type: "thread.get" } as never),
     /can't take that/,
   );
   for (const command of [
-    { name: "Mine", type: "bot.update" },
+    { title: "Mine", type: "thread.update" },
     { sdp: null, type: "voice.start" },
   ])
     await assert.rejects(
-      cy.bots.handle({ ...command, botId: `team-${id}` } as Command),
+      cy.threads.handle({ ...command, threadId: `team-${id}` } as Command),
       /doesn't do that/,
     );
   await assert.rejects(
-    cy.of(id, "/chat", { name: "Mine", type: "bot.update" } as never),
+    cy.of(id, "/chat", { title: "Mine", type: "thread.update" } as never),
     /can't take that/,
   );
   await assert.rejects(
@@ -308,7 +306,7 @@ test("each person's chat is theirs alone", async () => {
       path: "../../../elsewhere/bot.json",
       type: "file.read",
     }),
-    /outside the bot's folder/,
+    /outside this thread's folder/,
   );
 });
 
@@ -321,7 +319,7 @@ test("a window hears of what changes, and of being removed", async () => {
   assert.ok(
     ben.changes.some(
       (change) =>
-        JSON.stringify(change) === JSON.stringify({ botId: `team-${id}` }),
+        JSON.stringify(change) === JSON.stringify({ threadId: `team-${id}` }),
     ),
   );
   await settled(
@@ -329,7 +327,6 @@ test("a window hears of what changes, and of being removed", async () => {
   );
   await ada.of(id, "/owner/change", { name: "Ship Bot" });
   await settled(async () => (await ben.list())[0]!.name === "Ship Bot");
-  assert.equal((await ben.chat(id)).bot.name, "Ship Bot");
 
   const { members } = await ada.of(id, "/view", null);
   const { id: person } = members!.find(({ name }) => name === "Ben")!;
@@ -400,15 +397,15 @@ test("a routine's webhook wakes the chat that set it, after a restart too", asyn
   assert.equal(await post(), 202);
   for (const until = Date.now() + 10_000; Date.now() < until;) {
     const now = await ben.chat(id);
-    if (now.messages.length > messages.length && !now.bot.working) break;
+    if (now.messages.length > messages.length && !now.thread.working) break;
     await new Promise((wait) => setTimeout(wait, 50));
   }
   assert.match(texts(await ben.chat(id)).at(-1)!, /Version 2 is live/);
   assert.deepEqual((await cy.chat(id)).messages, []);
   // It is Ben's alone to test and delete.
   const routine = (who: typeof ben, name: string) =>
-    who.bots.handle({
-      botId: `team-${id}`,
+    who.threads.handle({
+      threadId: `team-${id}`,
       feature: "triggers",
       input: { routineId: routines[0]!.id },
       name,
@@ -418,9 +415,9 @@ test("a routine's webhook wakes the chat that set it, after a restart too", asyn
   await routine(cy, "delete");
   await routine(ben, "test");
   await settled(async () => {
-    const { bot, runs } = await ben.chat(id);
+    const { runs, thread } = await ben.chat(id);
     const [last] = runs![routines[0]!.id]!;
-    return last!.by === "test" && !bot.working;
+    return last!.by === "test" && !thread.working;
   });
   await assert.rejects(routine(ben, "fire"));
   await ada.remove(id);

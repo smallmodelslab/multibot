@@ -8,12 +8,12 @@ import {
 import { defaultContextWindow } from "@wrkrsh/multibots-runtime";
 import type { CallableModel } from "./codex";
 
-// A model the user hosts behind an OpenAI-style API (vLLM, SGLang, Ollama,
-// LM Studio, llama.cpp, LiteLLM, or a provider such as OpenRouter or
-// OpenAI's own): its address, the model's id and, when the server takes one,
-// a key. Bots run on its chat completions; voice chats hear the user with
-// its transcriptions and speak with its speech, as open speech models such
-// as Ming's are served. This computer calls it itself. Fetch only.
+// A model the user hosts behind an OpenAI-style API (vLLM, SGLang, Ollama, LM
+// Studio, llama.cpp, LiteLLM, or a provider such as OpenRouter or OpenAI's
+// own): its address, the model's id and, when the server takes one, a key.
+// Threads run on its chat completions; voice chats hear the user with its
+// transcriptions and speak with its speech, as open speech models such as
+// Ming's are served. This computer calls it itself. Fetch only.
 
 export type OwnServer = { baseUrl: string; key: string | null };
 
@@ -187,9 +187,9 @@ const listVoices = async (
   });
 };
 
-// The voices bots may pick on a speech model, and the one a bot that picks
-// none speaks in: none, so the server's own, when it speaks without one as
-// Ming's does; else the first it offers, or OpenAI's. Saying a word checks
+// The voices threads may pick on a speech model, and the one a thread that
+// picks none speaks in: none, so the server's own, when it speaks without one
+// as Ming's does; else the first it offers, or OpenAI's. Saying a word checks
 // that it speaks at all.
 export const speechVoices = async (
   server: OwnServer,
@@ -306,7 +306,7 @@ const chatCompletions = (id: string): LanguageModelMiddleware => ({
   },
 });
 
-// The bots' model: the server's chat completions, with the context window
+// The threads' model: the server's chat completions, with the context window
 // the user gave the model, else the one its server said last.
 export const ownChatModel = (
   saved: OwnServer & {

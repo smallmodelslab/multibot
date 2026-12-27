@@ -3,21 +3,13 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 
-import {
-  hasSkill,
-  type Skill,
-  type SkillChoices,
-  type SkillsCommands,
-} from "../../shared/features/skills";
+import type { Skill, SkillsCommands } from "../../shared/features/skills";
 import { defineFeature, type FeatureHost } from "../features";
 
-// Skills: how to do a task, saved by a bot from chat, or brought over with one
-// from Grok Bot, and shared by all the user's bots. Each is a Markdown file in
-// the folder the bots share, its name and description ahead of what it says.
-// A bot is told those of each skill it has as a run begins, and reads the
-// rest when it uses one. What the user turned on or off for a bot is in the
-// bot's own `skills.json`; a skill brought over with a bot is off for others
-// until then.
+// Skills: how to do a task, saved by the bot from chat, or brought over from
+// Grok Bot. Each is a Markdown file in the folder the threads share, its name,
+// its description and whether it is off ahead of what it says. A thread is told
+// those of each that is on as a run begins, and reads the rest when it uses one.
 
 const file = /^---\r?\n([\s\S]*?)\r?\n---\r?\n\s*([\s\S]*)$/;
 
@@ -99,26 +91,19 @@ const library = async (host: FeatureHost): Promise<Skill[]> => {
 const says = async (host: FeatureHost, { id }: Skill) =>
   parse(id, (await host.disk.readFile(pathOf(host, id))).toString()).says;
 
-const choicesOf = (host: FeatureHost, botId: string) =>
-  host.bot(botId).read<SkillChoices>("skills.json", {});
-
-const choose = (host: FeatureHost, botId: string, choices: SkillChoices) =>
-  host.bot(botId).update<SkillChoices>("skills.json", {}, (before) => ({
-    ...before,
-    ...choices,
-  }));
-
 // A name as the user may say it, whatever its case and spaces.
 const plain = (name: string) =>
   name.normalize("NFKC").toLowerCase().replace(/\s+/g, " ").trim();
 
-// The skill a bot means by a name: one it has, as it is named or, for one
-// named for its bot as it was brought over, as it was before; else one that
-// is off for it.
-const meant = (skills: Skill[], choices: SkillChoices, name: string) => {
-  const has = skills.filter((skill) => hasSkill(skill, choices));
+// The skill the bot means by a name in a thread: one that is on, first one named
+// for the bot that thread was, whose own had another's name, then as it is named;
+// else one that is off.
+const meant = (skills: Skill[], name: string, thread: string | null) => {
+  const has = skills.filter(({ on }) => on);
   const named = (skill: Skill) => plain(skill.name) === plain(name);
+  const its = plain(`${name} (${thread})`);
   return (
+    has.find((skill) => plain(skill.name) === its) ??
     has.find(named) ??
     has.find((skill) => plain(skill.name).startsWith(`${plain(name)} (`)) ??
     skills.find(named)
@@ -126,7 +111,7 @@ const meant = (skills: Skill[], choices: SkillChoices, name: string) => {
 };
 
 const off = ({ name }: Skill) =>
-  `“${name}” is off for you. The user turns it on under Skills in your details.`;
+  `“${name}” is off. The user turns it on under Skills in Settings.`;
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
@@ -139,7 +124,7 @@ const inTurn = <T>(save: () => Promise<T>) => {
 };
 
 // Saves a skill, over one given its id, or as a new one, in a file named for
-// it that no skill had before, so a choice made for one deleted is never its.
+// it that no skill had before.
 const save = async (
   host: FeatureHost,
   { id: kept, ...skill }: Omit<Skill, "id"> & { id?: string },
@@ -162,9 +147,45 @@ const save = async (
   return { ...skill, id };
 };
 
+// Turns skills on or off.
+const turn = async (host: FeatureHost, ids: string[], on: boolean) => {
+  const all = await library(host);
+  for (const skill of all)
+    if (ids.includes(skill.id) && skill.on !== on)
+      await save(host, { ...skill, on }, await says(host, skill));
+  await host.shared.scan();
+};
+
+// While the user had several bots, each had skills turned on or off for it
+// alone: one any of them had is on. Once, as the user may turn it off since.
+const gather = async (host: FeatureHost) => {
+  const { gathered } = await host.shared.read<{ gathered?: true }>(
+    "skills.json",
+    {},
+  );
+  if (gathered) return;
+  const choices = await Promise.all(
+    host.threads
+      .list()
+      .map(({ id }) =>
+        host.thread(id).read<{ [skillId: string]: boolean }>("skills.json", {}),
+      ),
+  );
+  if (choices.some((each) => Object.keys(each).length)) {
+    const all = await library(host);
+    const had = ({ id, on }: Skill) => choices.some((each) => each[id] ?? on);
+    for (const on of [true, false])
+      await turn(
+        host,
+        all.filter((skill) => had(skill) === on).map(({ id }) => id),
+        on,
+      );
+  }
+  await host.shared.write("skills.json", { gathered: true });
+};
+
 export const skills = defineFeature<SkillsCommands>({
   commands: {
-    choices: (_input, { botId, host }) => choicesOf(host, botId!),
     delete: async ({ id }, { host }) => {
       const skill = (await library(host)).find((each) => each.id === id);
       if (skill) {
@@ -178,38 +199,17 @@ export const skills = defineFeature<SkillsCommands>({
       const skill = (await library(host)).find((each) => each.id === id);
       return skill ? says(host, skill) : null;
     },
-    turn: async ({ id, on }, { botId, host }) => {
-      await choose(host, botId!, { [id]: on });
+    turn: async ({ id, on }, { host }) => {
+      await inTurn(() => turn(host, [id], on));
       return null;
     },
   },
-  // A copy of a bot has the skills turned on and off as they are for it.
-  copied: ["skills.json"],
-  // Those the bot has, whichever bot saved them.
-  onShare: async ({ botId, host }) => {
-    const [all, choices] = await Promise.all([
-      library(host),
-      choicesOf(host, botId),
-    ]);
-    return {
-      skills: await Promise.all(
-        all
-          .filter((skill) => hasSkill(skill, choices))
-          .map(async (skill) => ({
-            content: (await says(host, skill)).trim(),
-            description: skill.description,
-            name: skill.name,
-          })),
-      ),
-    };
-  },
-  // Each of the bot's skills, on for it: one the library has already as it
-  // is, or else as a new one, named for the bot when another has its name.
-  onImport: async ({ profile, skills: brought }, { botId, host }) => {
+  // Each of the bot's skills, on: one the library has already as it is, or else
+  // as a new one, named for the bot when another has its name.
+  onImport: async ({ profile, skills: brought }, { host }) => {
     if (!brought.length) return;
-    const choices = await inTurn(async () => {
+    await inTurn(async () => {
       const kept = await library(host);
-      const choices: SkillChoices = {};
       for (const { content, description, name } of brought) {
         const text = content.trim() || description;
         const base = oneLine(name);
@@ -219,47 +219,43 @@ export const skills = defineFeature<SkillsCommands>({
           const there = kept.filter((each) => plain(each.name) === plain(as));
           for (const each of there)
             if ((await says(host, each)).trim() === text) skill = each;
-            // Another of its name isn't the one the bot had.
-            else choices[each.id] ??= false;
-          if (!skill && !there.length) {
+          if (skill) await turn(host, [skill.id], true);
+          else if (!there.length) {
             skill = await save(
               host,
-              { description: oneLine(description), name: as, on: false },
+              { description: oneLine(description), name: as, on: true },
               text,
             );
             kept.push(skill);
           }
           as = `${base} (${oneLine(profile.name)}${n > 1 ? ` ${n}` : ""})`;
         }
-        choices[skill.id] = true;
       }
-      return choices;
     });
     await host.shared.scan();
-    await choose(host, botId, choices);
   },
   harmless: { read_skill: true },
   name: "skills",
-  quiet: ["choices", "library", "read"],
-  prompt: async ({ botId, host }) => {
-    const all = await library(host);
-    if (!all.length) return "";
-    const choices = await choicesOf(host, botId);
-    const has = all.filter((skill) => hasSkill(skill, choices));
+  quiet: ["library", "read"],
+  prompt: async ({ host }) => {
+    const has = (await library(host)).filter(({ on }) => on);
     return has.length
       ? `Your skills, each how to do a task. Before you do what one is for, or when the user asks for one by name, read it with read_skill and follow it:\n${has.map(({ description, name }) => `- ${name}${description ? `: ${description.slice(0, 300)}` : ""}`).join("\n")}`
       : "";
   },
   looksWith: ["read_skill"],
-  tools: async ({ botId, host, working }): Promise<ToolSet> => {
+  start: (host) => {
+    void inTurn(() => gather(host)).catch(() => {});
+    return () => {};
+  },
+  tools: async ({ host, thread, working }): Promise<ToolSet> => {
     const save_skill = tool({
       description:
-        "Saves how to do a task as a skill, when the user asks you to: you and the user's other bots can then do it again the same way.",
+        "Saves how to do a task as a skill, when the user asks you to: you can then do it again the same way in any thread.",
       execute: async ({ description, instructions, name, replace }) => {
         const skill = await inTurn(async () => {
-          const choices = await choicesOf(host, botId);
-          const there = meant(await library(host), choices, name);
-          if (there && !hasSkill(there, choices))
+          const there = meant(await library(host), name, thread.title);
+          if (there && !there.on)
             throw new Error(
               `There is a skill of that name already. ${off(there)} Until then, pick another name.`,
             );
@@ -279,20 +275,20 @@ export const skills = defineFeature<SkillsCommands>({
           );
         });
         await host.shared.scan();
-        return `Saved “${skill.name}”. The user reads it, turns it on and off for a bot and deletes it under Skills in a bot's details.`;
+        return `Saved “${skill.name}”. The user reads it, turns it on and off and deletes it under Skills in Settings.`;
       },
       inputSchema: z.object({
         description: z
           .string()
           .min(1)
           .describe(
-            "One line on what it does and when to use it: all a bot sees of it before reading it",
+            "One line on what it does and when to use it: all you see of it before reading it",
           ),
         instructions: z
           .string()
           .min(1)
           .describe(
-            "All a bot that wasn't here needs, in Markdown: when to use it, the inputs and access it needs, the steps in order with the rules for deciding, how to check the result, what to return, and what needs the user's approval. Never a password or key.",
+            "All you need in a thread that has none of this conversation, in Markdown: when to use it, the inputs and access it needs, the steps in order with the rules for deciding, how to check the result, what to return, and what needs the user's approval. Never a password or key.",
           ),
         name: z.string().min(1).describe("What the user calls it"),
         replace: z
@@ -305,16 +301,13 @@ export const skills = defineFeature<SkillsCommands>({
     return {
       read_skill: tool({
         description:
-          "Reads one of your skills, to follow it. One the user asks for that you aren't told of may be off for you, which this says.",
+          "Reads one of your skills, to follow it. One the user asks for that you aren't told of may be off, which this says.",
         execute: async ({ name }) => {
-          const [all, choices] = await Promise.all([
-            library(host),
-            choicesOf(host, botId),
-          ]);
-          const skill = meant(all, choices, name);
-          if (!skill || !hasSkill(skill, choices)) {
+          const all = await library(host);
+          const skill = meant(all, name, thread.title);
+          if (!skill?.on) {
             const has = all
-              .filter((each) => hasSkill(each, choices))
+              .filter(({ on }) => on)
               .map((each) => `“${each.name}”`);
             throw new Error(
               `${

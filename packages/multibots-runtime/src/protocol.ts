@@ -2,34 +2,24 @@ import type { Sender } from "@wrkrsh/webhooks";
 import type { BoardElement, BoardFile } from "@wrkrsh/whiteboard/scene";
 
 // What a Multibots GUI and the Multibots runtime say to each other: the
-// runtime keeps and runs the bots, finds the user's other computers and
-// routes commands to them; a GUI, such as Multibots' window or Multiwork's,
-// shows them. They talk over a private local socket (./connect.ts).
+// runtime keeps the user's bot and runs its threads, finds the user's other
+// computers and routes commands to them; a GUI, such as Multibots' window or
+// Multiwork's, shows them. They talk over a private local socket
+// (./connect.ts).
 
-// The protocol this package speaks. A runtime answers GUIs of any protocol
-// from its `minimum` to its own; a GUI of a newer one has the runtime
-// update, and one of an older one than the runtime's `minimum` is too old.
-// A feature doesn't raise it: runtimes and GUIs say what they can do by name
-// (`can`).
-export const protocol = 7;
+// The protocol this package speaks: a runtime answers GUIs and other computers
+// of its own alone. A GUI of a newer one has the runtime update, and one of an
+// older one is too old. A feature doesn't raise it: runtimes and GUIs say what
+// they can do by name (`can`).
+export const protocol = 8;
 
-// What every runtime that takes features can do: their commands and cards,
-// a message from one bot to another, and the folder all the bots share.
-export const featuresName = "features";
-
-// What every server that rings features can do: a run the user didn't ask for,
-// which only looks. One before it would run that as any other.
-export const looksName = "looks";
-export const screenApprovals = "screen-approvals";
-
-// Whether a computer's runtime can do something beyond its protocol, by
-// name: a feature's, `featuresName` or `looksName`. One of a release before it
-// can't.
+// Whether a computer's runtime can do something beyond its protocol, by name,
+// as a feature's: one of a release before it can't.
 export const can = (host: Pick<Host, "can"> | undefined, name: string) =>
   Boolean(host?.can?.includes(name));
 
-// The folder all of the user's bots share, which every server keeps as it
-// keeps a bot's, by its id among them. It is no bot: no server lists it.
+// The folder all the threads share, which every server keeps as it keeps a
+// thread's, by its id among them. It is no thread: no server lists it.
 export const sharedId = "shared";
 
 // When a routine wakes its bot: a time, once or every week on chosen days,
@@ -112,7 +102,7 @@ export type VoiceSettings = {
   language: string | null;
 };
 
-// What a bot wears on its avatar.
+// What the bot wears on its avatar.
 export type Accessories = {
   hat: "none" | "beanie" | "cap" | "top-hat" | "party";
   glasses: "none" | "round" | "square" | "sunglasses";
@@ -136,14 +126,14 @@ export type GrokRecipe = {
   gettingStarted?: { skill: string };
 };
 
-// Whether a host's bots can see and use its screen, through the Multidesktop
+// Whether a host's threads can see and use its screen, through the Multidesktop
 // Multibots carries: they can, or the system has yet to allow it, or the host
 // has no screen for them.
 export type Screen = "ready" | "blocked" | null;
 
 // A Multibots client: this computer, another of the user's on their tailnet,
 // or Multibots Cloud, a server of theirs that Multibots hosts. A server keeps
-// a copy of every bot and runs them; a computer with server mode off only
+// a copy of every thread and runs them; a computer with server mode off only
 // shows them, as the phone does.
 export type Host = {
   id: string;
@@ -152,49 +142,38 @@ export type Host = {
   self: boolean;
   online: boolean;
   server: boolean;
-  // How many bots it holds now, running or in a voice chat: a bot's next
-  // run goes to the server holding the fewest.
+  // How many threads it holds now, running or in a voice chat: a thread's
+  // next run goes to the server holding the fewest.
   running: number;
-  // What its bots run on first: ChatGPT, Grok, or the id of a model the user
-  // hosts; null while it has none, and its bots cannot answer.
+  // What its threads run on first: ChatGPT, Grok, or the id of a model the
+  // user hosts; null while it has none, and its threads cannot answer.
   model: string | null;
   // What its voice chats run on: ChatGPT's voice mode, or the user's own
   // transcription and speech models with the voices the first speech
   // server offers; null while it has neither.
   voice: { kind: "chatgpt" } | { kind: "own"; voices: string[] } | null;
   screen: Screen;
-  // The protocol its runtime speaks; left out by one of before 5.
-  protocol?: number;
+  // The protocol its runtime speaks: one of another is no server to this one,
+  // and is shown to be updated.
+  protocol: number;
   // It is Multibots Cloud.
   cloud?: boolean;
-  // What its runtime can do beyond its protocol, by name (`can`); left out
-  // by one of before features.
+  // What its runtime can do beyond its protocol, by name (`can`).
   can?: string[];
 };
 
-// The server a bot runs on when the user picked one, by its host's id and its
+// The server a thread runs on when the user picked one, by its host's id and its
 // name, shown while it is offline.
 export type RunsOn = { id: string; name: string };
 
-// Whether a server knows which server the user has a bot run on: one that
-// doesn't runs it anywhere.
-export const knowsRunsOn = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
-  spoken >= 6;
+// What a thread is doing, as the server writing it says: what it works on
+// while it runs, and the voice chat it is in, by its call's id.
+export type ThreadStatus = { working: string | null; call: string | null };
 
-// What a bot is doing, as the server writing it says: what it works on
-// while it runs, the voice chat it is in, by its call's id, and, when what it
-// works on answers a feature rather than its conversation, what that is
-// (`Bot.workingOn`).
-export type BotStatus = {
-  working: string | null;
-  call: string | null;
-  workingOn?: string;
-};
-
-// A file sent with a message, kept in the bot's folder.
+// A file sent with a message, kept in the thread's folder.
 export type Attachment = {
   name: string;
-  // In the bot's folder.
+  // In the thread's folder.
   path: string;
   size: number;
   type: string;
@@ -260,7 +239,7 @@ export type Message = {
   text: string;
   at: number;
   attachments?: Attachment[];
-  // Files in its folder the bot shows the user, such as an image it made.
+  // Files in the thread's folder the bot shows the user, such as an image it made.
   // `text` says which in plain words, for a GUI that doesn't draw them.
   files?: Attachment[];
   // The message it replies to, as that said when it was quoted.
@@ -277,7 +256,7 @@ export type Message = {
   draft?: Draft;
   // What a feature shows in it for the user to decide (`card.decide`), each a
   // card of its kind. `text` says the same in plain words, for a GUI that
-  // doesn't know cards.
+  // doesn't know the kind.
   cards?: Card[];
   // What the user said of parts of something a feature shows, sent with it.
   // Of one sent with no words of its own, `text` says them (`commentsText`),
@@ -285,12 +264,10 @@ export type Message = {
   comments?: Comment[];
   // It shows what the user did themselves, so it isn't news to them.
   known?: boolean;
-  // The bot of the user's that sent it, for one a bot sends another: its
-  // role is the user's, for a GUI that doesn't know it.
-  from?: { botId: string; name: string };
-  // The bot of the user's it went to, for one this bot sent another: there it
-  // is the message `from` this one.
-  to?: { botId: string; name: string };
+  // Who sent it and who it went to, for one another bot of the user's sent
+  // here, or one sent to it, while they had several.
+  from?: { name: string };
+  to?: { name: string };
 };
 
 // What the user said of one part of something a feature shows, such as a chart
@@ -305,8 +282,8 @@ export type Comment = {
 export const commentsText = (comments: Comment[]) =>
   comments.map(({ on, text }) => `${on}: ${text}`).join("\n");
 
-// Something a feature shows in a bot's conversation for the user to decide,
-// such as a bot it suggests or an action it asks leave for: `waiting` for
+// Something a feature shows in a thread's conversation for the user to decide,
+// such as a routine it suggests or an action it asks leave for: `waiting` for
 // them, then `done`, as one that only shows something is from the start.
 // `data` is its kind's own, as that feature's window
 // draws it; `text` says it, and what came of it, in plain words, for a
@@ -327,39 +304,26 @@ export type Card<D = unknown> = {
 export const waitingCards = ({ cards }: Pick<Message, "cards">) =>
   cards?.reduce((sum, { state }) => sum + Number(state === "waiting"), 0) ?? 0;
 
-// What a bot whose cards wait says of itself.
+// What a thread whose cards wait says of itself.
 export const cardsWaiting = (cards: number) =>
   cards === 1
     ? "A card waits for your answer"
     : `${cards} cards wait for your answer`;
 
-// Why a GUI cannot ask anything of features now; null when it can. The
-// runtime it asks through sends what it asks to a server that knows it, and
-// one of before features would send it to any, which may drop it unanswered.
-export const featuresHold = (hosts: Pick<Host, "name" | "can" | "self">[]) => {
-  const here = hosts.find(({ self }) => self);
-  return !here || can(here, featuresName)
-    ? null
-    : `Update Multibots on ${here.name} first.`;
-};
-
 // Why the user cannot decide a card of a feature's now, as its buttons say
-// it; null when they can. The server writing the bot decides it, so one that
+// it; null when they can. The server writing the thread decides it, so one that
 // doesn't know the feature, or can't be seen to, holds it.
 export const cardHold = (
   feature: string,
-  { server }: Pick<Bot, "server">,
-  hosts: Pick<Host, "id" | "name" | "can" | "self">[],
+  { server }: Pick<Thread, "server">,
+  hosts: Pick<Host, "id" | "name" | "can">[],
 ) => {
   const writer = hosts.find(({ id }) => id === server);
-  return (
-    featuresHold(hosts) ??
-    (!writer
-      ? "The computer running this bot can't be reached."
-      : can(writer, feature)
-        ? null
-        : `Update Multibots on ${writer.name} first.`)
-  );
+  return !writer
+    ? "The computer running this thread can't be reached."
+    : can(writer, feature)
+      ? null
+      : `Update Multibots on ${writer.name} first.`;
 };
 
 // A text to send from the user's Messages, which leaves only once they press
@@ -414,25 +378,17 @@ export const furtherDraft = (
   b: Pick<Draft, "at" | "state"> | undefined,
 ) => !b || (b.state !== "sent" && (a.state === "sent" || a.at > b.at));
 
-// Whether a computer's runtime knows drafts: one that doesn't drops what the
-// user decides of one.
-export const knowsDrafts = ({ protocol: spoken = 0 }: Pick<Host, "protocol">) =>
-  spoken >= 5;
-
 // Why the user cannot decide a draft now, as its card's buttons say it. The
-// server writing the bot keeps what they decide, so one that is too old, or
-// that can't be seen not to be, holds both; the draft's own Mac sends it, as
-// a server, so one that is away or has server mode off holds Send.
+// server writing the thread keeps what they decide, so one that can't be seen
+// holds both; the draft's own Mac sends it, as a server, so one that is away or
+// has server mode off holds Send.
 export const draftHolds = (
   { hostId }: Pick<Draft, "hostId">,
-  { server }: Pick<Bot, "server">,
-  hosts: Pick<Host, "id" | "name" | "online" | "protocol" | "server">[],
+  { server }: Pick<Thread, "server">,
+  hosts: Pick<Host, "id" | "name" | "online" | "server">[],
 ): { decline: string | null; send: string | null } => {
-  const writer = hosts.find(({ id }) => id === server);
-  if (!writer || !knowsDrafts(writer)) {
-    const held = writer
-      ? `Update Multibots on ${writer.name} first.`
-      : "The computer running this bot can't be reached.";
+  if (!hosts.some(({ id }) => id === server)) {
+    const held = "The computer running this thread can't be reached.";
     return { decline: held, send: held };
   }
   const mac = hosts.find(({ id }) => id === hostId);
@@ -484,7 +440,7 @@ export const draftOutcome = ({ at, state }: Pick<Draft, "at" | "state">) => {
     : `Sent ${date.toLocaleDateString(undefined, { day: "numeric", month: "short" })}, ${time}`;
 };
 
-// What a bot whose drafts wait says of itself.
+// What a thread whose drafts wait says of itself.
 export const draftsWaiting = (drafts: number) =>
   drafts === 1
     ? "A text waits for you to send it"
@@ -493,7 +449,7 @@ export const draftsWaiting = (drafts: number) =>
 export type Quote = {
   messageId: string;
   role: Message["role"];
-  // The bot that sent it, when another of the user's did.
+  // Who sent it, when another bot of the user's did (`Message.from`).
   from?: string;
   text: string;
 };
@@ -510,46 +466,45 @@ export const toggleReaction = (reactions: string[] = [], emoji: string) => {
   return next.length ? next : undefined;
 };
 
-// A file on its way to a bot, its bytes in base64.
+// A file on its way to a thread, its bytes in base64.
 export type Upload = { name: string; type: string; data: string };
 
 // How many files a message carries, and how large each may be.
 export const uploadLimits = { count: 10, bytes: 25 * 1024 * 1024 };
 
+// The user's bot: who answers in each of their threads. Every server knows it.
 export type Bot = {
+  name: string;
+  hue: number;
+  accessories: Accessories;
+  // What the user has it go by in every thread.
+  instructions: string;
+  voice: VoiceSettings;
+  // Its main thread, by id, which is always there.
+  main: string;
+};
+export type BotChange = Partial<Omit<Bot, "main">>;
+
+// One of its conversations, with files, routines and a whiteboard of its own.
+export type Thread = {
   id: string;
   // The server running it now, or that would run it.
   server: string;
-  name: string;
-  hue: number;
-  accessories?: Accessories;
+  // Null for the main one, and until it is named.
+  title: string | null;
+  // What the user has the bot go by in this one alone.
   instructions: string;
   createdAt: number;
   // Pinned to the top of every client's sidebar, and when.
   pinnedAt: number | null;
-  // The server it runs on, waiting while that is offline; null, or left out,
-  // for any.
-  runsOn?: RunsOn | null;
-  voice: VoiceSettings;
-  // The voice chat it is in, by its call's id.
-  call: string | null;
-  // What it is doing while it runs.
-  working: string | null;
-  // What that answers when it isn't its conversation: a feature's name and
-  // the feature's own name for it, as `groups:<id>` for a group chat.
-  workingOn?: string;
+  // The server it runs on, waiting while that is offline; null for any.
+  runsOn: RunsOn | null;
   last: Message | null;
-  // How many of its drafts wait for the user to send them or not; left out
-  // by a server of before them.
-  drafts?: number;
-  // How many of its cards wait for the user to decide them; left out by a
-  // server of before them, and with none.
-  waiting?: number;
-  // The cards, by id, that its runs answering a feature wait on, with what
-  // each answers as `workingOn` says it, so the feature's place shows them
-  // too; left out with none.
-  asking?: { on: string; cards: string[] }[];
-};
+  // How many of its drafts wait for the user to send them or not, and how many
+  // of its cards for them to decide.
+  drafts: number;
+  waiting: number;
+} & ThreadStatus;
 
 export type Routine = {
   id: string;
@@ -563,7 +518,7 @@ export type Routine = {
   nextRunAt: number | null;
 };
 
-export type BotFile = { path: string; size: number; modifiedAt: number };
+export type ThreadFile = { path: string; size: number; modifiedAt: number };
 
 // A webhook routine's webhook as the user sees it: where it is called, who
 // calls it, the secret that sender proves itself with (null until the user
@@ -575,8 +530,8 @@ export type Webhook = {
   registered: boolean;
 };
 
-export type BotDetail = {
-  bot: Bot;
+export type ThreadDetail = {
+  thread: Thread;
   messages: Message[];
   // What the bot wrote last of what it has in progress, shown after its
   // messages.
@@ -585,89 +540,82 @@ export type BotDetail = {
   // Its webhook routines' webhooks, by routine, for the user to copy: never
   // in what the bot sees.
   webhooks: Record<string, Webhook>;
-  // Its routines' newest runs, newest first, by routine; left out by a server
-  // of before them, and with none.
+  // Its routines' newest runs, newest first, by routine; left out with none.
   runs?: Record<string, RoutineRun[]>;
   // What is in its folder.
-  files: BotFile[];
+  files: ThreadFile[];
   // The shell commands it ran most recently, newest last.
   commands: string[];
 };
 
 // What a client asks the servers, its own or another's over the tailnet:
-// a bot's go to the server that writes it.
+// a thread's go to the server that writes it.
 export type Commands = {
-  "bots.list": { args: Record<never, never>; result: Bot[] };
-  "bot.get": { args: { botId: string }; result: BotDetail | null };
-  "bot.create": {
-    args: {
-      name: string;
-      hue: number;
-      instructions: string;
-      accessories?: Accessories;
-    };
-    result: Bot;
+  "threads.list": {
+    args: Record<never, never>;
+    result: { bot: Bot; threads: Thread[] };
   };
-  // A bot brought over from Grok Bot: it sets up what its recipe holds
-  // beyond its name and instructions on its first run.
-  "bot.import": {
-    args: { recipe: GrokRecipe; hue: number; accessories?: Accessories };
-    result: Bot;
+  "bot.update": { args: BotChange; result: null };
+  "thread.get": { args: { threadId: string }; result: ThreadDetail | null };
+  // A new thread, or the one there is with the id given, so that asking again
+  // makes no other.
+  "thread.create": {
+    args: { id?: string; title?: string };
+    result: Thread;
   };
-  "bot.update": {
+  // A bot brought over from Grok Bot, as a thread: it sets up what its recipe
+  // holds beyond its name and instructions on its first run.
+  "thread.import": { args: { recipe: GrokRecipe }; result: Thread };
+  // The main thread has no title or instructions but the bot's own.
+  "thread.update": {
     args: {
-      botId: string;
-      name?: string;
-      hue?: number;
-      accessories?: Accessories;
+      threadId: string;
+      title?: string;
       instructions?: string;
       pinned?: boolean;
       runsOn?: RunsOn | null;
-      voice?: VoiceSettings;
     };
     result: null;
   };
-  "bot.delete": { args: { botId: string }; result: null };
-  "bot.send": {
+  // Any but the main one.
+  "thread.delete": { args: { threadId: string }; result: null };
+  "thread.send": {
     args: {
-      botId: string;
+      threadId: string;
       text: string;
       uploads: Upload[];
       // The id of the message of this conversation it replies to.
       replyTo?: string;
       forwarded?: Forwarded;
-      // Taken only by a server that has their features.
       comments?: Comment[];
-      // The bot sending it, by id, when another of the user's bots does.
-      from?: string;
     };
     result: Message;
   };
-  "bot.stop": { args: { botId: string }; result: null };
+  "thread.stop": { args: { threadId: string }; result: null };
   "message.react": {
-    args: { botId: string; messageId: string; emoji: string };
+    args: { threadId: string; messageId: string; emoji: string };
     result: null;
   };
   // Only the user's own messages are edited and deleted.
   "message.edit": {
-    args: { botId: string; messageId: string; text: string };
+    args: { threadId: string; messageId: string; text: string };
     result: null;
   };
   "message.delete": {
-    args: { botId: string; messageId: string };
+    args: { threadId: string; messageId: string };
     result: null;
   };
   // The user sends a message's draft, or doesn't. It settles once that is
   // kept; how the sending went shows in the draft.
   "draft.decide": {
-    args: { botId: string; messageId: string; send: boolean };
+    args: { threadId: string; messageId: string; send: boolean };
     result: null;
   };
-  // The server writing a bot asks the Mac of a draft the user sent to send
+  // The server writing a thread asks the Mac of a draft the user sent to send
   // it: it does so once however often it is asked, only a draft its own copy
   // of the conversation has as `sending`.
   "draft.send": {
-    args: { hostId: string; botId: string; messageId: string };
+    args: { hostId: string; threadId: string; messageId: string };
     result: DraftOutcome;
   };
   // The user decides a message's card: `choice` is one its kind offers, and
@@ -676,7 +624,7 @@ export type Commands = {
   // the same choice, and fails for another.
   "card.decide": {
     args: {
-      botId: string;
+      threadId: string;
       messageId: string;
       cardId: string;
       choice: string;
@@ -685,37 +633,37 @@ export type Commands = {
     result: null;
   };
   // A command of a feature's, by the feature's name and its own: about a
-  // bot, which goes to the server writing it, or about none, which the server
+  // thread, which goes to the server writing it, or about none, which the server
   // `hostId` names answers, else any that knows the feature. Each feature
   // types its own (`FeatureCommands`).
   feature: {
     args: {
       feature: string;
       name: string;
-      botId?: string;
+      threadId?: string;
       hostId?: string;
       input?: unknown;
     };
     result: unknown;
   };
-  // A voice chat: on ChatGPT, the bot's host places the call for the
+  // A voice chat: on ChatGPT, the thread's host places the call for the
   // window's WebRTC offer and answers with the call's. On the user's own
   // models there is no offer: the window sends what the user says with
   // voice.hear and plays what voice.listen brings.
   "voice.start": {
-    args: { botId: string; sdp: string | null };
+    args: { threadId: string; sdp: string | null };
     result: { callId: string; sdp: string | null };
   };
-  "voice.stop": { args: { botId: string; callId: string }; result: null };
+  "voice.stop": { args: { threadId: string; callId: string }; result: null };
   // Something the user said, as WAV in base64.
   "voice.hear": {
-    args: { botId: string; callId: string; audio: string };
+    args: { threadId: string; callId: string; audio: string };
     result: null;
   };
   // The next thing the bot says, as audio in base64; none when it says
   // nothing for a while, and ended once the call is over.
   "voice.listen": {
-    args: { botId: string; callId: string };
+    args: { threadId: string; callId: string };
     result: { clip: { audio: string; type: string } | null; ended: boolean };
   };
   // Watching a server's screen: it answers the window's WebRTC offer.
@@ -725,36 +673,44 @@ export type Commands = {
   };
   "screen.close": { args: { hostId: string; session: string }; result: null };
   "routine.enable": {
-    args: { botId: string; routineId: string; enabled: boolean };
+    args: { threadId: string; routineId: string; enabled: boolean };
     result: null;
   };
   // Who calls a webhook routine, or the secret of a sender that makes its
   // own, which the user pastes.
   "routine.webhook": {
-    args: { botId: string; routineId: string; sender: Sender; secret?: string };
+    args: {
+      threadId: string;
+      routineId: string;
+      sender: Sender;
+      secret?: string;
+    };
     result: null;
   };
-  // A file of the bot's, base64.
-  "file.read": { args: { botId: string; path: string }; result: string };
+  // A file of the thread's, base64.
+  "file.read": { args: { threadId: string; path: string }; result: string };
   // The whiteboard the bot and the user draw on: its elements, and the ids
   // of its images' files, each read once by `whiteboard.file`.
   "whiteboard.get": {
-    args: { botId: string };
+    args: { threadId: string };
     result: { elements: BoardElement[]; files: string[] };
   };
   // The board as the bot sees it, a PNG in base64, for a window that does
   // not draw it itself, such as the phone's; null while nothing is drawn.
-  "whiteboard.image": { args: { botId: string }; result: string | null };
+  "whiteboard.image": { args: { threadId: string }; result: string | null };
   // The elements a window changed, merged into the board.
   "whiteboard.save": {
-    args: { botId: string; elements: BoardElement[] };
+    args: { threadId: string; elements: BoardElement[] };
     result: null;
   };
-  "whiteboard.file": { args: { botId: string; id: string }; result: BoardFile };
+  "whiteboard.file": {
+    args: { threadId: string; id: string };
+    result: BoardFile;
+  };
   // An image's file a window added, as Excalidraw gives it.
   "whiteboard.addFile": {
     args: {
-      botId: string;
+      threadId: string;
       file: { id: string; mimeType: string; dataURL: string };
     };
     result: null;
@@ -772,11 +728,11 @@ export type Command = {
 }[CommandName];
 export type ResultOf<K extends CommandName> = Commands[K]["result"];
 
-// Something about the bots changed: one of them, only its whiteboard, or
-// which there are; or, with `sharedId` for its bot, what a feature keeps in
-// the folder they share, by the feature's name.
+// Something about the threads changed: one of them, only its whiteboard, or
+// the bot or which threads there are; or, with `sharedId` for its thread, what
+// a feature keeps in the folder they share, by the feature's name.
 export type Change = {
-  botId: string | null;
+  threadId: string | null;
   whiteboard?: true;
   feature?: string;
 };
@@ -790,9 +746,9 @@ export type AccountState = {
 
 // The models this computer's user hosts, each a server behind an
 // OpenAI-style API, in lists with ChatGPT's place ("chatgpt") — and Grok's
-// ("grok") for bots — among them: the bots' models, which bots try in order;
+// ("grok") for the bot — among them: the bot's models, which it tries in order;
 // the voice's transcription and speech models; and those that make images and
-// videos for the bots, tried in order, without ChatGPT for videos, as it makes
+// videos for the bot, tried in order, without ChatGPT for videos, as it makes
 // none. A voice chat runs on ChatGPT's voice when it comes first, else on the
 // user's models once there is one of each kind, which hearing and speaking each
 // try in order.
@@ -830,7 +786,7 @@ export type OwnModelInput = {
 };
 
 // The Multidesktop client this server's runtime carries, through which its
-// bots use its screen: its version, null in a runtime without one; and the
+// the bot uses its screen: its version, null in a runtime without one; and the
 // user's other computers they reach through Multidesktop's cloud, null until
 // m11 is signed in to it.
 export type MultidesktopState = {
@@ -841,7 +797,7 @@ export type MultidesktopState = {
   signingIn: boolean;
 };
 
-// Whether this computer's bots read the user's Messages and write texts for
+// Whether this computer's bot reads the user's Messages and writes texts for
 // them to send: it can't be had here (`none`), as on a computer that isn't a
 // Mac or isn't a server; the user hasn't allowed it (`off`); macOS has yet to
 // be told to let Multibots Messages read them (`needsDisk`, its Full Disk
@@ -853,12 +809,12 @@ export type ImessageState =
   | "needsMessages"
   | "ready";
 
-// This computer's Chrome, in which its bots use tabs of their own through
+// This computer's Chrome, in which its bot uses tabs of their own through
 // the Multibots extension: whether it was set up, and whether the extension
 // is connected.
 export type ChromeState = { setUp: boolean; connected: boolean };
 
-// An app this computer's bots reach through Composio, by Composio's slug:
+// An app this computer's bot reaches through Composio, by Composio's slug:
 // connected, never connected, or connected once and needing a new sign-in.
 export type Plugin = {
   slug: string;
@@ -884,24 +840,24 @@ export type PairingState = {
 
 export type ChannelName = "stable" | "nightly";
 
-// What the runtime tells every GUI about this computer and the user's.
-// This computer's link to the user's Multiwork, whose bots are these:
-// Multiwork wakes a bot by mail it sees, and the bot answers by mail there.
+// This computer's link to the user's Multiwork, whose bot is this one:
+// Multiwork wakes it by mail it sees, and it answers by mail there.
 // `userId` is the Multiwork account the link acts as, by its WorkOS user
 // id; `email` is its email as Multiwork last named it.
 export type MultiworkState = {
-  // The account linked, once Multiwork took this computer's bots.
+  // The account linked, once Multiwork took this computer's bot.
   linked: { url: string; email: string; userId: string } | null;
   // A link waiting for the user to allow it in their browser, then for
-  // Multiwork to take this computer's bots the first time.
+  // Multiwork to take this computer's bot the first time.
   linking: "browser" | "publishing" | null;
-  // Taking this computer's bots off Multiwork, to unlink it.
+  // Taking this computer's bot off Multiwork, to unlink it.
   unlinking: boolean;
-  // Why linking, publishing the bots or unlinking failed last, or why
+  // Why linking, publishing the bot or unlinking failed last, or why
   // Multiwork dropped the link.
   error: string | null;
 };
 
+// What the runtime tells every GUI about this computer and the user's.
 export type RuntimeState = {
   // The runtime's release, 0.0.0 for a build from source.
   version: string;
@@ -922,17 +878,12 @@ export type RuntimeState = {
   chrome: ChromeState;
   imessage: ImessageState;
   multiwork: MultiworkState;
-  // Why the runtime hasn't started, while it waits; null once it has. The
-  // Multibots app from before the runtime still holds what it sealed
-  // (`held`, in words: "your ChatGPT sign-in"), or is open and runs the bots
-  // itself (`appOpen`). Until it starts, the runtime runs no bot and writes
-  // nothing: it starts once the latest Multibots app hands everything over,
-  // or the user goes on without it (`goOnWithout`) with that app closed.
-  // Neither, for a few seconds after it starts with a Multibots app open,
-  // until it can tell that app is the latest (which connects) or the one from
-  // before (which never does). Everything else is empty meanwhile, and other
-  // commands are refused.
-  waiting: { held: string[]; appOpen: boolean } | null;
+  // Why the runtime hasn't started, while it waits; null once it has. A
+  // Multibots app from before the runtime is open and runs the threads itself
+  // (`appOpen`), or, for a few seconds after the runtime starts, one is open that
+  // may turn out to be a later one, which connects. Everything else is empty
+  // meanwhile, and other commands are refused.
+  waiting: { appOpen: boolean } | null;
   // Whether this computer tells us which features are used and what fails.
   analytics: boolean;
 };
@@ -944,7 +895,7 @@ export type Runtime = {
     command: { type: K } & Commands[K]["args"],
   ) => ResultOf<K>;
   // Makes this computer a server, or only a client once another server has
-  // every bot.
+  // every thread.
   setServer: (on: boolean) => void;
   signIn: () => void;
   signOut: () => void;
@@ -953,10 +904,10 @@ export type Runtime = {
   // Takes another computer's pairing code, or makes a new one (null).
   pair: (code: string | null) => void;
   // Turns Multibots Cloud on for the user's computers, with an invite and the
-  // Anthropic API key its bots run on, or gives it another key.
+  // Anthropic API key its threads run on, or gives it another key.
   turnOnCloud: (invite: string, key: string) => void;
   changeCloudKey: (key: string) => void;
-  // Turns it off for all of them, once one of them has every bot.
+  // Turns it off for all of them, once one of them has every thread.
   turnOffCloud: () => void;
   // The models a server serves, with the context window it says each has,
   // for the model and context window fields to suggest.
@@ -990,15 +941,15 @@ export type Runtime = {
   // Asks for the app's sign-in, which the runtime has a GUI open (`open`).
   connectPlugin: (slug: string) => void;
   disconnectPlugin: (slug: string) => void;
-  // Asks the system to let bots see and use this computer's screen.
+  // Asks the system to let the bot see and use this computer's screen.
   allowScreen: () => void;
-  // Lets bots read the user's Messages and write texts for them to send, or
+  // Lets the bot read the user's Messages and write texts for them to send, or
   // shows what macOS still needs told: opens the setting, or has it ask.
   allowImessage: () => void;
   // Sets this computer's Chrome up for the extension: the folder Chrome
   // loads it from, for the GUI to show.
   setUpChrome: () => string;
-  // Signs m11 in to Multidesktop's cloud, so bots reach the user's other
+  // Signs m11 in to Multidesktop's cloud, so the bot reaches the user's other
   // computers.
   signInMultidesktop: () => void;
   // Links this computer to the user's Multiwork, opening its sign-in in
@@ -1007,7 +958,7 @@ export type Runtime = {
   // id, and its email for messages), and the link is made, replacing the
   // one before, only as that account; Multibots' own app names none, for
   // the runtime's own Multiwork as whoever allows it. Or unlinks it, a link
-  // being made included, which takes its bots off Multiwork.
+  // being made included, which takes its bot off Multiwork.
   linkMultiwork: (to?: { url: string; userId: string; email: string }) => void;
   unlinkMultiwork: () => void;
   // The bots of Grok Bot's app on this computer, to bring over.
@@ -1017,35 +968,20 @@ export type Runtime = {
   // name. The first report of a launch means a GUI opened.
   setFlags: (flags: string[]) => void;
   // What the GUI asking can do beyond its protocol, by name, as a runtime
-  // says of itself (`Host.can`): the features it has a window for. A runtime
-  // of before features has no such method.
+  // says of itself (`Host.can`): the features it has a window for.
   windowCan: (names: string[]) => void;
   // An action the user took in a GUI alone, and whether it worked.
   track: (action: string, succeeded: boolean) => void;
   // What a GUI failed at, for analytics: never its message.
   reportError: (scope: string, msg: string, error: unknown) => void;
-  // Where a bot's file, or its folder without `path`, is on this computer
+  // Where a thread's file, or its folder without `path`, is on this computer
   // when it is a server, for a GUI to open; null on a computer that only
-  // shows the bots, which reads the file with `file.read` instead.
-  localPath: (botId: string, path: string | null) => string | null;
-  // How the GUI draws a bot's whiteboard with no window open, for
+  // shows the threads, which reads the file with `file.read` instead.
+  localPath: (threadId: string, path: string | null) => string | null;
+  // How the GUI draws a thread's whiteboard with no window open, for
   // view_whiteboard: a command that reads `{ elements, files }` as JSON on
   // its stdin and writes the PNG in base64 on its stdout.
   registerRenderer: (command: string[]) => void;
-  // The files of the data folder still sealed by the Multibots app of
-  // before the runtime, by their paths in it, which that app's identity
-  // alone opens. The runtime waits to start until each is handed over.
-  sealedFiles: () => string[];
-  // One of them, opened: the runtime seals it its own way, and replaces
-  // the app's bytes only once it has opened its own copy again. With
-  // `opened` false the app could not open it, as the app before the runtime
-  // could not either: the runtime keeps its bytes beside it, goes on without
-  // it, and answers what the user can do instead.
-  handOver: (path: string, value: unknown, opened: boolean) => string | null;
-  // Starts the runtime without what the Multibots app from before it still
-  // holds, which stays beside each file as `<file>.multibots-app`; refused
-  // while that app is open. The user sets it up again: signs in, pairs.
-  goOnWithout: () => void;
   // Installs the newest release, which the runtime then moves to at once:
   // its own channel's, or for a GUI that needs a newer protocol than this
   // runtime speaks, the GUI's channel's. Refused when no release newer than
@@ -1063,7 +999,7 @@ export type Args<M extends Method> = Parameters<Runtime[M]>;
 export type Result<M extends Method> = ReturnType<Runtime[M]>;
 
 // What the runtime tells GUIs as it happens: its state, a change to the
-// bots, and a page for the user to open in the browser, such as a sign-in.
+// threads, and a page for the user to open in the browser, such as a sign-in.
 export type RuntimeEvents = {
   state: RuntimeState;
   change: Change;

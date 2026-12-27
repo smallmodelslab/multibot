@@ -3,7 +3,7 @@ import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
 import type { Repls, ReplResult } from "../computer";
-import { bot, folder, rested, server, started, type Said } from "../rig";
+import { thread, folder, rested, server, started, type Said } from "../rig";
 import { Turns } from "../turns";
 import { takeover } from "./takeover";
 
@@ -77,11 +77,16 @@ test("a bot stops while the user has the screen, and looks again once they are d
       says: [code("look"), code("long"), code("look again"), "All done."],
     }),
   );
-  const { id: botId } = await one.bots.handle(bot("Ada"));
-  await one.bots.handle({ botId, text: "Go", type: "bot.send", uploads: [] });
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
+  await one.threads.handle({
+    threadId,
+    text: "Go",
+    type: "thread.send",
+    uploads: [],
+  });
   await beginning;
   // The window's command, to this server by its id.
-  await one.bots.handle({
+  await one.threads.handle({
     feature: "takeover",
     hostId: "one",
     input: { session: "view" },
@@ -89,17 +94,17 @@ test("a bot stops while the user has the screen, and looks again once they are d
     type: "feature",
   });
   while (
-    !(await one.bots.handle({ type: "bots.list" }))[0]!.working?.startsWith(
-      "Waiting",
-    )
+    !(
+      await one.threads.handle({ type: "threads.list" })
+    ).threads[0]!.working?.startsWith("Waiting")
   )
     await new Promise((done) => setTimeout(done, 5));
   assert.equal(asked.length, 2);
   turns.give("view");
-  await rested(one, botId, 1);
+  await rested(one, threadId, 1);
   assert.deepEqual(ran, ["look", "long", "look again"]);
   assert.match(asked[2]!, /stopped partway/);
-  await one.bots.close();
+  await one.threads.close();
   await rm(dir, { force: true, recursive: true });
 });
 
@@ -140,25 +145,30 @@ test("a bot asks for a step, and goes on once the user did it", async () => {
       ],
     }),
   );
-  const { id: botId } = await one.bots.handle(bot("Ada"));
-  await one.bots.handle({ botId, text: "Go", type: "bot.send", uploads: [] });
-  const { messages } = await rested(one, botId, 2);
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
+  await one.threads.handle({
+    threadId,
+    text: "Go",
+    type: "thread.send",
+    uploads: [],
+  });
+  const { messages } = await rested(one, threadId, 2);
   const { cards, id: messageId } = messages.find(({ cards }) => cards)!;
   assert.deepEqual(cards![0]!.data, {
     computer: "one",
     hostId: "one",
     step: "Sign in to Figma",
   });
-  await one.bots.handle({
-    botId,
+  await one.threads.handle({
+    threadId,
     cardId: cards![0]!.id,
     choice: "done",
     messageId,
     type: "card.decide",
   });
-  const after = await rested(one, botId, 3);
+  const after = await rested(one, threadId, 3);
   assert.equal(after.messages.at(-1)!.text, "Thanks, signed in.");
   assert.match(asked.at(-1)!, /The user did what you asked on one/);
-  await one.bots.close();
+  await one.threads.close();
   await rm(dir, { force: true, recursive: true });
 });

@@ -13,19 +13,18 @@ import { verifyClient } from "@wrkrsh/multibots-runtime/install";
 import { RELEASE } from "./release";
 import { Turns } from "./turns";
 
-// This server's screen, for the bots it runs and the windows that watch
+// This server's screen, for the threads it runs and the windows that watch
 // them, through the Multidesktop client the runtime's release carries
-// (scripts/runtime.ts), on a Mac, Windows and Linux. Multibots runs it
-// without a cloud (`multidesktop --local`) until the runtime ends: a desktop
-// that serves only this user's programs on a local socket. Its bridge is a
-// process of its own, and on a Mac the one macOS asks the user to allow, so
-// what macOS restarts for a permission is the bridge, never the runtime or
-// its bots. Bots use the screen through m11's computer-use REPL, the one
-// every wrkrsh product shares, and a window on another of the user's
-// computers watches it over WebRTC, its offer handed to the desktop here.
-// Once m11 is signed in to Multidesktop's cloud, bots also reach the user's
-// other computers there, their screens and their shells, naming each in
-// their tools.
+// (scripts/runtime.ts), on a Mac, Windows and Linux. Multibots runs it without
+// a cloud (`multidesktop --local`) until the runtime ends: a desktop that
+// serves only this user's programs on a local socket. Its bridge is a process
+// of its own, and on a Mac the one macOS asks the user to allow, so what macOS
+// restarts for a permission is the bridge, never the runtime or its threads.
+// Threads use the screen through m11's computer-use REPL, the one every wrkrsh
+// product shares, and a window on another of the user's computers watches it
+// over WebRTC, its offer handed to the desktop here. Once m11 is signed in to
+// Multidesktop's cloud, threads also reach the user's other computers there,
+// their screens and their shells, naming each in their tools.
 
 const windows = process.platform === "win32";
 const cloud = "https://multidesktop.cloud";
@@ -83,9 +82,9 @@ const lines = (input: NodeJS.ReadableStream) => {
     });
 };
 
-// How long after its last cell an m11 REPL closes its sessions, and with
-// them the light along a screen's edges, which tells whoever sits there that
-// a bot may be looking: a bot that thinks or does something else lets go,
+// How long after its last cell an m11 REPL closes its sessions, and with them
+// the light along a screen's edges, which tells whoever sits there that a
+// thread may be looking: a thread that thinks or does something else lets go,
 // and its next cell opens them again.
 const rest = "--rest=15";
 
@@ -291,14 +290,14 @@ export class Computer {
     };
   }
 
-  // Whether bots read the screen's text and read a long list or page
-  // whole, which Multidesktop does with macOS's Vision: on this server when
-  // it is a Mac, and on the user's other computers, which may be.
+  // Whether threads read the screen's text and read a long list or page whole,
+  // which Multidesktop does with macOS's Vision: on this server when it is a
+  // Mac, and on the user's other computers, which may be.
   reads() {
     return process.platform === "darwin" || this.others().length > 0;
   }
 
-  // The user's other computers bots reach, by name.
+  // The user's other computers threads reach, by name.
   others() {
     return this.computers?.map(({ name }) => name) ?? [];
   }
@@ -310,7 +309,7 @@ export class Computer {
     return matches[0].id;
   }
 
-  // A bot's REPLs for a run, `onWait` told while the user has the screen.
+  // A thread's REPLs for a run, `onWait` told while the user has the screen.
   repls(onWait?: (waiting: boolean) => void) {
     return new Repls(
       this.m11,
@@ -320,12 +319,12 @@ export class Computer {
     );
   }
 
-  // The same for what else a bot's run does on the screen, as in Chrome.
+  // The same for what else a thread's run does on the screen, as in Chrome.
   turn(onWait?: (waiting: boolean) => void) {
     return this.turns.forRun(onWait);
   }
 
-  // The user takes the screen in a view of it, which its bots then wait to
+  // The user takes the screen in a view of it, which its threads then wait to
   // use until that view is closed.
   take(session: string) {
     if (!this.views.has(session))
@@ -447,7 +446,7 @@ export class Computer {
     );
     if (this.version === null) return;
     this.onChange();
-    // Bots have a shell of their own.
+    // Threads have a shell of their own.
     await writeFile(
       this.config,
       `name = ${JSON.stringify(this.name)}\nshell = false\n`,
@@ -462,8 +461,8 @@ export class Computer {
     this.onChange();
   }
 
-  // Which desktop bots use, and whether it can see and use the screen,
-  // asked often until it can: macOS asks a person to allow it.
+  // Which desktop threads use, and whether it can see and use the screen, asked
+  // often until it can: macOS asks a person to allow it.
   private async poll() {
     if (this.closed) return;
     this.set(await this.check().catch(() => null));

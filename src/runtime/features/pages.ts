@@ -17,16 +17,16 @@ import {
 } from "../features";
 import { documentOf } from "./pages/document";
 
-// Pages: work a bot turns into a report, a dashboard or a tracker of its own
-// HTML, which stays in its library and which it edits in place. Its numbers
-// are kept apart from its layout, so a routine refreshes them without
-// touching the rest. The user shares one by a link anyone opens, which the
-// relay serves (relay/src/pages.ts) and each change keeps current.
+// Pages: work a thread turns into a report, a dashboard or a tracker of its own
+// HTML, which stays in its library and which it edits in place. Its numbers are
+// kept apart from its layout, so a routine refreshes them without touching the
+// rest. The user shares one by a link anyone opens, which the relay serves
+// (relay/src/pages.ts) and each change keeps current.
 
-// `pages.json`: the pages a bot has, by id. Each says when this of it was
+// `pages.json`: the pages a thread has, by id. Each says when this of it was
 // written, and its link apart, which a merge of two servers' goes by, so one
-// deleted is kept as such. In the folder the bots share, it is those of
-// deleted bots whose link is still to be taken down.
+// deleted is kept as such. In the folder the threads share, it is those of
+// deleted threads whose link is still to be taken down.
 type Page = Omit<PageInfo, "shared"> & {
   wrote: number;
   deleted?: true;
@@ -46,18 +46,20 @@ const contentFile = (id: string) => `pages/${id}.json`;
 const largestText = 1_000_000;
 const largestImages = 8 * 1024 * 1024;
 
-const pagesOf = (host: FeatureHost, botId: string) =>
-  host.bot(botId).read<Pages>("pages.json", {});
+const pagesOf = (host: FeatureHost, threadId: string) =>
+  host.thread(threadId).read<Pages>("pages.json", {});
 
 const gone = () => new Error("That page is gone.");
-const pageOf = async (host: FeatureHost, botId: string, id: string) => {
-  const pages = await pagesOf(host, botId);
+const pageOf = async (host: FeatureHost, threadId: string, id: string) => {
+  const pages = await pagesOf(host, threadId);
   const page = Object.hasOwn(pages, id) ? pages[id] : undefined;
   if (!page || page.deleted) throw gone();
   return page;
 };
-const contentOf = async (host: FeatureHost, botId: string, id: string) => {
-  const content = await host.bot(botId).read<Content>(contentFile(id), null);
+const contentOf = async (host: FeatureHost, threadId: string, id: string) => {
+  const content = await host
+    .thread(threadId)
+    .read<Content>(contentFile(id), null);
   if (!content) throw gone();
   return content;
 };
@@ -66,12 +68,12 @@ const contentOf = async (host: FeatureHost, botId: string, id: string) => {
 // what it then says.
 const change = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   id: string,
   next: (now: number) => Partial<Page>,
 ) => {
   const pages = await host
-    .bot(botId)
+    .thread(threadId)
     .update<Pages>("pages.json", {}, (pages) => {
       const page = pages[id];
       if (!page || page.deleted) throw gone();
@@ -116,11 +118,11 @@ const image = /(<img\b[^>]*?\ssrc\s*=\s*)(["'])(.*?)\2/gi;
 // writes the page, and else is left out, as one deleted since.
 const withImages = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   html: string,
   strict = false,
 ) => {
-  const root = host.bot(botId).folder;
+  const root = host.thread(threadId).folder;
   const found = new Map<string, string>();
   let total = 0;
   for (const [, , , path] of html.matchAll(image)) {
@@ -157,15 +159,15 @@ const withImages = async (
 
 const documentFor = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   id: string,
   title: string,
   shared: boolean,
 ) => {
-  const { data, html } = await contentOf(host, botId, id);
+  const { data, html } = await contentOf(host, threadId, id);
   return documentOf({
     data,
-    html: await withImages(host, botId, html),
+    html: await withImages(host, threadId, html),
     shared,
     title,
   });
@@ -229,13 +231,18 @@ const ask = async (
 
 // Puts a page at its link as it is now: one it is given when `anew`, and
 // none else for a page that has none.
-const publish = (host: FeatureHost, botId: string, id: string, anew = false) =>
+const publish = (
+  host: FeatureHost,
+  threadId: string,
+  id: string,
+  anew = false,
+) =>
   inTurn(host, "link", id, async () => {
-    const kept = host.bot(botId);
+    const kept = host.thread(threadId);
     for (;;) {
-      const { at, link, title } = await pageOf(host, botId, id);
+      const { at, link, title } = await pageOf(host, threadId, id);
       if (!link.url && !anew) return null;
-      const html = await documentFor(host, botId, id, title, true);
+      const html = await documentFor(host, threadId, id, title, true);
       const answer = await ask(host, link.secret, {
         body: JSON.stringify({ html, title }),
         method: "PUT",
@@ -254,8 +261,8 @@ const publish = (host: FeatureHost, botId: string, id: string, anew = false) =>
 // After a change, what its link shows, if it has one; what kept it from
 // showing the change is answered, for the bot to say, and the page says that
 // its link is behind.
-const keepShared = (host: FeatureHost, botId: string, id: string) =>
-  publish(host, botId, id).then(
+const keepShared = (host: FeatureHost, threadId: string, id: string) =>
+  publish(host, threadId, id).then(
     () => "",
     (error: unknown) =>
       ` Its shared link still shows it as it was before: ${error instanceof Error ? error.message : String(error)}`,
@@ -270,7 +277,7 @@ const unshare = (host: FeatureHost, kept: Kept, id: string) =>
   });
 
 // Takes down the links of deleted pages that still have one: of a deleted
-// bot's, or one shared on a server while another deleted it.
+// thread's, or one shared on a server while another deleted it.
 const takeDown = async (host: FeatureHost, kept: Kept) => {
   const pages = await kept.read<Pages>("pages.json", {});
   for (const { deleted, id, link } of Object.values(pages))
@@ -294,23 +301,23 @@ export const pages = defineFeature<PagesCommands>({
     }),
   },
   commands: {
-    data: async (id, { botId, host }) => {
-      await pageOf(host, botId!, id);
-      return (await contentOf(host, botId!, id)).data;
+    data: async (id, { threadId, host }) => {
+      await pageOf(host, threadId!, id);
+      return (await contentOf(host, threadId!, id)).data;
     },
-    delete: async (id, { botId, host }) => {
-      const kept = host.bot(botId!);
+    delete: async (id, { threadId, host }) => {
+      const kept = host.thread(threadId!);
       await unshare(host, kept, id);
-      await change(host, botId!, id, () => ({ deleted: true }));
+      await change(host, threadId!, id, () => ({ deleted: true }));
       await inTurn(host, "page", id, () => kept.write(contentFile(id), null));
       return null;
     },
-    frame: async (id, { botId, host }) => {
-      const { title } = await pageOf(host, botId!, id);
-      return documentFor(host, botId!, id, title, false);
+    frame: async (id, { threadId, host }) => {
+      const { title } = await pageOf(host, threadId!, id);
+      return documentFor(host, threadId!, id, title, false);
     },
-    list: async (_input, { botId, host }) =>
-      Object.values(await pagesOf(host, botId!))
+    list: async (_input, { threadId, host }) =>
+      Object.values(await pagesOf(host, threadId!))
         .filter(({ deleted }) => !deleted)
         .sort((a, b) => b.at - a.at)
         .map(({ at, id, layoutAt, link, title }) => ({
@@ -320,34 +327,34 @@ export const pages = defineFeature<PagesCommands>({
           shared: link.url ? { current: link.at === at, url: link.url } : null,
           title,
         })),
-    rename: async ({ page, title }, { botId, host }) => {
-      await change(host, botId!, page, (at) => ({
+    rename: async ({ page, title }, { threadId, host }) => {
+      await change(host, threadId!, page, (at) => ({
         at,
         title: titled(title),
       }));
       // Its link follows; one that can't be reached says it is behind.
-      void keepShared(host, botId!, page);
+      void keepShared(host, threadId!, page);
       return null;
     },
-    run: async ({ page, routine }, { botId, host }) => {
-      const { title } = await pageOf(host, botId!, page);
+    run: async ({ page, routine }, { threadId, host }) => {
+      const { title } = await pageOf(host, threadId!, page);
       await host.routines.run(
-        botId!,
+        threadId!,
         routine,
         `The user pressed a button on your page "${title}" (${page}), which runs one of your routines now.`,
       );
       return null;
     },
-    share: async (id, { botId, host }) =>
-      (await publish(host, botId!, id, true))!,
-    unshare: async (id, { botId, host }) => {
-      await unshare(host, host.bot(botId!), id);
+    share: async (id, { threadId, host }) =>
+      (await publish(host, threadId!, id, true))!,
+    unshare: async (id, { threadId, host }) => {
+      await unshare(host, host.thread(threadId!), id);
       return null;
     },
   },
-  // A deleted bot's links go with it.
-  onDelete: async ({ botId, host }) => {
-    const left = Object.values(await pagesOf(host, botId)).filter(
+  // A deleted thread's links go with it.
+  onDelete: async ({ threadId, host }) => {
+    const left = Object.values(await pagesOf(host, threadId)).filter(
       ({ link }) => link.url,
     );
     if (!left.length) return;
@@ -377,16 +384,16 @@ export const pages = defineFeature<PagesCommands>({
   name: "pages",
   // Until the relay can be reached, and as a server starts.
   tick: (host) => takeDown(host, host.shared).catch(() => {}),
-  prompt: async ({ botId, host }) => {
-    const pages = Object.values(await pagesOf(host, botId));
+  prompt: async ({ threadId, host }) => {
+    const pages = Object.values(await pagesOf(host, threadId));
     if (pages.some(({ deleted, link }) => deleted && link.url))
-      void takeDown(host, host.bot(botId)).catch(() => {});
+      void takeDown(host, host.thread(threadId)).catch(() => {});
     const all = pages.filter(({ deleted }) => !deleted);
     return all.length
       ? `Your pages, which the user opens from your library: ${JSON.stringify(all.map(({ id, link, title }) => ({ id, title, ...(link.url && { sharedWith: "anyone with its link" }) })))}. Change one with edit_page rather than making another, so links to it keep working.`
       : "";
   },
-  tools: ({ botId, card, host }) => {
+  tools: ({ threadId, card, host }) => {
     // A page shows its card once in a run, however many times it changes.
     const shown = new Set<string>();
     const show = async (page: string, title: string) => {
@@ -402,22 +409,24 @@ Keep every number that changes in data, not in html, and draw from it in a scrip
 <button data-routine="<a routine's id>">Refresh</button> runs that routine of yours once the user confirms. To keep a page current, set a routine that gets the numbers and calls edit_page with data alone.`,
         execute: async ({ data, html, title: wanted }) => {
           checked(html, data);
-          await withImages(host, botId, html, true);
+          await withImages(host, threadId, html, true);
           const id = randomUUID();
           const title = titled(wanted);
           const now = Date.now();
-          await host.bot(botId).write(contentFile(id), { data, html });
-          await host.bot(botId).update<Pages>("pages.json", {}, (pages) => ({
-            ...pages,
-            [id]: {
-              at: now,
-              id,
-              layoutAt: now,
-              link: { ...unshared(), wrote: now },
-              title,
-              wrote: now,
-            },
-          }));
+          await host.thread(threadId).write(contentFile(id), { data, html });
+          await host
+            .thread(threadId)
+            .update<Pages>("pages.json", {}, (pages) => ({
+              ...pages,
+              [id]: {
+                at: now,
+                id,
+                layoutAt: now,
+                link: { ...unshared(), wrote: now },
+                title,
+                wrote: now,
+              },
+            }));
           await show(id, title);
           return `Made the page ${id}. The user sees its card.`;
         },
@@ -431,10 +440,10 @@ Keep every number that changes in data, not in html, and draw from it in a scrip
         description:
           "Change one of your pages in place: its numbers with data (each name given replaces that value whole; the layout stays as it is), its layout with edits (each find, text of its html that occurs once, replaced), or its title. Read it with read_page before editing html you can't see. When the user comments on parts of it, change only those parts.",
         execute: async ({ data, edits = [], page: id, title }) => {
-          await pageOf(host, botId, id);
+          await pageOf(host, threadId, id);
           // A step's calls run at once, so two may change the one page.
           await inTurn(host, "page", id, async () => {
-            const before = await contentOf(host, botId, id);
+            const before = await contentOf(host, threadId, id);
             let { html } = before;
             for (const { find, replace } of edits) {
               const found = html.split(find).length - 1;
@@ -446,16 +455,16 @@ Keep every number that changes in data, not in html, and draw from it in a scrip
             }
             const next = { data: { ...before.data, ...data }, html };
             checked(next.html, next.data);
-            if (edits.length) await withImages(host, botId, html, true);
+            if (edits.length) await withImages(host, threadId, html, true);
             if (edits.length || data)
-              await host.bot(botId).write(contentFile(id), next);
+              await host.thread(threadId).write(contentFile(id), next);
           });
-          const page = await change(host, botId, id, (at) => ({
+          const page = await change(host, threadId, id, (at) => ({
             at,
             ...(title && { title: titled(title) }),
             ...(edits.length && { layoutAt: at }),
           }));
-          const behind = await keepShared(host, botId, id);
+          const behind = await keepShared(host, threadId, id);
           if (edits.length || title) await show(id, page.title);
           return `Changed the page.${behind}`;
         },
@@ -471,8 +480,8 @@ Keep every number that changes in data, not in html, and draw from it in a scrip
       read_page: tool({
         description: "Read one of your pages: its title, html and data.",
         execute: async ({ page: id }) => {
-          const { title } = await pageOf(host, botId, id);
-          return { title, ...(await contentOf(host, botId, id)) };
+          const { title } = await pageOf(host, threadId, id);
+          return { title, ...(await contentOf(host, threadId, id)) };
         },
         inputSchema: z.object({ page: z.string().describe("The page's id") }),
       }),

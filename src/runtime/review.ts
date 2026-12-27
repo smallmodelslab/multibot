@@ -2,10 +2,10 @@ import type { JSONValue, ModelMessage, ToolResultPart, ToolSet } from "ai";
 
 import type { Action, Reviewed } from "./features";
 
-// What stands between a bot's run and what its tools do: each call is
-// reviewed as a feature's `review` says (./features.ts), and one that asks
-// the user first ends the run there, kept with the bot (`Paused`) until the
-// user answers, then goes on from where it was.
+// What stands between a thread's run and what its tools do: each call is
+// reviewed as a feature's `review` says (./features.ts), and one that asks the
+// user first ends the run there, kept with the bot (`Paused`) until the user
+// answers, then goes on from where it was.
 
 // A run that waits for the user: its last step, which the bot's context has
 // yet to get, so others read and run meanwhile, with its calls that wait,

@@ -30,13 +30,12 @@ import {
   versionsFolder,
 } from "@wrkrsh/multibots-runtime/install";
 
-// The runtime's own updates, as docs/self-update.md in the monorepo
-// describes. Each release unpacks into versions/<version>/, and the
-// `multibots` command on the PATH, which the login service runs, leads to
-// the current one. The running runtime installs its channel's newer
-// release and moves to it once no bot is running. A release other than the
-// last one to come up here is on probation: if it does not come up, `run`
-// goes back to that one.
+// The runtime's own updates, as docs/self-update.md in the monorepo describes.
+// Each release unpacks into versions/<version>/, and the `multibots` command on
+// the PATH, which the login service runs, leads to the current one. The running
+// runtime installs its channel's newer release and moves to it once no thread
+// is running. A release other than the last one to come up here is on
+// probation: if it does not come up, `run` goes back to that one.
 
 declare const MULTIBOTS_RUNTIME_VERSION: string | undefined;
 declare const MULTIBOTS_RUNTIME_RELEASE: boolean | undefined;

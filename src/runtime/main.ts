@@ -154,7 +154,7 @@ const main = async () => {
       }
       const state = await connection.call("state").catch(() => null);
       console.log(
-        `Multibots' runtime ${connection.runtime.version} is running for ${dataFolder()}${state ? `, ${state.hosts[0]?.server ? "a server" : "showing the bots"}` : ""}.`,
+        `Multibots' runtime ${connection.runtime.version} is running for ${dataFolder()}${state ? `, ${state.hosts[0]?.server ? "a server" : "showing another's threads"}` : ""}.`,
       );
       connection.close();
       return;

@@ -22,14 +22,14 @@ import {
 import { harmless } from "./approvals/harmless";
 import { ownWords, review, target } from "./approvals/reviewer";
 
-// Before a bot does something, whether it goes ahead or the user is asked
+// Before a thread does something, whether it goes ahead or the user is asked
 // with a card: by what they chose for the computer, whether it is plainly
 // harmless (./approvals/harmless.ts), and else a review by the run's model
 // (./approvals/reviewer.ts), which goes by the user's rules.
 
-// The settings as kept for all the bots, each part with when it was written,
-// so two servers' copies come together part by part, the newest of each. A
-// rule removed stays as that.
+// The settings as kept for all the threads, each part with when it was written,
+// so two servers' copies come together part by part, the newest of each. A rule
+// removed stays as that.
 type Stamped<T> = T & { at: number };
 type Permissions = Record<string, Stamped<{ name: string; may: May }>>;
 type Stored = {
@@ -241,9 +241,9 @@ const asksSince = (messages: Message[]) => {
 
 // Takes what the user allowed for the one time it is done; false when it was
 // already.
-const spend = async ({ botId, host }: Run, cardId: string) => {
+const spend = async ({ threadId, host }: Run, cardId: string) => {
   let first = false;
-  await host.cards.change<Approval>(botId, cardId, ({ data }) => {
+  await host.cards.change<Approval>(threadId, cardId, ({ data }) => {
     first = !data.used;
     return { data: { ...data, used: true } };
   });
@@ -281,7 +281,7 @@ const reviewed = async (action: Action, run: Run): Promise<Verdict> => {
     };
   if (may === "never")
     return {
-      refuse: `The user lets no bot run commands on ${at.name}. Don't get around it another way; tell them if it is needed.`,
+      refuse: `The user lets you run no commands on ${at.name}. Don't get around it another way; tell them if it is needed.`,
     };
   if (may === "always") {
     if (!settings.review) return;
@@ -403,7 +403,7 @@ const unattended = async (host: FeatureHost) => {
   const may = mayOn(viewed(await read(host)).computers, host);
   return may === "always"
     ? undefined
-    : `The user ${may === "never" ? "lets no bot run commands" : "is asked before each command"} on ${host.name}, so a routine can't check with one there.`;
+    : `The user ${may === "never" ? "lets you run no commands" : "is asked before each command"} on ${host.name}, so a routine can't check with one there.`;
 };
 
 const outcomes: { [choice: string]: string } = {
@@ -455,7 +455,7 @@ const approval = defineCard<Approval>({
         ? "The user allowed this, and it is yours to do now: it wasn't done yet, as the screen may have changed while they were asked, and what your earlier code kept is gone. Look again first, then do just this."
         : true
       : choice === "never"
-        ? `The user denied this, and lets no bot run commands on ${data.computer?.name} from now on.`
+        ? `The user denied this, and lets you run no commands on ${data.computer?.name} from now on.`
         : choice === "deny"
           ? "The user denied this. Don't do it, in this way or another, or ask about it again, until they send another message."
           : "The user didn't answer in time, or went on with something else, so this wasn't done. Don't do it unless they ask again.",
@@ -469,10 +469,10 @@ export const approvals = defineFeature<ApprovalCommands>({
   cards: { approval },
   checkScreen,
   commands: {
-    allowNext: async ({ cardId }, { botId, host }) => {
+    allowNext: async ({ cardId }, { threadId, host }) => {
       let allow: string | undefined;
       await host.cards.change<Approval>(
-        botId!,
+        threadId!,
         cardId,
         ({ choice, data, kind }) => {
           if (kind !== "approval" || choice !== "expired" || !data.allow)

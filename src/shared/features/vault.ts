@@ -1,8 +1,8 @@
 import type { BrowserFilling } from "../browser";
 
 // The vault: the logins, contact info and secrets the user saves for their
-// bots, what windows ask of it, and what its cards hold. No command answers a
-// password or a secret, and no card holds what the user typed into it.
+// threads, what windows ask of it, and what its cards hold. No command answers
+// a password or a secret, and no card holds what the user typed into it.
 
 // Contact info, by what a form asks for. A contact's full name is its first
 // and last names together.
@@ -41,7 +41,7 @@ export type Login = {
   // Its origin, such as https://github.com.
   website: string;
   username: string;
-  // When bots should use it, in the user's words.
+  // When threads should use it, in the user's words.
   hint: string;
 };
 export type Contact = {
@@ -52,7 +52,7 @@ export type Contact = {
 } & { [field in ContactField]: string };
 export type Secret = {
   id: string;
-  // The environment variable bots' commands have it in.
+  // The environment variable threads' commands have it in.
   name: string;
   description: string;
 };
@@ -83,7 +83,7 @@ export type VaultCommands = {
   // Fills a page or an app on the server asked: what a card's answer comes
   // to on the server whose Chrome or screen has the fields.
   fillHere: {
-    input: { botId: string; place: FormPlace; values: FormValue[] };
+    input: { threadId: string; place: FormPlace; values: FormValue[] };
     result: string;
   };
 };
@@ -172,9 +172,9 @@ export const originOf = (website: string) => {
 export const siteName = (origin: string) =>
   origin.replace(/^https:\/\//, "").replace(/^www\./, "");
 
-// Whether a page's origin is a login's website: the same site, or one under
-// it. Nothing else, however alike, as a bot can be led to a page that only
-// looks like the site.
+// Whether a page's origin is a login's website: the same site, or one under it.
+// Nothing else, however alike, as a thread can be led to a page that only looks
+// like the site.
 export const isAt = (origin: string, website: string) => {
   const page = new URL(origin);
   const saved = new URL(website);
@@ -189,7 +189,7 @@ export const isAt = (origin: string, website: string) => {
 export const fullName = (contact: Pick<Contact, "first_name" | "last_name">) =>
   [contact.first_name, contact.last_name].filter(Boolean).join(" ");
 
-// What bots know a contact by: its name, never what else it says, as an
+// What threads know a contact by: its name, never what else it says, as an
 // email or an address.
 export const contactName = (contact: Contact) =>
   contact.nickname || fullName(contact) || "Contact info";

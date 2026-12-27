@@ -1,10 +1,6 @@
-import {
-  can,
-  screenApprovals,
-  type RuntimeState,
-} from "@wrkrsh/multibots-runtime";
+import type { RuntimeState } from "@wrkrsh/multibots-runtime";
 
-// What a bot asks the user leave for, and the user's settings of when it
+// What a thread asks the user leave for, and the user's settings of when it
 // does, as the runtime keeps them (src/runtime/features/approvals.ts) and
 // windows show them.
 
@@ -12,11 +8,11 @@ import {
 // security settings, or shares the user's data outside the chat.
 export type Warning = "undo" | "security" | "shares";
 
-// A card that asks leave for one action (a `Card` of the kind "approval").
-// Its choices are "once"; "always", which also saves `allow` as a rule, or
-// for `computer` lets bots always run commands there; "deny"; and "never",
-// for `computer` alone, which stops all commands there. Closed unanswered, it
-// is "expired".
+// A card that asks leave for one action (a `Card` of the kind "approval"). Its
+// choices are "once"; "always", which also saves `allow` as a rule, or for
+// `computer` lets threads always run commands there; "deny"; and "never", for
+// `computer` alone, which stops all commands there. Closed unanswered, it is
+// "expired".
 export type Approval = {
   // The action in a few words, such as "Email the receipt to Finance".
   action: string;
@@ -47,18 +43,18 @@ export type Approval = {
   key: string;
 };
 
-// A rule of the user's, in their words: what bots ask before doing, or do
+// A rule of the user's, in their words: what threads ask before doing, or do
 // without asking.
 export type Rule = { id: string; ask: boolean; text: string };
 export const ruleLimits = { chars: 1000, each: 20 };
 
-// Whether bots may run commands on a computer: each asks, each runs unless
+// Whether threads may run commands on a computer: each asks, each runs unless
 // the review stops it, or none runs.
 export type May = "ask" | "always" | "never";
 
 export type Choices = Record<string, { name: string; may: May }>;
 export type ApprovalSettings = {
-  // Auto-review: whether what bots do is checked, against the rules too.
+  // Auto-review: whether what threads do is checked, against the rules too.
   review: boolean;
   // Oldest first.
   rules: Rule[];
@@ -69,15 +65,6 @@ export type ApprovalSettings = {
 export const defaultMay: May = "always";
 
 export const desktopId = (id: string) => `desktop:${id}`;
-
-// Older servers can run a bot without checking screen permissions.
-export const screenHold = ({ hosts }: RuntimeState) => {
-  const old = hosts.find(
-    (host) =>
-      host.server && host.online && !host.cloud && !can(host, screenApprovals),
-  );
-  return old ? `Update Multibots on ${old.name} first.` : null;
-};
 
 export const computersOf = (
   { hosts, multidesktop }: RuntimeState,
@@ -116,7 +103,7 @@ export const chosenFor = <T extends { name: string }>(
           key.startsWith("desktop:") !== id.startsWith("desktop:"))),
   );
 
-// Whether bots may run commands on it: the strictest of those.
+// Whether threads may run commands on it: the strictest of those.
 export const mayOn = (
   computers: Choices,
   computer: { id: string; name: string },
@@ -157,6 +144,6 @@ export type ApprovalCommands = {
     input: { id: string; name: string; may: May };
     result: null;
   };
-  // About a bot: saves the rule of a card that expired, for next time.
+  // About a thread: saves the rule of a card that expired, for next time.
   allowNext: { input: { cardId: string }; result: null };
 };

@@ -8,7 +8,7 @@ import { inOrder } from "./fallback";
 import type { OwnModels, OwnVoice, SpeechModel } from "./ownModels";
 import { speechChars, synthesize, transcribe } from "./ownServer";
 
-// A voice chat with a bot: on ChatGPT, or on the user's own models.
+// A voice chat with a thread: on ChatGPT, or on the user's own models.
 //
 // On ChatGPT, it is placed as Codex (0.166) places its voice mode on a
 // ChatGPT account. The window's WebRTC offer makes a call at Codex's
@@ -213,7 +213,7 @@ export const startVoiceCall = async (
 const listenMs = 20_000;
 const goneMs = 60_000;
 
-// What a bot writes, as it is read aloud: no Markdown marks, and a link as
+// What a thread writes, as it is read aloud: no Markdown marks, and a link as
 // its words.
 const speakable = (text: string) =>
   text
@@ -283,7 +283,7 @@ export type ServerVoice = {
   speaks: () => boolean;
   // What the user said, as WAV, in words.
   transcribe: (wav: Buffer) => Promise<string>;
-  // At most `speechChars` of a bot's words, read out in its voice.
+  // At most `speechChars` of a thread's words, read out in its voice.
   say: (
     text: string,
     settings: VoiceSettings,

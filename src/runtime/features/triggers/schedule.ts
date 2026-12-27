@@ -6,7 +6,7 @@ import {
   type Trigger,
 } from "@wrkrsh/multibots-runtime";
 
-// The times a bot gives a routine, and as the routine keeps them.
+// The times a thread gives a routine, and as the routine keeps them.
 
 const days = z
   .array(
