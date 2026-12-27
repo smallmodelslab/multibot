@@ -127,11 +127,19 @@ export const mergeIdentities = (a: Identity, b: Identity): Identity => {
   )
     ? [a, b]
     : [b, a];
+  // An independently edited bot becomes a thread with its own name and
+  // instructions. Only edits to the same main thread change the kept bot.
   const { at, instructions, main, name } = other;
+  const edits = {
+    ...(other.edits?.name && { name: other.edits.name }),
+    ...(other.edits?.instructions && {
+      instructions: other.edits.instructions,
+    }),
+  };
   const former = { ...kept.former };
   for (const [id, entry] of Object.entries<Former>({
     ...other.former,
-    ...(apart && { [main]: { at, instructions, name } }),
+    ...(apart && { [main]: { at, instructions, name, edits } }),
   })) {
     if (id === kept.main) continue;
     const before = former[id];
@@ -144,7 +152,7 @@ export const mergeIdentities = (a: Identity, b: Identity): Identity => {
   }
   return {
     ...kept,
-    edits: mergedEdits(a.edits, b.edits),
+    edits: apart ? kept.edits : mergedEdits(a.edits, b.edits),
     former,
     picked: apart ? kept.picked : Math.max(a.picked, b.picked),
   };

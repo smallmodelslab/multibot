@@ -7,13 +7,13 @@ import { memory } from "./features/memory";
 import { folder, rested, server, started, type Server } from "./rig";
 
 // Two computers upgrading apart, with an old copy of each bot.
-const upgrading = async () => {
+const upgrading = async (names = ["Ada", "Bob"]) => {
   const dirs = [await folder(), await folder()];
   const all = new Map<string, Server>();
   let online = false;
   for (const [i, hostId] of ["one", "two"].entries()) {
     const dir = dirs[i]!;
-    for (const [at, id] of ["Ada", "Bob"].entries()) {
+    for (const [at, id] of names.entries()) {
       const createdAt = at + 1;
       const pinnedAt = i ? Date.now() + 60_000 : null;
       const bot = {
@@ -59,6 +59,41 @@ const upgrading = async () => {
   };
   return { close, meet, one, two };
 };
+
+test("pairing two fresh installs keeps each profile with its thread", async () => {
+  const { close, meet, one, two } = await upgrading([]);
+  try {
+    for (const [server, name] of [
+      [one, "Ava"],
+      [two, "Bob"],
+    ] as const) {
+      await started(server);
+      await server.threads.welcome();
+      await server.threads.handle({
+        type: "bot.update",
+        name,
+        instructions: `Help ${name}.`,
+      });
+    }
+    const names = new Map(
+      [one, two].map(({ threads }) => [threads.bot().main, threads.bot().name]),
+    );
+    await meet();
+    for (const at of [one, two]) {
+      const { bot, threads } = await at.threads.handle({
+        type: "threads.list",
+      });
+      assert.equal(threads.length, 2);
+      assert.equal(bot.name, names.get(bot.main));
+      assert.equal(bot.instructions, `Help ${bot.name}.`);
+      const other = threads.find(({ id }) => id !== bot.main)!;
+      assert.equal(other.title, names.get(other.id));
+      assert.equal(other.instructions, `Help ${other.title}.`);
+    }
+  } finally {
+    await close();
+  }
+});
 
 test("late deletions leave one shared main thread and one Multiwork roster", async () => {
   const { close, meet, one, two } = await upgrading();
