@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
 import type { OwnModel } from "./ownModels";
-import { bot, folder, rested, server, started, type Said } from "./rig";
+import { thread, folder, rested, server, started, type Said } from "./rig";
 
 // Images and videos (./features/media.ts) as a run makes them, with the
 // servers that make them played here.
@@ -70,7 +70,7 @@ const played = (answer: (asked: Asked) => Response) => {
   return all;
 };
 
-// A bot told to make `says`, with an image the user attached at `attached`.
+// A thread told to make `says`, with an image the user attached at `attached`.
 const run = async (
   says: Said[],
   makers: Partial<Record<"images" | "videos", OwnModel[]>> = {},
@@ -78,11 +78,11 @@ const run = async (
   const dir = await folder();
   const asked: string[] = [];
   const one = await started(server({ asked, dir, makers, says }));
-  const { id } = await one.bots.handle({ ...bot("Ada") });
-  await one.bots.handle({
-    botId: id,
+  const { id } = await one.threads.handle({ ...thread("Ada") });
+  await one.threads.handle({
+    threadId: id,
     text: "Please.",
-    type: "bot.send",
+    type: "thread.send",
     uploads: [
       {
         data: png(800, 600).toString("base64"),
@@ -268,7 +268,7 @@ test("an open server's video takes a first frame, and one stopped is let go", as
     { videos: [model("videos", "http://spark:8000/v1", "wan")] },
   );
   while (all.length < 2) await new Promise((wait) => setTimeout(wait, 50));
-  await one.bots.handle({ botId: id, type: "bot.stop" });
+  await one.threads.handle({ threadId: id, type: "thread.stop" });
   while (all.at(-1)!.method !== "DELETE")
     await new Promise((wait) => setTimeout(wait, 50));
   assert.equal(all.at(-1)!.url, "http://spark:8000/v1/videos/job");

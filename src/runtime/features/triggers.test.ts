@@ -1,19 +1,21 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { ToolSet } from "ai";
 import { z } from "zod";
 
 import {
   routineLimits,
-  type BotDetail,
+  type Routine,
   type RoutineRun,
+  type ThreadDetail,
 } from "@wrkrsh/multibots-runtime";
 import { defineFeature, defineTrigger, type FeatureHost } from "../features";
 import {
-  bot,
+  thread,
   folder,
   idle,
   noPlugins,
@@ -46,14 +48,14 @@ after(() => {
   Date.now = real;
 });
 
-// What a bot's details show once `when` holds of them.
+// What a thread's details show once `when` holds of them.
 const seen = async (
-  { bots }: Server,
-  botId: string,
-  when: (detail: BotDetail) => boolean,
+  { threads }: Server,
+  threadId: string,
+  when: (detail: ThreadDetail) => boolean,
 ) => {
   for (let tries = 0; ; tries += 1) {
-    const detail = (await bots.handle({ botId, type: "bot.get" }))!;
+    const detail = (await threads.handle({ threadId, type: "thread.get" }))!;
     if (when(detail)) return detail;
     if (tries > 500)
       throw new Error(
@@ -64,9 +66,14 @@ const seen = async (
 };
 
 const set = (input: unknown): Said => ({ input, tool: "set_routine" });
-const say = ({ bots }: Server, botId: string) =>
-  bots.handle({ botId, text: "Set it", type: "bot.send", uploads: [] });
-const runsOf = ({ routines, runs = {} }: BotDetail) =>
+const say = ({ threads }: Server, threadId: string) =>
+  threads.handle({
+    threadId,
+    text: "Set it",
+    type: "thread.send",
+    uploads: [],
+  });
+const runsOf = ({ routines, runs = {} }: ThreadDetail) =>
   runs[routines[0]!.id] ?? [];
 const came = (runs: RoutineRun[]) =>
   runs.map(({ by, endedAt, error }) => [
@@ -115,17 +122,17 @@ test(
     const one = await started(
       server({ asked, dir, features: [triggers], says }),
     );
-    const { bots } = one;
+    const { threads } = one;
     // Every look there is in a quarter of an hour.
     const look = async () => {
       ahead += 15 * minute;
-      bots.tick();
+      threads.tick();
       await idle(one);
     };
     try {
-      const { id: botId } = await bots.handle(bot("Ada"));
-      await say(one, botId);
-      const [routine] = (await rested(one, botId, 1)).routines;
+      const { id: threadId } = await threads.handle(thread("Ada"));
+      await say(one, threadId);
+      const [routine] = (await rested(one, threadId, 1)).routines;
       assert.ok(
         asked.some((each) => each.includes("it found 1, which count as seen")),
       );
@@ -140,24 +147,24 @@ test(
 
       await look();
       await look();
-      let detail = await seen(one, botId, () => true);
+      let detail = await seen(one, threadId, () => true);
       assert.deepEqual(came(runsOf(detail)), []);
 
       price = "18";
       await look();
-      detail = await seen(one, botId, ({ bot }) => !bot.working);
+      detail = await seen(one, threadId, ({ thread }) => !thread.working);
       assert.deepEqual(came(runsOf(detail)), [["event", "Succeeded"]]);
       const read = asked.at(-1)!;
       assert.ok(read.includes("Tell me the new price."));
       assert.ok(read.includes("$18 & up"));
       assert.ok(read.includes("$20 & up"));
       await look();
-      assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
+      assert.equal(runsOf(await seen(one, threadId, () => true)).length, 1);
 
       // What changed while it was paused is seen once it goes on.
       const enable = (enabled: boolean) =>
-        bots.handle({
-          botId,
+        threads.handle({
+          threadId,
           enabled,
           routineId: routine!.id,
           type: "routine.enable",
@@ -169,18 +176,18 @@ test(
       await enable(true);
       await look();
       await look();
-      assert.equal(runsOf(await seen(one, botId, () => true)).length, 1);
+      assert.equal(runsOf(await seen(one, threadId, () => true)).length, 1);
       // The same change as the one before is another.
       price = "18";
       await look();
-      detail = await seen(one, botId, ({ bot }) => !bot.working);
+      detail = await seen(one, threadId, ({ thread }) => !thread.working);
       assert.equal(runsOf(detail).length, 2);
       await look();
 
       // One that can't be checked says so once.
       up = false;
       for (let tries = 0; tries < 5; tries += 1) await look();
-      detail = await seen(one, botId, () => true);
+      detail = await seen(one, threadId, () => true);
       assert.deepEqual(came(runsOf(detail)), [
         [
           "event",
@@ -193,23 +200,23 @@ test(
 
       // The user runs it now, and deletes it.
       const ask = (name: "test" | "delete") =>
-        bots.handle({
-          botId,
+        threads.handle({
+          threadId,
           feature: "triggers",
           input: { routineId: routine!.id },
           name,
           type: "feature",
         });
       await ask("test");
-      detail = await seen(one, botId, (now) =>
+      detail = await seen(one, threadId, (now) =>
         Boolean(runsOf(now)[0]?.endedAt),
       );
       assert.equal(runsOf(detail)[0]!.by, "test");
       assert.ok(asked.at(-1)!.includes("The user tests your routine"));
       await ask("delete");
-      assert.deepEqual((await seen(one, botId, () => true)).routines, []);
+      assert.deepEqual((await seen(one, threadId, () => true)).routines, []);
     } finally {
-      await bots.close();
+      await threads.close();
       page.close();
       await rm(dir, { force: true, recursive: true });
     }
@@ -278,21 +285,21 @@ test("a routine watches what a command prints and what a tool answers", async ()
       },
     }),
   );
-  const { bots } = one;
+  const { threads } = one;
   const look = async () => {
     ahead += 10 * minute;
-    bots.tick();
+    threads.tick();
     await idle(one);
   };
   try {
-    const { id: botId } = await bots.handle(bot("Ada"));
-    await say(one, botId);
-    await rested(one, botId, 1);
+    const { id: threadId } = await threads.handle(thread("Ada"));
+    await say(one, threadId);
+    await rested(one, threadId, 1);
     // Neither a field that doesn't count nor a change that isn't asked for.
     rows = rows.map((row) => ({ ...row, at: 2 })).reverse();
     issues = [{ key: "A-1", title: "One, renamed" }];
     await look();
-    assert.deepEqual(runsOf(await seen(one, botId, () => true)), []);
+    assert.deepEqual(runsOf(await seen(one, threadId, () => true)), []);
 
     rows = [{ at: 3, id: 1, status: "won" }];
     await look();
@@ -301,14 +308,14 @@ test("a routine watches what a command prints and what a tool answers", async ()
     issues = [{ key: "A-2", title: "Two" }];
     rows = [];
     await look();
-    const detail = await seen(one, botId, ({ bot }) => !bot.working);
+    const detail = await seen(one, threadId, ({ thread }) => !thread.working);
     assert.deepEqual(came(runsOf(detail)), [
       ["event", "Succeeded"],
       ["event", "Succeeded"],
     ]);
     assert.ok(asked.at(-1)!.includes("A-2"));
   } finally {
-    await bots.close();
+    await threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -366,24 +373,24 @@ test("a routine's watch runs only a tool that reads, with what it takes", async 
       },
     }),
   );
-  const { bots } = one;
+  const { threads } = one;
   try {
-    const { id: botId } = await bots.handle(bot("Ada"));
+    const { id: threadId } = await threads.handle(thread("Ada"));
     for (const turn of [1, 2, 3]) {
-      await say(one, botId);
-      await rested(one, botId, turn);
+      await say(one, threadId);
+      await rested(one, threadId, turn);
     }
     ahead += 10 * minute;
-    bots.tick();
+    threads.tick();
     await idle(one);
     assert.deepEqual(done, []);
-    assert.equal((await seen(one, botId, () => true)).routines.length, 0);
+    assert.equal((await seen(one, threadId, () => true)).routines.length, 0);
     const told = asked.join("\n");
     assert.match(told, /no tool delete_rows that only reads/);
     assert.match(told, /no tool send_mail that only reads/);
     assert.match(told, /find_rows doesn't take that/);
   } finally {
-    await bots.close();
+    await threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -413,21 +420,24 @@ test(
     const one = await started(
       server({ asked, dir, features: [triggers], says }),
     );
-    const { bots } = one;
+    const { threads } = one;
     let id = 0;
     try {
-      const { id: botId } = await bots.handle(bot("Ada"));
-      await say(one, botId);
-      const { routines, webhooks } = await rested(one, botId, 1);
+      const { id: threadId } = await threads.handle(thread("Ada"));
+      await say(one, threadId);
+      const { routines, webhooks } = await rested(one, threadId, 1);
       const routineId = routines[0]!.id;
       assert.ok(webhooks[routineId]);
       const { webhooks: kept } = (
-        bots as unknown as {
-          bots: Map<string, { webhooks: Record<string, { listen: string }> }>;
+        threads as unknown as {
+          threads: Map<
+            string,
+            { webhooks: Record<string, { listen: string }> }
+          >;
         }
-      ).bots.get(botId)!;
+      ).threads.get(threadId)!;
       const call = (team: string, text: string, event = "created") =>
-        bots.webhookCalled(
+        threads.webhookCalled(
           routineId,
           kept[routineId]!.listen,
           JSON.stringify({ text, ticket: { team } }),
@@ -446,10 +456,10 @@ test(
       await call("support", "Thanks!");
       await idle(one);
       assert.equal(asked.length, asks + 1);
-      assert.deepEqual(runsOf(await seen(one, botId, () => true)), []);
+      assert.deepEqual(runsOf(await seen(one, threadId, () => true)), []);
       says.push("1", "Sorry to hear it.");
       await call("support", "It broke!");
-      const { messages } = await rested(one, botId, 2);
+      const { messages } = await rested(one, threadId, 2);
       assert.equal(messages.at(-1)!.text, "Sorry to hear it.");
       assert.ok(asked.at(-1)!.includes("x-event"));
       assert.ok(!asked.some((each) => each.includes("v1,secret")));
@@ -463,14 +473,14 @@ test(
           triggers: [{ kind: "webhook" }],
         }),
       );
-      await say(one, botId);
-      await rested(one, botId, 3);
+      await say(one, threadId);
+      await rested(one, threadId, 3);
       await Promise.all(
         Array.from({ length: routineLimits.hourly.one + 5 }, () =>
           call("sales", "Hi"),
         ),
       );
-      const full = await seen(one, botId, ({ bot }) => !bot.working);
+      const full = await seen(one, threadId, ({ thread }) => !thread.working);
       const runs = came(runsOf(full));
       assert.equal(runs.length, routineLimits.runs);
       assert.deepEqual(runs.slice(0, 2), [
@@ -479,12 +489,12 @@ test(
       ]);
       ahead += 61 * minute;
       await call("sales", "Hi");
-      const later = await seen(one, botId, (now) =>
+      const later = await seen(one, threadId, (now) =>
         Boolean(runsOf(now)[0]?.endedAt),
       );
       assert.equal(came(runsOf(later))[0]![1], "Succeeded");
     } finally {
-      await bots.close();
+      await threads.close();
       await rm(dir, { force: true, recursive: true });
     }
   },
@@ -540,9 +550,9 @@ test("a feature's event starts a routine once, whichever server says it", async 
   try {
     await started(one);
     await started(two);
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await say(one, botId);
-    const { routines } = await rested(one, botId, 1);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await say(one, threadId);
+    const { routines } = await rested(one, threadId, 1);
     assert.deepEqual(routines[0]!.triggers?.[0], {
       kind: "event",
       on: "mail",
@@ -567,7 +577,7 @@ test("a feature's event starts a routine once, whichever server says it", async 
       fire("two", "m2", "Lunch"),
     ]);
     for (const at of [one, two]) {
-      const detail = await seen(at, botId, (now) =>
+      const detail = await seen(at, threadId, (now) =>
         Boolean(runsOf(now)[0]?.endedAt),
       );
       assert.deepEqual(came(runsOf(detail)), [["event", "Succeeded"]]);
@@ -575,8 +585,121 @@ test("a feature's event starts a routine once, whichever server says it", async 
     const read = asked.filter((each) => each.includes("File it.")).at(-1)!;
     assert.ok(read.includes("Your Invoice") && !read.includes("Lunch"));
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("a server of an earlier release goes on with the routines from before it", async () => {
+  const dir = await folder();
+  let earlier = false;
+  const morning = (title: string) =>
+    set({
+      instructions: "Say good morning.",
+      title,
+      triggers: [{ days: weekdays, kind: "weekly", time: "08:00" }],
+    });
+  const says: Said[] = [morning("Before"), "Done.", morning("Since")];
+  const make = () =>
+    started(
+      server({ dir, earlier: () => earlier, features: [triggers], says }),
+    );
+  let one = await make();
+  const due = async (threadId: string) => {
+    const { routines } = await rested(one, threadId, 1);
+    ahead += routines[0]!.nextRunAt! - Date.now();
+    one.threads.tick();
+    const { runs = {} } = await seen(
+      one,
+      threadId,
+      (now) =>
+        now.routines.every(({ nextRunAt }) => nextRunAt! > Date.now()) &&
+        Object.values(now.runs ?? {}).every(([run]) => run?.endedAt),
+    );
+    return routines.map(({ id, title }) => [title, runs[id]?.length ?? 0]);
+  };
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await say(one, threadId);
+    await rested(one, threadId, 1);
+    await one.threads.close();
+    // As that release kept it.
+    const kept = join(dir, threadId, "routines.json");
+    const [before] = JSON.parse(await readFile(kept, "utf8")) as Routine[];
+    delete before!.madeAt;
+    await writeFile(kept, JSON.stringify([before]));
+    one = await make();
+    await say(one, threadId);
+    await rested(one, threadId, 2);
+
+    earlier = true;
+    assert.deepEqual(await due(threadId), [
+      ["Before", 0],
+      ["Since", 1],
+    ]);
+    // Saving Since's next time must not advance Before's on disk.
+    const [still] = JSON.parse(await readFile(kept, "utf8")) as Routine[];
+    assert.deepEqual(still, before);
+    // It went, having run what was due then.
+    earlier = false;
+    one.threads.tick();
+    assert.deepEqual(await due(threadId), [
+      ["Before", 1],
+      ["Since", 2],
+    ]);
+  } finally {
+    await one.threads.close();
+    await rm(dir, { force: true, recursive: true });
+  }
+});
+
+test("an older server without a model leaves a one-off for after the upgrade", async () => {
+  const dir = await folder();
+  let earlier = true;
+  const make = () =>
+    started(
+      server({
+        dir,
+        earlier: (withModel) => earlier && !withModel,
+        features: [],
+      }),
+    );
+  let one = await make();
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Trips"));
+    await one.threads.close();
+    const at = Date.now();
+    const before = {
+      enabled: true,
+      id: "before",
+      instructions: "Say hello.",
+      nextRunAt: at,
+      schedule: { kind: "once", at },
+      title: "Before",
+    };
+    const kept = join(dir, threadId, "routines.json");
+    await writeFile(
+      kept,
+      JSON.stringify([before, { ...before, id: "since", madeAt: at - minute }]),
+    );
+    one = await make();
+    one.threads.tick();
+    const detail = await seen(one, threadId, (now) =>
+      Boolean(now.runs?.since?.[0]?.endedAt),
+    );
+    assert.equal(detail.runs?.before, undefined);
+    await one.threads.close();
+    assert.deepEqual(JSON.parse(await readFile(kept, "utf8")), [before]);
+    earlier = false;
+    one = await make();
+    one.threads.tick();
+    const done = await seen(one, threadId, (now) =>
+      Boolean(now.runs?.before?.[0]?.endedAt),
+    );
+    assert.equal(done.routines.length, 0);
+  } finally {
+    await one.threads.close();
+    await rm(dir, { force: true, recursive: true });
   }
 });

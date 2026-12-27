@@ -10,9 +10,9 @@ import {
 import { after } from "../../shared/attention";
 import { defineFeature, type FeatureHost } from "../features";
 
-// Whether the user is told when a bot answers or waits for them, and how far
-// they have seen each bot, kept in the folder the bots share. The app on the
-// computer they are at tells them (src/main/features/notifications.ts).
+// Whether the user is told when a thread answers or waits for them, and how far
+// they have seen each thread, kept in the folder the threads share. The app on
+// the computer they are at tells them (app/src/notifications.rs).
 
 const file = "notifications.json";
 const keep = async ({ shared }: FeatureHost, change: NotificationsKept) => {
@@ -23,9 +23,9 @@ const keep = async ({ shared }: FeatureHost, change: NotificationsKept) => {
     );
   return null;
 };
-const turn = async ({ shared }: FeatureHost, botId: string, on: boolean) => {
+const turn = async ({ shared }: FeatureHost, threadId: string, on: boolean) => {
   await shared.update<NotificationsKept>(file, {}, (kept) =>
-    withLater(kept, { [botId]: { at: after(kept[botId]?.at), on } }),
+    withLater(kept, { [threadId]: { at: after(kept[threadId]?.at), on } }),
   );
   return null;
 };
@@ -34,7 +34,7 @@ export const notifications = defineFeature<NotificationsCommands>({
   commands: {
     get: (_input, { host }) => host.shared.read(file, {}),
     see: (seen, { host }) => keep(host, keptSeen(seen)),
-    turn: ({ botId, on }, { host }) => turn(host, botId, on),
+    turn: ({ threadId, on }, { host }) => turn(host, threadId, on),
   },
   merge: (_file, older, newer) => {
     const kept = newer as NotificationsKept;
@@ -43,13 +43,13 @@ export const notifications = defineFeature<NotificationsCommands>({
   },
   name: "notifications",
   quiet: ["get", "see"],
-  tools: ({ botId, host }) => ({
+  tools: ({ threadId, host }) => ({
     set_notifications: tool({
       description:
-        "Turns on or off the notifications the user's computers show when you answer or wait for them. Only when they ask you to. They are on until turned off.",
+        "Turns on or off the notifications the user's computers show when you answer or wait for them in this thread. Only when they ask you to. They are on until turned off.",
       execute: async ({ on }) => {
-        await turn(host, botId, on);
-        return `Your notifications are ${on ? "on" : "off"}.`;
+        await turn(host, threadId, on);
+        return `This thread's notifications are ${on ? "on" : "off"}.`;
       },
       inputSchema: z.object({ on: z.boolean() }),
     }),

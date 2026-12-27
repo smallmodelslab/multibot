@@ -1,4 +1,4 @@
-// multibots.ca/bots/<id>: a bot its user shares as a copy, as the relay keeps
+// multibots.ca/bots/<id>: a bot its user shared as a copy, as the relay keeps
 // it (relay/src/template.ts), filled into the page built from bots/index.html.
 // Everything a bot holds was written by whoever shares it, so it is only ever
 // text here.
@@ -22,13 +22,11 @@ const section = (title: string, parts: string[]) =>
 
 const told = (text: string) => `<p class="told">${escape(text)}</p>`;
 
-const shared = (id: string, { avatar, starts, template }: Read) => {
+const shared = ({ avatar, starts, template }: Read) => {
   const { instructions, name, routines, skills } = template;
   return `<div class="face" aria-hidden="true">${avatar}</div>
 <h1>${escape(name)}</h1>
-<p>Someone shared this bot. Read what it's told before you add it.</p>
-<a class="add" href="multibots://app/v1/template?id=${id}">Add to Multibots</a>
-<p class="muted">You get a copy of your own, on your computer. It takes <a href="/docs/#download">the Multibots app</a>.</p>
+<p>Someone shared what they told this bot. To have yours do the same, tell it in a thread of its own.</p>
 ${section("Instructions", instructions.trim() ? [told(instructions)] : [])}
 ${section(
   "Routines",
@@ -72,12 +70,12 @@ export const templatePage = async (
     : new Response(null, { status: 404 });
   if (answer?.ok) {
     const read = (await answer.json()) as Read;
-    return fill(200, `${read.template.name} on Multibots`, shared(id!, read));
+    return fill(200, `${read.template.name} on Multibot`, shared(read));
   }
   return answer?.status === 404
     ? fill(
         404,
-        "Multibots",
+        "Multibot",
         without(
           "This bot isn't shared anymore.",
           "Ask whoever sent you the link for a new one.",
@@ -85,7 +83,7 @@ export const templatePage = async (
       )
     : fill(
         502,
-        "Multibots",
+        "Multibot",
         without(
           "This bot can't be read right now.",
           "Try again in a few minutes.",

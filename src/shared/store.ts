@@ -1,41 +1,41 @@
 import { sharedId, type Change } from "@wrkrsh/multibots-runtime";
 
-// What a window reads of the bots, cached for the window's life so moving
-// between views never shows a reload. Each entry loads once it is first
-// watched and again whenever a server says it changed. The desktop's window
-// and the phone share it, each loading over its own way to the servers.
+// What a window reads of the threads, cached for the window's life so moving
+// between views never shows a reload. Each entry loads once it is first watched
+// and again whenever a server says it changed. The desktop's window and the
+// phone share it, each loading over its own way to the servers.
 
-export const botsKey = "bots";
-export const botKey = (botId: string) => `bot:${botId}`;
-export const whiteboardKey = (botId: string) => `whiteboard:${botId}`;
+export const threadsKey = "threads";
+export const threadKey = (threadId: string) => `thread:${threadId}`;
+export const whiteboardKey = (threadId: string) => `whiteboard:${threadId}`;
 
-// What a feature answers a command of its own: about a bot, or with none
+// What a feature answers a command of its own: about a thread, or with none
 // about them all, as it keeps in the folder they share.
 export const featureKey = (
   feature: string,
   name: string,
-  botId: string | null,
+  threadId: string | null,
   input?: unknown,
 ) =>
-  `feature:${botId ?? sharedId}:${feature}:${name}:${JSON.stringify(input ?? null)}`;
+  `feature:${threadId ?? sharedId}:${feature}:${name}:${JSON.stringify(input ?? null)}`;
 
-// A key's kind and bot, and for a feature's its name.
+// A key's kind and thread, and for a feature's its name.
 export const keyParts = (key: string) =>
   key.split(":", 3) as [
-    "bots" | "bot" | "whiteboard" | "feature",
+    "threads" | "thread" | "whiteboard" | "feature",
     string,
     string,
   ];
 
 // What a feature's key asks.
 export const featureAsk = (key: string) => {
-  const [, botId, feature, name] = key.split(":", 4) as string[];
-  const asked = `feature:${botId}:${feature}:${name}:`.length;
+  const [, threadId, feature, name] = key.split(":", 4) as string[];
+  const asked = `feature:${threadId}:${feature}:${name}:`.length;
   return {
     feature: feature!,
     input: JSON.parse(key.slice(asked)) as unknown,
     name: name!,
-    ...(botId !== sharedId && { botId }),
+    ...(threadId !== sharedId && { threadId }),
   };
 };
 
@@ -125,26 +125,26 @@ export const createStore = (load: (key: string) => Promise<unknown>) => {
     notify(entry);
   };
 
-  // A bot's whiteboard changing reloads only it, and what a feature answers
-  // about it, or about them all, only that, and only what a view shows now:
-  // the rest of it is let go, to load when next shown. Anything else of a
-  // bot's reloads it and the list of bots, and of which there are,
-  // everything, whose failures, as with no server online, no longer hold.
-  const changed = ({ botId, feature, whiteboard }: Change) => {
-    if (!botId)
+  // A thread's whiteboard changing reloads only it, and what a feature answers
+  // about it, or about them all, only that, and only what a view shows now: the
+  // rest of it is let go, to load when next shown. Anything else of a thread's
+  // reloads it and the list of threads, and of which there are, everything,
+  // whose failures, as with no server online, no longer hold.
+  const changed = ({ threadId, feature, whiteboard }: Change) => {
+    if (!threadId)
       for (const entry of entries.values())
         if (entry.failure) {
           entry.failure = null;
           notify(entry);
         }
-    const featured = feature !== undefined || botId === sharedId;
-    if (!whiteboard && !featured) void refresh(botsKey);
+    const featured = feature !== undefined || threadId === sharedId;
+    if (!whiteboard && !featured) void refresh(threadsKey);
     for (const key of entries.keys()) {
-      const [kind, bot, named] = keyParts(key);
-      if (kind === "bots") continue;
+      const [kind, thread, named] = keyParts(key);
+      if (kind === "threads") continue;
       if (
-        botId &&
-        (bot !== botId ||
+        threadId &&
+        (thread !== threadId ||
           (kind === "feature"
             ? !featured || (feature !== undefined && named !== feature)
             : featured || (kind === "whiteboard") !== !!whiteboard))

@@ -4,7 +4,6 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true,
     "isolatedModules": true,
-    "jsx": "react-jsx",
     "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
@@ -14,18 +13,12 @@
     "noUncheckedIndexedAccess": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "paths": { "@/*": ["./src/*"] },
     "preserveSymlinks": true,
     "skipLibCheck": true,
     "strict": true,
     "target": "ES2024",
-    "types": ["node", "electron-vite/node", "vite/client"],
+    "types": ["chrome", "node"],
     "verbatimModuleSyntax": true
   },
-  "include": [
-    "crossytop/**/*.ts",
-    "electron.vite.config.ts",
-    "src/**/*.ts",
-    "src/**/*.tsx"
-  ]
+  "include": ["src/**/*.ts"]
 }

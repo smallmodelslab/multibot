@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { jsonSchema, tool, type JSONSchema7, type ToolSet } from "ai";
 
 import type {
@@ -62,6 +62,8 @@ export type RosterBot = {
   working: string | null;
   // How many texts in its mail there wait for the user to send them or not.
   drafts: number;
+  // The bots that became its threads, whose routines are its own now.
+  formerly: string[];
   hook: SavedWebhook;
 };
 
@@ -75,12 +77,19 @@ const maxShown = 1000;
 const shown = (text: string) =>
   text.length > maxShown ? `${text.slice(0, maxShown - 1)}…` : text;
 
-// The bots this server writes, each with its hook, made the first time;
-// and how a wake reaches one of them: in its inbox, from the account it
-// came from, by an id the wake gives, settling once every server has it.
+// What a computer linked to Multiwork says it can do (`Host.can`).
+export const linkedName = "multiwork";
+
+// The bots this server writes, each with its hook, made the first time; the
+// hooks it listens to, which are also those of the threads that were bots of
+// their own, as the relay may still hold wakes for them; a thread's hook,
+// whichever server writes it; and how a wake reaches one: in its inbox, from
+// the account it came from, by an id the wake gives, settling once every server
+// has it.
 export type RosterSource = {
   roster: (account: string) => Promise<RosterBot[]>;
-  hook: (botId: string) => SavedWebhook | null;
+  hooks: () => Map<string, SavedWebhook>;
+  hook: (botId: string) => SavedWebhook | null | undefined;
   wake: (
     botId: string,
     wakeId: string,
@@ -309,6 +318,7 @@ export class Multiwork {
     private readonly file: string,
     private readonly options: {
       computerName: string;
+      servers: () => { name: string; multiworkAccount?: string }[];
       onChange: () => void;
       // Has a GUI open a page in the user's browser.
       openUrl: (url: string) => void;
@@ -331,10 +341,38 @@ export class Multiwork {
         : null;
   }
 
+  account() {
+    if (!this.saved) return undefined;
+    const { url, user } = this.saved;
+    return createHash("sha256")
+      .update(JSON.stringify([url, user]))
+      .digest("hex");
+  }
+
+  // Two computers that published separate bots may be linked to different
+  // accounts. Neither should publish an empty roster or take the other's mail.
+  private conflict() {
+    if (!this.saved || !this.source) return null;
+    const own = this.account();
+    const other = this.options
+      .servers()
+      .find(
+        ({ multiworkAccount }) => multiworkAccount && multiworkAccount !== own,
+      );
+    return other
+      ? `${other.name} is linked to another Multiwork account. Unlink one computer or link both to the same account to resume.`
+      : null;
+  }
+
+  serversChanged() {
+    if (this.conflict()) this.hooks.close();
+    this.changed();
+  }
+
   state(): MultiworkState {
     const saved = this.saved;
     return {
-      error: this.error ?? this.publishError,
+      error: this.error ?? this.conflict() ?? this.publishError,
       linked: saved?.published
         ? { email: saved.email, url: saved.url, userId: saved.user }
         : null,
@@ -403,7 +441,7 @@ export class Multiwork {
   // their browser, and keeps the key it gives: at the Multiwork an app
   // names, only as the account it is signed in as (its WorkOS user id; the
   // email is for messages); at the runtime's own Multiwork, as whoever
-  // allows it, when Multibots' own app asks. Linking again replaces the
+  // allows it, when Multibot's own app asks. Linking again replaces the
   // link before: its bots move to this one as it publishes them, and a
   // link to another account or Multiwork takes them off the old one.
   async link(target?: { url: string; userId: string; email: string } | null) {
@@ -419,7 +457,7 @@ export class Multiwork {
         "Update Multiwork to link this computer: it must name the account it's signed in as.",
       );
     if (this.unlinking)
-      throw new Error("Wait for your bots to come off Multiwork first.");
+      throw new Error("Wait for your bot to come off Multiwork first.");
     this.linking?.cancel();
     const attempt = (this.attempt += 1);
     this.error = null;
@@ -434,10 +472,10 @@ export class Multiwork {
       signIn = await beginSignIn({
         // Multiwork refuses the link as another account than this.
         also: target ? { user: target.userId } : undefined,
-        client: `Multibots on ${this.options.computerName}`,
+        client: `Multibot on ${this.options.computerName}`,
         done: {
-          failed: "Multibots isn't linked",
-          signedIn: "Multibots is linked to Multiwork",
+          failed: "Multibot isn't linked",
+          signedIn: "Multibot is linked to Multiwork",
         },
         name: "Multiwork",
         refused: (code) =>
@@ -483,13 +521,13 @@ export class Multiwork {
       const stopped = stop.signal.aborted || attempt !== this.attempt;
       signIn?.end(
         false,
-        stopped ? "Go back to Multibots to try again." : failure(error),
+        stopped ? "Go back to Multibot to try again." : failure(error),
       );
       if (stopped) return;
       this.error = failure(error);
       throw error;
     } finally {
-      signIn?.end(false, "Go back to Multibots to try again.");
+      signIn?.end(false, "Go back to Multibot to try again.");
       if (this.linking?.attempt === attempt) this.linking = null;
       this.options.onChange();
     }
@@ -508,7 +546,7 @@ export class Multiwork {
       );
     } catch (error) {
       if (!(error instanceof Dropped))
-        logError("multiwork", "The old link's bots stayed on Multiwork.", {
+        logError("multiwork", "The old link's bot stayed on Multiwork.", {
           error,
         });
     }
@@ -551,7 +589,7 @@ export class Multiwork {
       this.unlinking = false;
     }
     if (failed) {
-      this.error = `Your bots couldn't be taken off Multiwork: ${failure(failed)} Unlink again to try once more.`;
+      this.error = `Your bot couldn't be taken off Multiwork: ${failure(failed)} Unlink again to try once more.`;
       this.options.onChange();
       this.publish();
       throw new Error(this.error);
@@ -595,7 +633,7 @@ export class Multiwork {
       if (this.saved === saved) {
         this.forget();
         this.error =
-          "Multiwork disconnected this computer. Link it again for Multiwork to wake your bots.";
+          "Multiwork disconnected this computer. Link it again for Multiwork to wake your bot.";
         await this.write();
         this.options.onChange();
       }
@@ -650,9 +688,9 @@ export class Multiwork {
     this.publishing = this.publishNow()
       .catch((error: unknown) => {
         if (error instanceof Dropped || !this.saved) return;
-        this.publishError = `Your bots couldn't be added to Multiwork: ${failure(error)}`;
+        this.publishError = `Your bot couldn't be added to Multiwork: ${failure(error)}`;
         this.options.onChange();
-        logError("multiwork", "The bots could not be published to Multiwork.", {
+        logError("multiwork", "The bot could not be published to Multiwork.", {
           error,
         });
       })
@@ -668,19 +706,33 @@ export class Multiwork {
   private async publishNow() {
     const saved = this.saved;
     if (!saved) return;
+    if (this.conflict()) {
+      this.hooks.close();
+      return;
+    }
     const bots = this.source
       ? (await this.source.roster(saved.user)).slice(0, maxBots)
       : [];
-    if (this.saved !== saved || this.unlinking) return;
-    this.hooks.listen(new Map(bots.map((bot) => [bot.id, bot.hook])));
+    if (this.saved !== saved || this.unlinking || this.conflict()) return;
+    this.hooks.listen(this.source?.hooks() ?? new Map());
     const published = await this.tool(
       saved,
       "publish_roster",
       {
         bots: bots.map(
-          ({ accessories, drafts, hook, hue, id, name, working }) => ({
+          ({
+            accessories,
+            drafts,
+            formerly,
+            hook,
+            hue,
+            id,
+            name,
+            working,
+          }) => ({
             ...(accessories ? { accessories } : {}),
             drafts,
+            formerly,
             hook: { secret: hook.secret, url: this.hooks.view(hook).url },
             hue: ((Math.round(hue) % 360) + 360) % 360,
             id,
@@ -703,14 +755,16 @@ export class Multiwork {
       // Not JSON: the email stays as it was.
     }
     const email = account?.id === saved.user ? account.email : saved.email;
-    const changed =
-      !saved.published || email !== saved.email || this.publishError;
+    const first = !saved.published;
+    const changed = first || email !== saved.email || this.publishError;
     saved.published = true;
     saved.email = email;
     this.publishError = null;
     if (!changed) return;
     await this.write();
     this.options.onChange();
+    // The bot's main thread comes to a computer once that is linked.
+    if (first) this.changed();
   }
 
   // A wake from the relay, checked again, for the account this computer
@@ -725,6 +779,8 @@ export class Multiwork {
     const saved = this.saved;
     const source = this.source;
     const hook = source?.hook(botId);
+    const conflict = this.conflict();
+    if (conflict) throw new Error(conflict);
     if (!saved || !source || hook?.listen !== listen) return;
     const id = signedWake(hook.secret!, headers, body);
     let wake: Envelope | null = null;
@@ -761,13 +817,15 @@ export class Multiwork {
   // wake has no send_mail_to_user: its reply is the mail (`answer`).
   async forBot(
     botId: string,
+    // In a thread other than the one its wakes come to.
+    aside: boolean,
     wake: { account: string; id: string } | null,
     signal: AbortSignal,
     // Only the tools that read, for a run nobody asked for.
     looks: boolean,
   ): Promise<{ tools: ToolSet; about: string }> {
     const saved = this.saved;
-    if (!saved || (wake && !this.answers(wake.account)))
+    if (!saved || this.conflict() || (wake && !this.answers(wake.account)))
       return { about: "", tools: {} };
     try {
       if (
@@ -813,7 +871,7 @@ export class Multiwork {
       return {
         about: looks
           ? "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools read them."
-          : "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.",
+          : `This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.${aside ? " Both wake you in your main thread, not in this one, so say in them all you need to go on." : ""}`,
         tools,
       };
     } catch (error) {
@@ -872,7 +930,7 @@ export class Multiwork {
     );
     const { took } = JSON.parse(answer) as { took?: string[] };
     if (!drafts.every(({ id }) => took?.includes(id)))
-      throw new Error("Multiwork didn't take the texts a bot wrote.");
+      throw new Error("Multiwork didn't take the texts the bot wrote.");
   }
 
   private linkedTo(account: string) {

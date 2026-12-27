@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
-import { bot, folder, rested, server, started, type Server } from "../rig";
+import { thread, folder, rested, server, started, type Server } from "../rig";
 import { memory } from "./memory";
 
 type Call = { input: unknown; tool: string };
 
 // Servers that reach each other while `linked`, and a way to talk to their
-// bots: `talk` has a bot's model call a tool when one is given, and settles
-// with what the bot's instructions said when it was asked.
+// threads: `talk` has a thread's model call a tool when one is given, and
+// settles with what the bot's instructions said when it was asked.
 const servers = async (names: string[]) => {
   const link = { on: true };
   const all = new Map<string, Server>();
@@ -33,16 +33,26 @@ const servers = async (names: string[]) => {
     );
   }
   for (const each of all.values()) await started(each);
-  const talk = async (at: string, botId: string, tool?: string, input = {}) => {
-    const { bots } = all.get(at)!;
+  const talk = async (
+    at: string,
+    threadId: string,
+    tool?: string,
+    input = {},
+  ) => {
+    const { threads } = all.get(at)!;
     const { asked, says } = models.get(at)!;
-    const before = await bots.handle({ botId, type: "bot.get" });
+    const before = await threads.handle({ threadId, type: "thread.get" });
     const from = asked.length;
     if (tool) says.push({ input, tool });
-    await bots.handle({ botId, text: "Hi", type: "bot.send", uploads: [] });
+    await threads.handle({
+      threadId,
+      text: "Hi",
+      type: "thread.send",
+      uploads: [],
+    });
     await rested(
       all.get(at)!,
-      botId,
+      threadId,
       before!.messages.filter(({ role }) => role === "bot").length + 1,
     );
     const [prompt] = JSON.parse(asked[from]!) as [{ content: string }[]];
@@ -57,7 +67,7 @@ const servers = async (names: string[]) => {
     all,
     link,
     stop: async () => {
-      for (const each of all.values()) await each.bots.close();
+      for (const each of all.values()) await each.threads.close();
       for (const dir of dirs) await rm(dir, { force: true, recursive: true });
     },
     talk,
@@ -67,12 +77,13 @@ const servers = async (names: string[]) => {
 const idOf = (system: string, text: string) =>
   new RegExp(`"id":"([^"]+)","text":"${text}`).exec(system)![1]!;
 
-test("a bot's memory is its own, but for who the user is", async () => {
+test("what is remembered in one thread is known in every other", async () => {
   const { all, stop, talk } = await servers(["one"]);
-  const { bots } = all.get("one")!;
+  const { threads } = all.get("one")!;
   try {
-    const ada = (await bots.handle(bot("Ada"))).id;
-    const bob = (await bots.handle(bot("Bob"))).id;
+    await threads.welcome();
+    const ada = threads.bot().main;
+    const bob = (await threads.handle(thread("Bob"))).id;
     await talk("one", ada, "remember", {
       memories: [
         { kind: "about_user", text: "Their name is Max." },
@@ -90,7 +101,7 @@ test("a bot's memory is its own, but for who the user is", async () => {
     assert.match(system, /Ask before any email\./);
     const { system: other } = await talk("one", bob);
     assert.match(other, /Their name is Max\./);
-    assert.doesNotMatch(other, /Ask before any email|2-day pass/);
+    assert.match(other, /Ask before any email\./);
 
     const found = await talk("one", ada, "search_memory", {
       words: "2025-11 pass",
@@ -98,7 +109,7 @@ test("a bot's memory is its own, but for who the user is", async () => {
     assert.match(found.result, /Bought the 2-day pass\./);
     assert.doesNotMatch(found.result, /email/);
 
-    // Another bot puts right what they share, and it is then that bot's.
+    // Put right in another thread.
     await talk("one", bob, "remember", {
       memories: [
         {
@@ -112,14 +123,15 @@ test("a bot's memory is its own, but for who the user is", async () => {
       ids: [idOf(system, "Ask before any email")],
     });
     // Told once in the conversation too, which said otherwise.
-    assert.match(next.read, /Now: Their name is Maxine\./);
+    assert.match(next.read, /out of date: Their name is Maxine\./);
     const { read, system: after } = await talk("one", ada);
     assert.doesNotMatch(read, /Maxine/);
     assert.match(after, /Their name is Maxine\./);
     assert.doesNotMatch(after, /name is Max\.|Ask before any email/);
 
-    await bots.handle({ botId: bob, type: "bot.delete" });
-    assert.doesNotMatch((await talk("one", ada)).system, /Maxine/);
+    // It outlives the thread it was learned in.
+    await threads.handle({ threadId: bob, type: "thread.delete" });
+    assert.match((await talk("one", ada)).system, /Maxine/);
   } finally {
     await stop();
   }
@@ -133,8 +145,8 @@ test("what is remembered on one server and forgotten on another stays so once th
   });
   try {
     link.on = false;
-    const ada = (await one.bots.handle(bot("Ada"))).id;
-    const bob = (await two.bots.handle(bot("Bob"))).id;
+    const ada = (await one.threads.handle(thread("Ada"))).id;
+    const bob = (await two.threads.handle(thread("Bob"))).id;
     await talk("one", ada, "remember", about("They live in Montreal."));
     link.on = true;
     await one.replica.meet("two");
@@ -149,39 +161,31 @@ test("what is remembered on one server and forgotten on another stays so once th
     await one.replica.meet("two");
     await two.replica.meet("one");
     await new Promise((wait) => setTimeout(wait, 100));
-    for (const [at, botId] of [
+    for (const [at, threadId] of [
       ["one", ada],
       ["two", bob],
     ] as const) {
-      const { read, system: now } = await talk(at, botId);
-      // Told in its conversation what another bot saved, however late it came.
-      assert.equal(/Now: They are out on Fridays/.test(read), botId === bob);
+      const { read, system: now } = await talk(at, threadId);
+      // Told in its conversation what another thread saved, however late it
+      // came.
+      assert.equal(
+        /out of date: They are out on Fridays/.test(read),
+        threadId === bob,
+      );
       assert.match(now, /out on Fridays/);
       assert.doesNotMatch(now, /Montreal/);
     }
-
-    // What a bot saves goes with it, though the server deleting it has yet
-    // to hear of it.
-    link.on = false;
-    await talk("one", ada, "remember", about("They are vegetarian."));
-    await two.bots.handle({ botId: ada, type: "bot.delete" });
-    link.on = true;
-    await one.replica.meet("two");
-    await two.replica.meet("one");
-    await new Promise((wait) => setTimeout(wait, 100));
-    const { read, system: left } = await talk("two", bob);
-    assert.doesNotMatch(read + left, /Fridays|vegetarian/);
   } finally {
     await stop();
   }
 });
 
-test("a bot brought from Grok Bot remembers what it did there", async () => {
+test("what a Grok Bot remembered comes with it", async () => {
   const { all, stop, talk } = await servers(["one"]);
-  const { bots } = all.get("one")!;
+  const { threads } = all.get("one")!;
   try {
-    const { id } = await bots.handle({
-      hue: 1,
+    await threads.handle(thread("Ada"));
+    const { id } = await threads.handle({
       recipe: {
         memory: [
           { content: "Use the work card.", kind: "rule" },
@@ -201,14 +205,17 @@ test("a bot brought from Grok Bot remembers what it did there", async () => {
         routines: [],
         skills: [],
       },
-      type: "bot.import",
+      type: "thread.import",
     });
     const { system } = await talk("one", id);
-    assert.match(system, /rules the user gave you[^\n]*Use the work card\./);
+    assert.match(
+      system,
+      /rules the user gave you[^\n]*In “Expenses”: Use the work card\./,
+    );
     assert.match(system, /"2026-03-02"[^}]*Filed the receipts\./);
     assert.match(system, /"2026-04-05"[^}]*Booked the trip\./);
-    const detail = await bots.handle({ botId: id, type: "bot.get" });
-    assert.equal(detail!.bot.instructions, "Handles expenses.");
+    const detail = await threads.handle({ threadId: id, type: "thread.get" });
+    assert.equal(detail!.thread.instructions, "Handles expenses.");
     assert.deepEqual(detail!.files, []);
   } finally {
     await stop();

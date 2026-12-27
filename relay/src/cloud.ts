@@ -2,14 +2,12 @@ import { DurableObject } from "cloudflare:workers";
 import { basename, dirname } from "node:path";
 
 import {
-  featuresName,
-  looksName,
   protocol,
-  type BotStatus,
+  type ThreadStatus,
   type Command,
   type RunsOn,
 } from "@wrkrsh/multibots-runtime";
-import { Bots } from "../../src/runtime/bots";
+import { Threads } from "../../src/runtime/threads";
 import { checkKey, claudeModel } from "../../src/runtime/claude";
 import { features } from "../../src/runtime/features/index";
 import {
@@ -21,6 +19,7 @@ import {
 import { answerer, router } from "../../src/runtime/route";
 import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
+  apart,
   beat,
   goneStatus,
   urlOf,
@@ -37,8 +36,8 @@ import { json, messageOf, signed, verify } from "./http";
 import worker from "./index";
 import { endSandbox, sandboxShell } from "./shell";
 
-// Multibots Cloud: a Multibots server on the internet, one Durable Object for
-// each user's. It runs the runtime's own code, keeping a copy of every bot as
+// Multibot Cloud: a Multibot server on the internet, one Durable Object for
+// each user's. It runs the runtime's own code, keeping a copy of every thread as
 // any of the user's servers does (src/runtime/replica.ts), and runs them on
 // Claude with the user's Anthropic API key. It is asked as a computer is, at
 // its own address, with requests signed with the user's pairing code
@@ -46,7 +45,7 @@ import { endSandbox, sandboxShell } from "./shell";
 // it asks them, as it can't reach one otherwise.
 //
 // Nothing runs while nothing happens: a request, a message from a computer or
-// an alarm wakes it, when a routine is due or while it runs a bot, and it
+// an alarm wakes it, when a routine is due or while it runs a thread, and it
 // keeps everything in its storage, so one that is stopped, as for a new
 // release, goes on from a run's last step. A shell command runs in a sandbox
 // of the user's own (./shell.ts), which starts when one is.
@@ -57,18 +56,16 @@ type Setup = { code: string; key: string; timeZone: string };
 type Place = { id: string; address: string };
 
 // What it says it can do (`Host.can`).
-const canDo = [
-  featuresName,
-  looksName,
-  ...features.map((feature) => feature.name),
-];
+const canDo = features.map((feature) => feature.name);
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 
-const name = "Multibots Cloud";
+const name = "Multibot Cloud";
 
 type Link = { socket: WebSocket; info: HostInfo };
 type Attached = { hostId: string; since: number };
+// Whether a computer's release says things as this cloud's does.
+const alike = ({ info }: Link) => info.protocol === protocol;
 
 export class Cloud extends DurableObject<Env> {
   private server: ReturnType<Cloud["serve"]> | null = null;
@@ -121,9 +118,23 @@ export class Cloud extends DurableObject<Env> {
     const server = this.serve(place, setup);
     this.server = server;
     await server.replica.load();
-    await server.bots.load();
+    await server.threads.load();
     if (!(await this.ctx.storage.get("unsettled"))) return server.begin([]);
-    void server.begin([...this.links.keys()]);
+    void server.begin(this.servers().map(({ id }) => id));
+  }
+
+  // The servers among the computers linked, those of another protocol aside.
+  private servers() {
+    return [...this.links.values()]
+      .filter((link) => link.info.serves && alike(link))
+      .map(({ info }) => info);
+  }
+
+  // Whether one of a protocol before 8 is among them.
+  private earlier(withModel = false) {
+    return [...this.links.values()].some(
+      ({ info }) => info.server && (!withModel || info.model != null),
+    );
   }
 
   // The runtime of this cloud.
@@ -140,9 +151,9 @@ export class Cloud extends DurableObject<Env> {
       name,
       os: "Cloud",
       protocol,
-      running: bots.running(),
+      running: threads.running(),
       screen: null,
-      server: !this.leaving,
+      serves: !this.leaving,
       voice: null,
     });
     const peers = {
@@ -150,31 +161,29 @@ export class Cloud extends DurableObject<Env> {
         this.ask(hostId, "/call", command),
       handOn: (hostId: string, command: Command) =>
         this.ask(hostId, "/here", command),
-      servers: () =>
-        [...this.links.values()]
-          .map(({ info }) => info)
-          .filter(({ server }) => server),
+      servers: () => this.servers(),
     };
     const replica: Replica = new Replica({
       dir: home,
       disk,
-      fetch: (hostId, botId, path) =>
-        this.ask<Copy | null>(hostId, "/copy", { botId, largest, path }),
+      fetch: (hostId, threadId, path) =>
+        this.ask<Copy | null>(hostId, "/copy", { threadId, largest, path }),
       hostId: place.id,
       largest: (hostId) => (hostId === place.id ? largest : largestFile),
       manifest: (hostId) => this.ask<Manifests>(hostId, "/manifest"),
-      merge: (path, older, newer) => bots.merge(path, older, newer),
-      onApplied: (botId, path) => bots.applied(botId, path),
+      merge: (path, older, newer) => threads.merge(path, older, newer),
+      onApplied: (threadId, path) => threads.applied(threadId, path),
       onBehind: (_hostId, error) =>
         failed("Could not catch up with a computer.", error),
       send: (hostId, copy, signal) =>
         this.ask(hostId, "/replicate", copy, signal),
       servers: () => peers.servers().map(({ id }) => id),
     });
-    const bots: Bots = new Bots({
+    const threads: Threads = new Threads({
       ...hosted,
       ask: (command) => route(command),
       disk,
+      earlier: (withModel) => this.earlier(withModel),
       hostId: place.id,
       hostName: name,
       models: () => [
@@ -184,11 +193,11 @@ export class Cloud extends DurableObject<Env> {
           name: "Claude",
         },
       ],
-      onChange: (botId, extra) => {
-        this.tell({ botId, ...extra });
+      onChange: (threadId, extra) => {
+        this.tell({ threadId, ...extra });
         this.later();
       },
-      onError: (_botId, error) => failed("Changing a bot failed.", error),
+      onError: (_threadId, error) => failed("Changing a thread failed.", error),
       onRunning: () => {
         this.tell({ host: self() });
         this.later();
@@ -211,16 +220,14 @@ export class Cloud extends DurableObject<Env> {
           cloud: true,
           id: place.id,
           name,
-          pins: true,
           ready: true,
-          running: bots.running(),
+          running: threads.running(),
         },
         ...peers.servers().map((server) => ({
           can: server.can ?? [],
           cloud: false,
           id: server.id,
           name: server.name,
-          pins: (server.protocol ?? 0) >= 6,
           ready: server.model !== null,
           running: server.running,
         })),
@@ -233,7 +240,7 @@ export class Cloud extends DurableObject<Env> {
       webhooks: this.hooks.webhooks,
     });
     const route = router({
-      bots: () => bots,
+      threads: () => threads,
       computer: () => null,
       hostId: place.id,
       imessage: () => null,
@@ -242,13 +249,13 @@ export class Cloud extends DurableObject<Env> {
     });
     return {
       answer: answerer({ handle: route, replica }),
-      // Goes on with the bots, once it has what these computers have.
+      // Goes on with the threads, once it has what these computers have.
       begin: async (linked: string[]) => {
         await Promise.all(linked.map((hostId) => replica.meet(hostId)));
-        bots.start();
+        threads.start();
         this.later();
       },
-      bots,
+      threads,
       place,
       replica,
       self,
@@ -262,9 +269,14 @@ export class Cloud extends DurableObject<Env> {
     return done;
   }
 
-  // Turns this cloud on, or gives the one the user has another key.
-  turnOn(place: Place, setup: Setup) {
-    return this.inTurn(() => this.claim(place, setup));
+  // Turns this cloud on, or gives the one the user has another key. Alone, it
+  // makes the user's bot.
+  turnOn(place: Place, setup: Setup, alone: boolean) {
+    return this.inTurn(async () => {
+      const answer = await this.claim(place, setup);
+      if (alone && !answer.error) await this.server!.threads.welcome();
+      return answer;
+    });
   }
 
   private async claim(place: Place, setup: Setup): Promise<{ error?: string }> {
@@ -272,7 +284,7 @@ export class Cloud extends DurableObject<Env> {
     if (before && before.code !== setup.code)
       return {
         error:
-          "That invite is in use. Copy the pairing code from a computer that uses it, or turn Multibots Cloud off there first.",
+          "That invite is in use. Copy the pairing code from a computer that uses it, or turn Multibot Cloud off there first.",
       };
     try {
       await checkKey(setup.key, this.env.ANTHROPIC_URL);
@@ -339,8 +351,11 @@ export class Cloud extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client });
     }
     try {
+      const what = path.slice("/openbots".length);
+      const why = apart(what, request.headers.get("x-openbots-protocol"));
+      if (why) throw new Error(why);
       const asked = body ? (JSON.parse(body) as unknown) : undefined;
-      const result = await this.answer(path.slice("/openbots".length), asked);
+      const result = await this.answer(what, asked);
       return json(200, { result: result ?? null }, proof);
     } catch (error) {
       return json(500, { error: messageOf(error) }, proof);
@@ -357,7 +372,7 @@ export class Cloud extends DurableObject<Env> {
     if (path === "/code" || path === "/key")
       return this.inTurn(async () => {
         const { setup } = this.server ?? {};
-        if (!setup) throw new Error("Multibots Cloud was turned off.");
+        if (!setup) throw new Error("Multibot Cloud was turned off.");
         if (path === "/key") {
           const { key } = body as { key: string };
           await checkKey(key, this.env.ANTHROPIC_URL);
@@ -376,49 +391,48 @@ export class Cloud extends DurableObject<Env> {
       });
     if (path === "/off") return this.inTurn(() => this.turnOff());
     if (this.leaving && path === "/replicate")
-      throw new Error("Multibots Cloud is being turned off.");
+      throw new Error("Multibot Cloud is being turned off.");
     return server.answer(path, body);
   }
 
-  // Forgets everything once one of the user's servers has every bot, none set
-  // to run here any more. When that fails, it goes on as it was.
+  // Forgets everything once one of the user's servers has every thread, none
+  // set to run here any more. When that fails, it goes on as it was.
   private async turnOff() {
     if (!this.server) return null;
-    const { bots, place, replica, setup } = this.server;
-    const servers = () =>
-      [...this.links.values()].flatMap(({ info }) =>
-        info.server ? [info.id] : [],
-      );
-    if (!servers().length)
+    const { threads, place, replica, setup } = this.server;
+    if (!this.servers().length)
       throw new Error(
-        "Turn on server mode on one of your computers first, so it keeps your bots.",
+        "Turn on server mode on one of your computers first, so it keeps your threads.",
       );
-    const runOn = (botId: string, runsOn: RunsOn | null) =>
+    const runOn = (threadId: string, runsOn: RunsOn | null) =>
       this.server!.answer("/call", {
-        botId,
+        threadId,
         runsOn,
-        type: "bot.update",
+        type: "thread.update",
       } satisfies Command);
     const hand = async () => {
       for (let pass = 0; pass < 3; pass += 1)
-        for (const id of servers())
+        for (const { id } of this.servers())
           if ((await replica.hand(id).catch(() => null))?.size === 0) return;
       throw new Error(
-        "None of your computers took every bot. Try again in a moment.",
+        "None of your computers took every thread. Try again in a moment.",
       );
     };
     const pinned: [string, RunsOn][] = [];
     try {
-      for (const botId of replica.ids()) {
-        const got = (await bots.handle({ botId, type: "bot.get" })) as {
-          bot: { runsOn?: RunsOn | null };
+      for (const threadId of replica.ids()) {
+        const got = (await threads.handle({
+          threadId,
+          type: "thread.get",
+        })) as {
+          thread: { runsOn?: RunsOn | null };
         } | null;
-        const runsOn = got?.bot.runsOn;
+        const runsOn = got?.thread.runsOn;
         if (runsOn?.id !== place.id) continue;
-        await runOn(botId, null);
-        pinned.push([botId, runsOn]);
+        await runOn(threadId, null);
+        pinned.push([threadId, runsOn]);
       }
-      await bots.close();
+      await threads.close();
       this.leaving = true;
       this.tell({ host: this.server.self() });
       await hand();
@@ -436,8 +450,8 @@ export class Cloud extends DurableObject<Env> {
       await this.ctx.storage.put("unsettled", true);
       await this.open(place, setup);
       this.tell({ host: this.server.self() });
-      for (const [botId, runsOn] of pinned)
-        await runOn(botId, runsOn).catch(() => {});
+      for (const [threadId, runsOn] of pinned)
+        await runOn(threadId, runsOn).catch(() => {});
       throw error;
     }
     this.server = null;
@@ -445,7 +459,7 @@ export class Cloud extends DurableObject<Env> {
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
     for (const { socket } of this.links.values())
-      socket.close(1000, "Multibots Cloud was turned off.");
+      socket.close(1000, "Multibot Cloud was turned off.");
     this.links.clear();
     return null;
   }
@@ -496,8 +510,9 @@ export class Cloud extends DurableObject<Env> {
 
   // Tells the computers what happened here, or on another of them.
   private tell(event: HostEvent, from = this.server?.place.id ?? "") {
-    for (const [hostId, { socket }] of this.links)
-      if (hostId !== from) this.say(socket, { event, from });
+    for (const [hostId, link] of this.links)
+      if (hostId !== from && ("host" in event || alike(link)))
+        this.say(link.socket, { event, from });
   }
 
   override async webSocketMessage(
@@ -505,7 +520,7 @@ export class Cloud extends DurableObject<Env> {
     message: string | ArrayBuffer,
   ) {
     const { server } = this;
-    if (!server) return socket.close(1000, "Multibots Cloud was turned off.");
+    if (!server) return socket.close(1000, "Multibot Cloud was turned off.");
     const said = JSON.parse(String(message)) as ToCloud;
     if ("answer" in said) {
       this.asked.get(said.answer)?.settle(said);
@@ -515,9 +530,10 @@ export class Cloud extends DurableObject<Env> {
     if ("host" in event) await this.linked(socket, event.host);
     else {
       const { hostId } = socket.deserializeAttachment() as Attached;
-      if (this.links.get(hostId)?.socket !== socket) return;
-      if (event.status && event.botId)
-        server.bots.hear(hostId, event.botId, event.status);
+      const link = this.links.get(hostId);
+      if (link?.socket !== socket || !alike(link)) return;
+      if (event.status && event.threadId)
+        server.threads.hear(hostId, event.threadId, event.status);
       this.tell(event, hostId);
     }
     this.later();
@@ -525,12 +541,13 @@ export class Cloud extends DurableObject<Env> {
 
   // A computer says what it is, first as it links.
   private async linked(socket: WebSocket, info: HostInfo) {
-    const { bots, place, replica } = this.server!;
+    const { threads, place, replica } = this.server!;
     const attached = socket.deserializeAttachment() as Attached;
     if (attached.hostId && attached.hostId !== info.id) return;
     const before = this.links.get(info.id);
     const fresh = before?.socket !== socket;
-    this.links.set(info.id, { info, socket });
+    const link = { info, socket };
+    this.links.set(info.id, link);
     this.ctx.storage.put(`host ${info.id}`, info);
     if (fresh) {
       socket.serializeAttachment({ ...attached, hostId: info.id });
@@ -538,18 +555,23 @@ export class Cloud extends DurableObject<Env> {
       for (const [hostId, link] of this.links)
         if (hostId !== info.id)
           this.say(socket, { event: { host: link.info }, from: hostId });
-      const statuses: { from: string; botId: string; status: BotStatus }[] = [
-        ...bots
+      const statuses: {
+        from: string;
+        threadId: string;
+        status: ThreadStatus;
+      }[] = [
+        ...threads
           .statuses()
-          .map(([botId, status]) => ({ botId, from: place.id, status })),
-        ...bots.told(),
+          .map(([threadId, status]) => ({ threadId, from: place.id, status })),
+        ...threads.told(),
       ];
-      for (const { from, ...event } of statuses)
-        this.say(socket, { event, from });
+      if (alike(link))
+        for (const { from, ...event } of statuses)
+          this.say(socket, { event, from });
     }
     this.tell({ host: info }, info.id);
-    if (fresh && info.server) await replica.meet(info.id);
-    bots.serversChanged();
+    if (fresh && info.serves && alike(link)) await replica.meet(info.id);
+    threads.serversChanged();
   }
 
   // A computer went away.
@@ -560,7 +582,7 @@ export class Cloud extends DurableObject<Env> {
         settle({ answer: id, error: "That computer went offline." });
     for (const { socket } of this.links.values())
       this.say(socket, { gone: hostId });
-    this.server?.bots.serversChanged();
+    this.server?.threads.serversChanged();
     this.later();
   }
 
@@ -590,7 +612,7 @@ export class Cloud extends DurableObject<Env> {
     later: () => this.later(),
     of: () => ({ id: this.server!.place.id }),
     registered: (routineId, saved) =>
-      this.server?.bots.registered(routineId, saved),
+      this.server?.threads.registered(routineId, saved),
   });
 
   // A request to a webhook this cloud listens to, settling once it is kept;
@@ -607,7 +629,7 @@ export class Cloud extends DurableObject<Env> {
   ) {
     if (!this.server) return false;
     const { at, body, headers, id } = request;
-    await this.server.bots.webhookCalled(
+    await this.server.threads.webhookCalled(
       routineId,
       listen,
       body,
@@ -623,7 +645,7 @@ export class Cloud extends DurableObject<Env> {
     const { server } = this;
     if (!server) return;
     this.sweep();
-    server.bots.tick();
+    server.threads.tick();
     this.hooks.tick();
     await this.schedule();
   }
@@ -644,12 +666,12 @@ export class Cloud extends DurableObject<Env> {
     const now = Date.now();
     const { storage } = this.ctx;
     const pending = server.replica.pending();
-    const unsettled = pending || !server.bots.idle();
+    const unsettled = pending || !server.threads.idle();
     if (unsettled !== Boolean(await storage.get("unsettled")))
       await (unsettled
         ? storage.put("unsettled", true)
         : storage.delete("unsettled"));
-    const due = await server.bots.next(now);
+    const due = await server.threads.next(now);
     const next = Math.min(
       due ?? Infinity,
       pending ? now + 15_000 : Infinity,

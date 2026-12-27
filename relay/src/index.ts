@@ -1,6 +1,5 @@
 import { isSender } from "@wrkrsh/webhooks";
 
-import { templateLimit } from "../../src/shared/features/templates";
 import { codeLength } from "../../src/shared/peer";
 import type { Env } from "./env";
 import { requestLimit } from "./hosted";
@@ -25,7 +24,7 @@ export { Page } from "./pages";
 export { Team } from "./team";
 export { Template } from "./template";
 
-// Webhooks for Multibots, which has no server: a sender POSTs to a webhook's
+// Webhooks for Multibot, which has no server: a sender POSTs to a webhook's
 // URL here, and the relay holds each request until the computer whose bot it
 // wakes takes it over a WebSocket, so none is lost while that computer
 // sleeps. There are no accounts. Each webhook is a Durable Object named by
@@ -53,24 +52,20 @@ export { Template } from "./template";
 // DELETE /<id>  Authorization: Bearer <secret>: 204, the webhook and what it
 //               held forgotten.
 //
-// POST /cloud   Turns a user's Multibots Cloud on (./cloud.ts), with {"code",
+// POST /cloud   Turns a user's Multibot Cloud on (./cloud.ts), with {"code",
 //               "invite", "key", "timeZone"}: 200 with {"address"}, where
 //               their computers reach it, or {"error"} to show them.
 //               Its address is /cloud/<32 hex digits of its invite's hash>,
 //               and every request there is signed as between computers.
 // /team, /join  Team bots (./team.ts).
 //
-// /mail         The bots' email addresses (./mail.ts).
+// /mail         The bot's email addresses (./mail.ts).
 //
-// /page/<id>    A page shared from Multibots (./pages.ts).
+// /page/<id>    A page shared from Multibot (./pages.ts).
 //
-// PUT /templates/<id>     A bot its user shares as a copy (./template.ts), as
-//               JSON of at most 256 KiB, kept in place of the one before:
-//               204; 400 when it is no template; and 413 for a larger one.
-//               Its id comes from a secret as a webhook's does, sent as
-//               Authorization: Bearer <secret>.
-// GET /templates/<id>     What anyone with its link reads: {"template",
-//               "avatar", "when"}; 404 when it is shared no more.
+// GET /templates/<id>     A bot its user shared as a copy (./template.ts), for
+//               anyone with its link: {"template", "avatar", "starts"}; 404
+//               when it is shared no more.
 // DELETE /templates/<id>  Authorization: Bearer <secret>: 204, forgotten.
 //
 // Listening, sharing and deleting answer 429 past 60 a minute from one
@@ -81,8 +76,14 @@ export { Template } from "./template";
 // again when its computer next listens.
 
 // What turns a cloud on: the pairing code, an invite, the user's Anthropic
-// API key and their time zone.
-type Asked = { code: string; invite: string; key: string; timeZone: string };
+// API key, their time zone, and whether it is their only server.
+type Asked = {
+  alone: boolean;
+  code: string;
+  invite: string;
+  key: string;
+  timeZone: string;
+};
 
 const turnOn = async (request: Request, env: Env) => {
   const from = request.headers.get("cf-connecting-ip") ?? "";
@@ -95,7 +96,7 @@ const turnOn = async (request: Request, env: Env) => {
   } catch {
     // Turned down below.
   }
-  const { code, invite, key, timeZone } = asked;
+  const { alone, code, invite, key, timeZone } = asked;
   if (
     typeof code !== "string" ||
     code.length !== codeLength ||
@@ -112,6 +113,7 @@ const turnOn = async (request: Request, env: Env) => {
   const { error } = await env.CLOUDS.getByName(id).turnOn(
     { address, id },
     { code, key, timeZone },
+    alone === true,
   );
   return error ? json(400, { error }) : json(200, { address });
 };
@@ -147,14 +149,9 @@ const shared = async (request: Request, env: Env, id: string) => {
   }
   const refusal = await refused(request, env, id);
   if (refusal) return refusal;
-  if (request.method === "DELETE") {
-    await template.forget();
-    return answer(204);
-  }
-  if (request.method !== "PUT") return answer(400);
-  const body = await readBody(request, templateLimit);
-  if (body === null) return answer(413);
-  return answer((await template.put(body)) ? 204 : 400);
+  if (request.method !== "DELETE") return answer(400);
+  await template.forget();
+  return answer(204);
 };
 
 export default {

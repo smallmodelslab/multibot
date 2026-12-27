@@ -3,14 +3,9 @@ import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  featuresName,
-  looksName,
-  type BotDetail,
-  type Command,
-} from "@wrkrsh/multibots-runtime";
+import type { Command, ThreadDetail } from "@wrkrsh/multibots-runtime";
 import type { HostInfo } from "../shared/peer";
-import { Bots } from "./bots";
+import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { features as everyFeature } from "./features/index";
@@ -22,7 +17,7 @@ import type { ServerVoice } from "./voice";
 import { changeWebhook, makeWebhook, viewWebhook } from "./webhook";
 
 // Servers for tests and measurements (README, "Adding a feature"): the
-// runtime's own bots and copies in folders of their own, but for the model,
+// runtime's own threads and copies in folders of their own, but for the model,
 // which says what it is told to, and the keychain, which seals nothing here.
 // Nothing of the user's is read: no Messages, screen, Chrome or tailnet.
 
@@ -36,10 +31,10 @@ const usage = {
   outputTokens: { reasoning: undefined, text: 1, total: 1 },
 };
 
-// What the model is asked, each time, and what it answers: the next of
-// `says`, words, a tool's call or several at once, as they are or as a
-// function has them, which hears the run being stopped, then "Done."; or,
-// for bots that run at once, what `says` makes of what it is asked.
+// What the model is asked, each time, and what it answers: the next of `says`,
+// words, a tool's call or several at once, as they are or as a function has
+// them, which hears the run being stopped, then "Done."; or, for threads that
+// run at once, what `says` makes of what it is asked.
 type Call = { tool: string; input: unknown };
 type Answer = string | Call | Call[];
 export type Said = Answer | ((signal: AbortSignal) => Promise<Answer>);
@@ -92,7 +87,7 @@ const disk = {
 const no = (what: string) => () => Promise.reject(new Error(what));
 
 // No app connected, for a test to add to.
-export const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
+export const noPlugins: ConstructorParameters<typeof Threads>[0]["plugins"] = {
   apps: async () => null,
   forBots: async () => ({ about: "", tools: {} }),
   ready: () => false,
@@ -101,7 +96,7 @@ export const noPlugins: ConstructorParameters<typeof Bots>[0]["plugins"] = {
 };
 
 export type Server = {
-  bots: Bots;
+  threads: Threads;
   replica: Replica;
   // What it told windows changed, in order, and who hears each as it does.
   changes: unknown[];
@@ -125,6 +120,7 @@ export const server = ({
   },
   computer = {},
   dir,
+  earlier = () => false,
   features,
   hostId = "one",
   makers = {},
@@ -138,10 +134,12 @@ export const server = ({
   voice,
 }: {
   dir: string;
-  asUser?: ConstructorParameters<typeof Bots>[0]["asUser"];
+  asUser?: ConstructorParameters<typeof Threads>[0]["asUser"];
   // What it has of a computer, when a test is about it.
-  browser?: ConstructorParameters<typeof Bots>[0]["browser"];
-  computer?: Partial<ConstructorParameters<typeof Bots>[0]["computer"]>;
+  browser?: ConstructorParameters<typeof Threads>[0]["browser"];
+  computer?: Partial<ConstructorParameters<typeof Threads>[0]["computer"]>;
+  // Whether a server of an earlier release is online.
+  earlier?: (withModel?: boolean) => boolean;
   features?: Feature[];
   hostId?: string;
   says?: Says;
@@ -149,37 +147,34 @@ export const server = ({
   // The models it makes images and videos with: none, unless given.
   makers?: Partial<Record<"images" | "videos", OwnModel[]>>;
   // What it has of Multiwork, when a test is about it.
-  multiwork?: Partial<ConstructorParameters<typeof Bots>[0]["multiwork"]>;
+  multiwork?: Partial<ConstructorParameters<typeof Threads>[0]["multiwork"]>;
   others?: () => Map<string, Server>;
-  own?: Pick<ConstructorParameters<typeof Bots>[0]["own"], "voice">;
+  own?: Pick<ConstructorParameters<typeof Threads>[0]["own"], "voice">;
   voice?: ServerVoice;
   plugins?: typeof noPlugins;
   shell?: Shell["run"];
   relay?: (path: string, init?: RequestInit) => Promise<Response>;
 }): Server => {
-  const can = [
-    featuresName,
-    looksName,
-    ...(features ?? everyFeature).map(({ name }) => name),
-  ];
+  const can = (features ?? everyFeature).map(({ name }) => name);
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
   const replica: Replica = new Replica({
     dir,
     disk,
-    fetch: (from, botId, path) => others().get(from)!.replica.copy(botId, path),
+    fetch: (from, threadId, path) =>
+      others().get(from)!.replica.copy(threadId, path),
     hostId,
     largest: () => largestFile,
     manifest: async (of) => others().get(of)!.replica.manifest(),
-    merge: (path, older, newer) => bots.merge(path, older, newer),
-    onApplied: (botId, path) => bots.applied(botId, path),
+    merge: (path, older, newer) => threads.merge(path, older, newer),
+    onApplied: (threadId, path) => threads.applied(threadId, path),
     onBehind: () => {},
     send: async (to, copy) => {
       await others().get(to)!.replica.apply(copy);
     },
     servers: () => [...others().keys()],
   });
-  const bots: Bots = new Bots({
+  const threads: Threads = new Threads({
     analytics: { capture: () => {}, captureError: () => {} },
     ask: (command) => ask(command),
     awaited: () => null,
@@ -207,6 +202,7 @@ export const server = ({
     },
     dir,
     disk,
+    earlier,
     features,
     hostId,
     hostName: hostId,
@@ -226,11 +222,11 @@ export const server = ({
       showDrafts: no("no Multiwork"),
       ...multiwork,
     },
-    onChange: (botId, extra) => {
-      changes.push({ botId, ...extra });
+    onChange: (threadId, extra) => {
+      changes.push({ threadId, ...extra });
       for (const each of [...heard]) each();
     },
-    onError: (_botId, error) => {
+    onError: (_threadId, error) => {
       throw error;
     },
     onRunning: () => {},
@@ -248,7 +244,6 @@ export const server = ({
         ...each,
         cloud: false,
         name: each.id,
-        pins: true,
         ready: true,
         running: 0,
       })),
@@ -267,7 +262,7 @@ export const server = ({
     },
   });
   const ask = router({
-    bots: () => bots,
+    threads: () => threads,
     computer: () => null,
     hostId,
     imessage: () => null,
@@ -279,37 +274,47 @@ export const server = ({
           can: other.can,
           id,
           name: id,
-          server: true,
+          serves: true,
         })) as HostInfo[],
     },
     replica,
   });
-  return { ask, bots, can, changes, heard, replica };
+  return { ask, threads, can, changes, heard, replica };
 };
 
 export const started = async (made: Server) => {
   await made.replica.load();
-  await made.bots.load();
-  made.bots.start();
+  await made.threads.load();
+  made.threads.start();
   return made;
 };
 
-// A bot's conversation once it rests with `replies` of its own.
+// Wakes the bot in a thread with what isn't the user's word.
+export const wake = (at: Server, threadId: string, text: string) => {
+  type Inside = {
+    threads: Map<string, object>;
+    wake: (threadId: string, thread: object, text: string) => Promise<unknown>;
+  };
+  const inside = at.threads as unknown as Inside;
+  return inside.wake(threadId, inside.threads.get(threadId)!, text);
+};
+
+// A thread's conversation once it rests with `replies` of its own.
 export const rested = (
   at: Server,
-  botId: string,
+  threadId: string,
   replies: number,
   within = 5000,
 ) =>
-  new Promise<BotDetail>((done, fail) => {
+  new Promise<ThreadDetail>((done, fail) => {
     const never = setTimeout(() => {
       at.heard.delete(look);
       fail(new Error("The bot never rested."));
     }, within);
     const look = async () => {
-      const detail = await at.bots.handle({ botId, type: "bot.get" });
+      const detail = await at.threads.handle({ threadId, type: "thread.get" });
       const said = detail?.messages.filter(({ role }) => role === "bot");
-      if (!detail || detail.bot.working || said!.length < replies) return;
+      if (!detail || detail.thread.working || said!.length < replies) return;
       clearTimeout(never);
       at.heard.delete(look);
       done(detail);
@@ -319,11 +324,11 @@ export const rested = (
   });
 
 // Once a server does nothing more: no run, no look at what is due.
-export const idle = async ({ bots }: Server) => {
-  const { runs } = bots as unknown as { runs: Set<Promise<unknown>> };
+export const idle = async ({ threads }: Server) => {
+  const { runs } = threads as unknown as { runs: Set<Promise<unknown>> };
   while (runs.size) await Promise.allSettled(runs);
 };
 
 export const folder = () => mkdtemp(join(tmpdir(), "multibots-features-"));
-export const bot = (name: string) =>
-  ({ hue: 1, instructions: "", name, type: "bot.create" }) as const;
+export const thread = (title: string) =>
+  ({ title, type: "thread.create" }) as const;

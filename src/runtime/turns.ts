@@ -7,10 +7,10 @@ const cut =
 const stale =
   "The user took over the screen since you last looked at it, and is done now. This was not run, as the screen may have changed: look at it again first.";
 
-// The turns the user and the bots take on a server's screen. It is the
-// bots' until the user takes it in a view of it (`screen.view`), by its
-// session, and theirs again once that view is closed. Meanwhile what a bot
-// was doing there is stopped and what any asks to do waits; and code a bot
+// The turns the user and the threads take on a server's screen. It is the
+// threads' until the user takes it in a view of it (`screen.view`), by its
+// session, and theirs again once that view is closed. Meanwhile what a thread
+// was doing there is stopped and what any asks to do waits; and code a thread
 // wrote for the screen as it was before is not run on what the user left.
 export class Turns {
   // The views the user has it in, each with the timer that ends it once its
@@ -51,7 +51,7 @@ export class Turns {
     for (const view of [...this.views.keys()]) this.give(view);
   }
 
-  // Settles once the screen is the bots', `onWait` told while it isn't.
+  // Settles once the screen is the threads', `onWait` told while it isn't.
   private async free(
     signal?: AbortSignal,
     onWait?: (waiting: boolean) => void,
@@ -74,10 +74,10 @@ export class Turns {
     onWait?.(false);
   }
 
-  // What a bot's run does there with one of its tools, the computer's or
-  // Chrome's: `act` when the screen is the bots', stopped once the user takes
-  // it. `said` tells the bot what came of that instead, and whether it had
-  // begun. What only looks (`looks`) is run on whatever the user left.
+  // What a thread's run does there with one of its tools, the computer's or
+  // Chrome's: `act` when the screen is the threads', stopped once the user
+  // takes it. `said` tells the bot what came of that instead, and whether it
+  // had begun. What only looks (`looks`) is run on whatever the user left.
   forRun(onWait?: (waiting: boolean) => void) {
     // How many turns of the user's the bot knows of; null before it looked.
     let known: number | null = null;

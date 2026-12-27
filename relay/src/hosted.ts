@@ -1,4 +1,4 @@
-import type { Bots } from "../../src/runtime/bots";
+import type { Threads } from "../../src/runtime/threads";
 import {
   changeWebhook,
   hookId,
@@ -11,10 +11,10 @@ import type { Env } from "./env";
 import type { Listener } from "./hook";
 import { messageOf } from "./http";
 
-// What a server in a Durable Object is to the runtime's bots, a user's cloud
+// What a server in a Durable Object is to the runtime's threads, a user's cloud
 // (./cloud.ts) or a team bot (./team.ts): Linux, with no Chrome, screen,
-// Messages, voice, plugins or Multiwork, its clock alarms and its webhooks
-// this relay's own.
+// Messages, voice, plugins or Multiwork, its clock alarms and its webhooks this
+// relay's own.
 
 export const home = "/home/user/bots";
 export const largest = hostedLargest;
@@ -22,7 +22,7 @@ export const largest = hostedLargest;
 // message a few of them.
 export const requestLimit = 32 * 1024 * 1024;
 
-type Options = ConstructorParameters<typeof Bots>[0];
+type Options = ConstructorParameters<typeof Threads>[0];
 
 const no = (what: string) => () =>
   Promise.reject(new Error(`There is no ${what} here.`));

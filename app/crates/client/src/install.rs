@@ -1,0 +1,274 @@
+//! Getting the runtime going, as `packages/multibots-runtime/src/install.ts`
+//! does for Multiwork: the one running for the data folder, else the installed
+//! one started, else one installed from the release catalog and started.
+
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Component, Path, PathBuf},
+    process::Stdio,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+use anyhow::{Context as _, Result, anyhow, bail};
+use flate2::read::GzDecoder;
+use futures::channel::mpsc;
+use serde::Deserialize;
+use serde_json::json;
+use tokio::{process::Command, time::sleep};
+
+use crate::{
+    catalog::{check_signature, newest, output, quiet},
+    connect::{Connection, Event, data_folder, set, user_home},
+    protocol::PROTOCOL,
+};
+
+const PRODUCT: &str = "multibots-runtime";
+const EXECUTABLE: &str = if cfg!(windows) {
+    "multibots.exe"
+} else {
+    "multibots"
+};
+
+/// The release this computer runs; none for others, such as Arm Linux.
+const TARGET: Option<&str> = if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+    Some("aarch64-apple-darwin")
+} else if cfg!(target_os = "macos") {
+    Some("x86_64-apple-darwin")
+} else if cfg!(windows) {
+    Some("x86_64-pc-windows-msvc")
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    Some("x86_64-unknown-linux-gnu")
+} else {
+    None
+};
+
+/// What getting the runtime going is doing, for the window to show.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Progress {
+    Connecting,
+    Downloading { received: u64, total: u64 },
+    Installing,
+    Starting,
+    Updating,
+}
+
+pub struct Options {
+    /// The app, by name, as the runtime logs it.
+    pub client: String,
+    /// The channel to install from, and to update a runtime from that is older
+    /// than the app needs.
+    pub channel: &'static str,
+    /// Whether a downloaded runtime must carry our signature: in every release
+    /// of the app; builds from source take what the catalog has.
+    pub verify: bool,
+    /// A runtime to run in place of the installed one, as development runs the
+    /// source: its command, never installed or registered to start at login.
+    pub runtime: Vec<String>,
+}
+
+fn install_folder() -> PathBuf {
+    if let Some(folder) = set("MULTIBOTS_INSTALL") {
+        return folder;
+    }
+    let base = if cfg!(target_os = "macos") {
+        user_home().join("Library/Application Support")
+    } else if cfg!(windows) {
+        set("LOCALAPPDATA").unwrap_or_else(|| user_home().join("AppData/Local"))
+    } else {
+        set("XDG_DATA_HOME").unwrap_or_else(|| user_home().join(".local/share"))
+    };
+    base.join(PRODUCT)
+}
+
+/// The executable the runtime's command on the PATH leads to: a link's target,
+/// or the one the .cmd names on Windows.
+fn installed() -> Option<PathBuf> {
+    let found = if cfg!(windows) {
+        let command = fs::read_to_string(install_folder().join("bin/multibots.cmd")).ok()?;
+        PathBuf::from(command.strip_prefix("@\"")?.split('"').next()?)
+    } else if set("MULTIBOTS_INSTALL").is_some() {
+        fs::read_link(install_folder().join("bin/multibots")).ok()?
+    } else {
+        fs::read_link(user_home().join(".local/bin/multibots")).ok()?
+    };
+    found.exists().then_some(found)
+}
+
+/// Why the runtime failed to start since `since`, or 10 seconds after it, by
+/// which one that failed before has had time to start.
+fn failed_since(home: &Path, since: SystemTime, waited: Duration) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Failed {
+        at: f64,
+        reason: String,
+    }
+    let failed = fs::read(home.join("runtime-failed.json")).ok()?;
+    let Failed { at, reason } = serde_json::from_slice(&failed).ok()?;
+    let since = since.duration_since(UNIX_EPOCH).ok()?.as_millis() as f64;
+    (at >= since || waited > Duration::from_secs(10)).then_some(reason)
+}
+
+type Connected = (Connection, mpsc::UnboundedReceiver<Event>);
+
+/// Connects to the runtime, waiting for one of the app's protocol to listen: an
+/// older one may still be at work, as it hands over to the release it updates
+/// to.
+async fn reach(home: &Path, client: &str, limit: Duration) -> Result<Connected> {
+    let (since, started) = (SystemTime::now(), Instant::now());
+    loop {
+        let error = match Connection::open(home, client).await {
+            Ok((connection, events, None)) => return Ok((connection, events)),
+            Ok((_, _, Some(mismatch))) if !mismatch.runtime_older() => bail!(mismatch),
+            Ok((_, _, Some(mismatch))) => anyhow!(mismatch),
+            Err(error) => error,
+        };
+        if let Some(reason) = failed_since(home, since, started.elapsed()) {
+            bail!("Multibots' runtime didn't start: {reason}");
+        }
+        if started.elapsed() > limit {
+            return Err(error);
+        }
+        sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// The app's runtime, registered to start at login unless it is a runtime of
+/// one's own.
+pub async fn ensure(options: &Options, progress: impl Fn(Progress)) -> Result<Connected> {
+    let home = data_folder();
+    let minute = Duration::from_secs(60);
+    progress(Progress::Connecting);
+    if let Ok((connection, events, mismatch)) = Connection::open(&home, &options.client).await {
+        let Some(mismatch) = mismatch else {
+            return Ok((connection, events));
+        };
+        if !mismatch.runtime_older() || !options.runtime.is_empty() {
+            bail!(mismatch);
+        }
+        progress(Progress::Updating);
+        // It moves to the release it finds at once, as an app that can't use
+        // this one asked.
+        let ask = json!([{ "channel": options.channel, "protocol": PROTOCOL }]);
+        connection.ask::<serde_json::Value>("update", ask).await?;
+        return reach(&home, &options.client, 10 * minute).await;
+    }
+    if let [program, args @ ..] = options.runtime.as_slice() {
+        progress(Progress::Starting);
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .arg("run")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        command.creation_flags(crate::catalog::CREATE_NO_WINDOW);
+        #[cfg(unix)]
+        command.process_group(0);
+        command
+            .spawn()
+            .with_context(|| format!("{program} couldn't be run"))?;
+        return reach(&home, &options.client, minute).await;
+    }
+    if installed().is_none() {
+        install(options, &progress).await?;
+    }
+    progress(Progress::Starting);
+    let runtime = installed().ok_or_else(|| anyhow!("Multibots' runtime isn't installed."))?;
+    output(quiet(runtime).arg("up"), 2 * minute).await?;
+    reach(&home, &options.client, minute).await
+}
+
+/// Installs the catalog's newest release: checks the archive's checksum,
+/// unpacks and checks it, then has that runtime install itself from it.
+async fn install(options: &Options, progress: &impl Fn(Progress)) -> Result<()> {
+    let target = TARGET.ok_or_else(|| {
+        anyhow!(
+            "Multibots' runtime has no release for {} on {} yet.",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        )
+    })?;
+    let folder = tempfile::Builder::new()
+        .prefix("multibots-runtime-")
+        .tempdir()?;
+    let (archive, unpacked) = (
+        folder.path().join("release.tar.gz"),
+        folder.path().join("release"),
+    );
+    let release = newest(PRODUCT, options.channel).await?;
+    let version = release.version.as_str();
+    let asset = release
+        .asset(&format!("{PRODUCT}-{version}-{target}.tar.gz"))
+        .ok_or_else(|| anyhow!("Multibots' runtime {version} has no release for this computer."))?;
+    asset
+        .download(&archive, |received, total| {
+            progress(Progress::Downloading { received, total });
+        })
+        .await?;
+
+    progress(Progress::Installing);
+    {
+        let (archive, unpacked, version) = (archive.clone(), unpacked.clone(), version.to_owned());
+        tokio::task::spawn_blocking(move || unpack(&archive, &unpacked, &version)).await??;
+    }
+    verify(&unpacked, version, options.verify).await?;
+    output(
+        quiet(unpacked.join(EXECUTABLE))
+            .arg("install")
+            .arg(&archive),
+        Duration::from_secs(120),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Unpacks a release into `folder`, which it makes: plain files and folders
+/// only, each inside it. Anything else, such as a link, refuses the whole
+/// archive before a file is written.
+fn unpack(archive: &Path, folder: &Path, version: &str) -> Result<()> {
+    let refuse = |why: String| anyhow!("Multibots' runtime {version} can't be installed: {why}");
+    let open = || -> Result<_> { Ok(tar::Archive::new(GzDecoder::new(fs::File::open(archive)?))) };
+    let mut paths = HashSet::new();
+    for entry in open()?.entries()? {
+        let entry = entry?;
+        let path = entry.path()?.into_owned();
+        let name = path.display();
+        let kind = entry.header().entry_type();
+        if !kind.is_file() && !kind.is_dir() {
+            return Err(refuse(format!("{name} is not a file or a folder.")));
+        }
+        let inside = path
+            .components()
+            .all(|part| matches!(part, Component::Normal(_) | Component::CurDir));
+        if !inside || path.to_string_lossy().contains('\\') {
+            return Err(refuse(format!("{name} is outside the release.")));
+        }
+        if kind.is_file() && !paths.insert(path.clone()) {
+            return Err(refuse(format!("{name} is in it twice.")));
+        }
+    }
+    fs::create_dir_all(folder)?;
+    let mut archive = open()?;
+    archive.set_preserve_mtime(false);
+    archive.unpack(folder)?;
+    Ok(())
+}
+
+/// Checks a release before it is run: only plain files and folders, the runtime
+/// carrying our signature when `signed`, and running here as `version`. It
+/// checks the rest of what it carries as it installs itself.
+async fn verify(folder: &Path, version: &str, signed: bool) -> Result<()> {
+    let file = folder.join(EXECUTABLE);
+    if signed {
+        check_signature(&file).await?;
+    }
+    let reported = output(quiet(&file).arg("--version"), Duration::from_secs(60))
+        .await
+        .unwrap_or_else(|error| error.to_string());
+    if reported != format!("multibots {version}") {
+        bail!("Multibots' runtime {version} cannot run here: {reported}");
+    }
+    Ok(())
+}

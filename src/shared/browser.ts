@@ -1,16 +1,16 @@
-// What Multibots and its Chrome extension say to each other, through the
-// native messaging host Chrome starts for the extension (src/runtime/browser.ts).
-// Multibots asks only for what a bot does in its own tabs; the extension
+// What Multibot and its Chrome extension say to each other, through the native
+// messaging host Chrome starts for the extension (src/runtime/browser.ts).
+// Multibot asks only for what a thread does in its own tabs; the extension
 // carries each out with code of its own, and never runs code it was sent.
 
 export const browserHost = "ai.smallmodelslab.multibots";
-// Chrome shows it as the extension's version. An extension Chrome loaded
-// before Multibots updated its folder reloads from it when this differs.
-// 2: the extension asks the user before it connects.
-// 4: it fills fields with what bots aren't shown.
-export const browserProtocol = 4;
+// Chrome shows it as the extension's version. An extension Chrome loaded before
+// Multibot updated its folder reloads from it when this differs. 2: the
+// extension asks the user before it connects. 4: it fills fields with what
+// threads aren't shown. 5: tabs are a thread's.
+export const browserProtocol = 5;
 
-// A tab of a bot's: Chrome's id for it, and what it shows.
+// A tab of a thread's: Chrome's id for it, and what it shows.
 export type BrowserTab = { tab: number; url: string; title: string };
 
 // A long page or list, scrolled through from its top and read whole: its
@@ -34,7 +34,7 @@ export type BrowserTarget = { ref?: number; x?: number; y?: number };
 // A field to fill, by its ref. A password goes only into a field that hides
 // what is typed.
 export type BrowserField = { ref: number; password?: boolean };
-// What goes into it, and where that stays hidden from bots: what the field
+// What goes into it, and where that stays hidden from threads: what the field
 // holds, the text wherever this tab shows it, as of a one-time code, or
 // wherever any does, until Chrome closes, as of a password.
 export type BrowserFilling = BrowserField & {
@@ -42,8 +42,9 @@ export type BrowserFilling = BrowserField & {
   hide?: "field" | "tab" | "everywhere";
 };
 
-export type BrowserCommand = { bot: string } & (
+export type BrowserCommand = { thread: string } & (
   | { action: "tabs" }
+  | { action: "rename"; name: string }
   | { action: "open"; name: string; url: string }
   | { action: "navigate"; tab: number; url: string }
   | { action: "back"; tab: number }
@@ -79,6 +80,7 @@ export type BrowserCommand = { bot: string } & (
 
 export type BrowserResults = {
   tabs: BrowserTab[];
+  rename: null;
   open: BrowserTab;
   navigate: BrowserTab;
   back: BrowserTab;
@@ -95,12 +97,12 @@ export type BrowserResults = {
 
 // On the line between them: requests carry an id their reply repeats.
 export type BrowserRequest = BrowserCommand & { id: number };
-// Multibots no longer waits for the one of that id. An extension from before
+// Multibot no longer waits for the one of that id. An extension from before
 // it knew this does the command all the same.
 export type BrowserCancel = { cancel: number };
 export type BrowserReply = { id: number; result?: unknown; error?: string };
-// What Multibots tells the extension when it connects: go ahead, reload
-// from the folder Multibots updated, or why it can't.
+// What Multibot tells the extension when it connects: go ahead, reload
+// from the folder Multibot updated, or why it can't.
 export type BrowserWelcome =
   | { ready: true }
   | { reload: true }

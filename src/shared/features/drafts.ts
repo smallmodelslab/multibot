@@ -3,7 +3,7 @@ import type { Upload } from "@wrkrsh/multibots-runtime";
 // A message for the user to copy. It has no delivery address or send action.
 export type CopyDraft = { title: string; destination?: string; body: string };
 
-// What both sides know of a message a bot writes for the user (`Outgoing`,
+// What both sides know of a message a thread writes for the user (`Outgoing`,
 // src/runtime/features.ts).
 export type Written = {
   // Where it goes out, as the user knows it, such as "Gmail".
@@ -60,7 +60,7 @@ export type DraftEdit = {
 };
 
 export type DraftsCommands = {
-  // Whether a bot sends what the user asks for at once, with no draft, and
+  // Whether a thread sends what the user asks for at once, with no draft, and
   // the user saying so.
   off: { input: null; result: boolean };
   setOff: { input: { off: boolean }; result: null };
@@ -68,7 +68,7 @@ export type DraftsCommands = {
   // apps, its files' bytes in base64.
   here: { input: null; result: true };
   deliver: {
-    input: { botId: string; message: unknown };
+    input: { threadId: string; message: unknown };
     result: { error?: string; maybe?: true };
   };
 };

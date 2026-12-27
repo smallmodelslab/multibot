@@ -35,7 +35,7 @@ import {
 } from "./saved";
 
 // The connectors of one server: which there are, signing in to them, and
-// calling them, for its bots' code and for the other servers when only this
+// calling them, for its threads' code and for the other servers when only this
 // one reaches one.
 
 // What another server asks of one is answered within the time a request
@@ -58,7 +58,7 @@ export type Went =
 const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
-// What an app's tools are to a bot: those that run code as the wrkrsh
+// What an app's tools are to a thread: those that run code as the wrkrsh
 // products' REPLs do (packages/repl-rust), and the rest, its methods.
 const isCode = ({ inputSchema, name }: Tool) =>
   /(^|_)repl$/.test(name) &&
@@ -150,7 +150,7 @@ export class Connectors {
     if (!own && !entry) throw new Error("That connector is gone.");
     if (!own && entry?.on && entry.on.id !== host.id)
       throw new Error(
-        `Connect ${name} in Multibots on ${entry.on.name}, which runs it.`,
+        `Connect ${name} in Multibot on ${entry.on.name}, which runs it.`,
       );
     const secret = await readSecret(host, id);
     return this.start(id, name, {
@@ -338,7 +338,7 @@ export class Connectors {
       if (headers?.some(([name]) => name.toLowerCase() === "authorization"))
         throw new Error(`${name} refused the key in its headers.`);
       const begun = await beginSignIn({
-        client: "Multibots",
+        client: "Multibot",
         document: true,
         done: {
           failed: `${name} isn't connected`,
@@ -381,13 +381,13 @@ export class Connectors {
             error instanceof SignInNeeded
               ? `${name} didn't take the sign-in.`
               : messageOf(error);
-          begun.end(false, mine() ? why : "Go back to Multibots to try again.");
+          begun.end(false, mine() ? why : "Go back to Multibot to try again.");
           if (mine()) this.problems.set(id, why);
           over();
         });
       return { server: host.id, url: begun.url };
     } catch (error) {
-      attempt.begun?.end(false, "Go back to Multibots to try again.");
+      attempt.begun?.end(false, "Go back to Multibot to try again.");
       over();
       throw error;
     }
@@ -403,7 +403,7 @@ export class Connectors {
     const attempt = this.signingIn.get(id);
     if (!attempt) return;
     this.signingIn.delete(id);
-    attempt.begun?.end(false, "Go back to Multibots to try again.");
+    attempt.begun?.end(false, "Go back to Multibot to try again.");
     attempt.stop.abort(new Error("Stopped."));
     this.host.changed();
   }
@@ -510,7 +510,7 @@ export class Connectors {
     }
   }
 
-  // Does something with a tool of one here, by the name a bot's code has for
+  // Does something with a tool of one here, by the name a thread's code has for
   // it.
   private async using<T>(
     { entry, id, name }: { entry: Entry; id: string; name: string },
@@ -546,8 +546,8 @@ export class Connectors {
     }
   }
 
-  // Calls a tool of one, by the name a bot's code has for it: everything a
-  // bot does in an app goes through here. One that would send someone a
+  // Calls a tool of one, by the name a thread's code has for it: everything a
+  // thread does in an app goes through here. One that would send someone a
   // message is not called: it answers the message, for the user to send.
   async call(
     id: string,
@@ -690,26 +690,30 @@ export class Connectors {
     return this.renewing.turn(id);
   }
 
-  // Wakes the bots that asked for one, each on the server writing it.
+  // Wakes the threads that asked for one, each on the server writing it.
   private async tell(id: string, address: Address) {
     const { host } = this;
-    for (const { id: botId } of host.bots.list())
+    for (const { id: threadId } of host.threads.list())
       try {
-        const asked = await host.bot(botId).read<Asked>(askedFile, {});
+        const asked = await host.thread(threadId).read<Asked>(askedFile, {});
         const wanted = Object.values(asked);
         for (const key of inCatalog(id) || !("url" in address)
           ? [id]
           : [id, address.url])
           if (wanted.includes(key))
-            await host.ask("connected", { id: key }, botId);
+            await host.ask("connected", { id: key }, threadId);
       } catch (error) {
-        logError("connectors", "A bot didn't hear that its app is connected.", {
-          error,
-        });
+        logError(
+          "connectors",
+          "The bot didn't hear that its app is connected.",
+          {
+            error,
+          },
+        );
       }
   }
 }
 
-// What a bot asked the user to connect, by the card that asks.
+// What a thread asked the user to connect, by the card that asks.
 export type Asked = { [cardId: string]: string };
 export const askedFile = "connectors.json";

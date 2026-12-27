@@ -2,16 +2,21 @@ import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
-import type { BotStatus, Change, Host } from "@wrkrsh/multibots-runtime";
+import {
+  protocol,
+  type ThreadStatus,
+  type Change,
+  type Host,
+} from "@wrkrsh/multibots-runtime";
 
-// How a client reaches another's Multibots over the user's tailnet: another
+// How a client reaches another's Multibot over the user's tailnet: another
 // computer's (src/runtime/peers.ts), or the phone's (mobile/src/data.ts).
 //
 // The user's computers and phone share a pairing code. Every request is
 // signed with it, and the computer answering proves it holds the code too,
 // so the code itself never crosses the tailnet: another user of one of the
 // computers, or whatever else listens at a computer's address, can neither
-// ask its bots anything nor learn the code. A page in a browser cannot sign
+// ask its threads anything nor learn the code. A page in a browser cannot sign
 // a request either, nor name an address as its host after rebinding a name.
 
 export const defaultPort = 47100;
@@ -36,7 +41,7 @@ export const normalizeCode = (typed: string) =>
 
 export const formatCode = (code: string) => code.match(/.{1,5}/g)?.join("-");
 
-// Multibots Cloud's address names its cloud in a path, and is reached over
+// Multibot Cloud's address names its cloud in a path, and is reached over
 // HTTPS; one on this computer, as while it is worked on, over HTTP.
 export const isCloud = (address: string) => address.includes("/");
 // The host's id of the cloud at an address.
@@ -74,7 +79,7 @@ export const signRequest = (
 export const skewMs = 5 * 60_000;
 
 // The headers that say to the relay whose request another than to a cloud is,
-// as for the bots' email address: there the user's cloud stands for them, so
+// as for the threads' email address: there the user's cloud stands for them, so
 // it is signed as one to the cloud at `address` is.
 export const userHeaders = (
   address: string,
@@ -94,6 +99,16 @@ export const userHeaders = (
   };
 };
 
+// What another Multibot knows this one by before either has asked for more: who
+// it is, which others it reaches, and what changes there.
+const greetings = new Set(["", "/events", "/hello", "/link", "/peers"]);
+// Why one won't take a request from another whose release says things another
+// way: its copies of the threads would replace this one's.
+export const apart = (path: string, spoken: string | null | undefined) =>
+  greetings.has(path) || spoken === String(protocol)
+    ? null
+    : "Update Multibot on all your computers and your phone.";
+
 // What the computer answering a signed request sends back with its answer.
 export const proofOf = (code: string, signature: string) =>
   mac(code, `answer\n${signature}`);
@@ -112,7 +127,7 @@ type Answer = {
   headers: { get: (name: string) => string | null };
 };
 
-// Asks the Multibots at `address`, and checks the answer comes from one that
+// Asks the Multibot at `address`, and checks the answer comes from one that
 // holds the same code. A phone passes its own fetch for a stream.
 export const ask = async <A extends Answer = Response>(
   address: string,
@@ -148,6 +163,7 @@ export const ask = async <A extends Answer = Response>(
     headers: {
       "content-type": "application/json",
       "x-openbots-at": at,
+      "x-openbots-protocol": String(protocol),
       "x-openbots-signature": signature,
     },
     method,
@@ -155,7 +171,7 @@ export const ask = async <A extends Answer = Response>(
   });
   if (answer.status === 401) throw new Unpaired();
   if (answer.headers.get("x-openbots-proof") !== proofOf(code, signature))
-    throw new Error("No Multibots of this user answered there.");
+    throw new Error("No Multibot of this user answered there.");
   return answer;
 };
 
@@ -165,17 +181,23 @@ export const ask = async <A extends Answer = Response>(
 export const hostedLargest = 10 * 1024 * 1024;
 
 // What a computer says of itself, with the largest file it takes when that is
-// not every computer's, and the address of the user's Multibots Cloud, which
+// not every computer's, and the address of the user's Multibot Cloud, which
 // their other computers then reach too.
 export type HostInfo = Omit<Host, "self" | "online"> & {
   largest?: number;
   cloudAddress?: string;
+  // Paired computers compare accounts without sharing the sign-in.
+  multiworkAccount?: string;
+  // Said by servers of protocols before 8 alone.
+  server?: boolean;
 };
 
-// What a computer's events stream says: a bot changed, or only its
-// whiteboard, or which there are, with what the server writing it is doing
-// with it when that is the one saying it; or the computer itself did.
-export type HostEvent = (Change & { status?: BotStatus }) | { host: HostInfo };
+// What a computer's events stream says: a thread changed, or only its
+// whiteboard, or which there are, with what the server writing it is doing with
+// it when that is the one saying it; or the computer itself did.
+export type HostEvent =
+  | (Change & { status?: ThreadStatus })
+  | { host: HostInfo };
 
 // A host's events as they come, until its stream ends. `heard` hears every
 // piece, its heartbeats included.
@@ -201,7 +223,7 @@ export const readEvents = async (
   }
 };
 
-// Asks the Multibots at `address` what it answers at `path`, with what a
+// Asks the Multibot at `address` what it answers at `path`, with what a
 // POST carries: a command a client asks the servers at "/call", or the
 // computers it reaches at "/peers".
 export const askAt = async <T = unknown>(
@@ -220,7 +242,7 @@ export const askAt = async <T = unknown>(
   return read.result as T;
 };
 
-// Multibots Cloud can't reach a computer, so each keeps a WebSocket open to it
+// Multibot Cloud can't reach a computer, so each keeps a WebSocket open to it
 // ("/link", signed as any request is). The cloud sends down it its events,
 // those of the user's other computers it reaches (`from`), and one of those
 // having gone; and asks the computer what it would ask at a path. The computer

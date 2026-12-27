@@ -1,17 +1,17 @@
-// Connectors: the apps the user's bots reach directly, each an MCP server
-// and how it signs in (src/runtime/features/connectors.ts). First-party ones
-// are in Multibots' own catalog; the user adds others by their address or
-// command. They are the user's, so every bot and every server has them.
+// Connectors: the apps the user's bot reaches directly, each an MCP server and
+// how it signs in (src/runtime/features/connectors.ts). First-party ones are in
+// Multibot's own catalog; the user adds others by their address or command.
+// They are the user's, so every thread and every server has them.
 
 export type Connector = {
-  // Its name in the code bots write: small letters and digits.
+  // Its name in the code threads write: small letters and digits.
   id: string;
   name: string;
-  // Whether it is one of Multibots' own catalog, listed before it is added.
+  // Whether it is one of Multibot's own catalog, listed before it is added.
   catalog: boolean;
   // What it is, for one the user added: its address or command.
   address: string | null;
-  // Only remote connectors can satisfy a bot's request by URL.
+  // Only remote connectors can satisfy a thread's request by URL.
   url?: string;
   // The computer it runs on or is reached from, when only one can.
   computer: string | null;
@@ -70,8 +70,6 @@ export type ConnectorsCommands = {
   };
 };
 
-// What the Connect card a bot shows holds: the app it needs.
-// A connector id, or the canonical URL for a remote server requested by address.
+// What the Connect card a thread shows holds: the app it needs. A connector id,
+// or the canonical URL for a remote server requested by address.
 export type ConnectCard = { connector: string; name: string };
-// The user's answers to it: `connected` once the app is, and `later`.
-export type ConnectChoice = "connected" | "later";

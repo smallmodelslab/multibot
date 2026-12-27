@@ -30,13 +30,12 @@ import {
   versionsFolder,
 } from "@wrkrsh/multibots-runtime/install";
 
-// The runtime's own updates, as docs/self-update.md in the monorepo
-// describes. Each release unpacks into versions/<version>/, and the
-// `multibots` command on the PATH, which the login service runs, leads to
-// the current one. The running runtime installs its channel's newer
-// release and moves to it once no bot is running. A release other than the
-// last one to come up here is on probation: if it does not come up, `run`
-// goes back to that one.
+// The runtime's own updates, as docs/self-update.md in the monorepo describes.
+// Each release unpacks into versions/<version>/, and the `multibots` command on
+// the PATH, which the login service runs, leads to the current one. The running
+// runtime installs its channel's newer release and moves to it once no thread
+// is running. A release other than the last one to come up here is on
+// probation: if it does not come up, `run` goes back to that one.
 
 declare const MULTIBOTS_RUNTIME_VERSION: string | undefined;
 declare const MULTIBOTS_RUNTIME_RELEASE: boolean | undefined;
@@ -174,7 +173,7 @@ export const install = async (version: string, archive?: string) => {
     const release = join(versions, version);
     if (!existsSync(release)) {
       if (!archive)
-        throw new Error(`Multibots' runtime ${version} is not installed.`);
+        throw new Error(`Multibot's runtime ${version} is not installed.`);
       const partial = join(versions, `.${version}.partial`);
       await rm(partial, { force: true, recursive: true });
       try {
@@ -200,7 +199,7 @@ export const installArchive = async (path: string) => {
   ];
   if (!name.startsWith(prefix) || !name.endsWith(suffix))
     throw new Error(
-      `${name} is not named as a release of Multibots' runtime for this computer.`,
+      `${name} is not named as a release of Multibot's runtime for this computer.`,
     );
   const version = name.slice(prefix.length, -suffix.length);
   await install(version, path);
@@ -232,7 +231,7 @@ export const update = async (
   const available = newer(latest, VERSION) && !rejected(latest);
   if (!available && request && request.protocol > protocol)
     throw new Error(
-      `No release of Multibots' runtime on ${from} is newer than ${VERSION}, which is older than this app needs. Try again once one is out.`,
+      `No release of Multibot's runtime on ${from} is newer than ${VERSION}, which is older than this app needs. Try again once one is out.`,
     );
   if (!available || !apply) return { available, latest };
   if (existsSync(join(versions, latest))) {
@@ -241,7 +240,7 @@ export const update = async (
   }
   const name = `${product}-${latest}-${releaseTarget()}.tar.gz`;
   const asset = catalog.assets.find((each) => each.name === name);
-  if (!asset) throw new Error(`Multibots' runtime ${latest} has no ${name}.`);
+  if (!asset) throw new Error(`Multibot's runtime ${latest} has no ${name}.`);
   const folder = await mkdtemp(join(tmpdir(), "multibots-update-"));
   try {
     const archive = join(folder, name);
@@ -279,14 +278,14 @@ export const follow = async (
       if (Date.now() >= check) {
         check = Date.now() + 4 * 3_600_000;
         const { latest, available } = await update(true);
-        if (available) console.log(`Multibots' runtime installed ${latest}.`);
+        if (available) console.log(`Multibot's runtime installed ${latest}.`);
       }
       const next = await linked();
       if (!next || !newer(next, VERSION) || !movable()) continue;
       return move(next);
     } catch (error) {
       console.error(
-        "Multibots' runtime could not update:",
+        "Multibot's runtime could not update:",
         (error as Error).message,
       );
     }
@@ -327,6 +326,6 @@ export const back = async (from: string) => {
       await point(from);
   });
   console.error(
-    `Multibots' runtime ${VERSION} did not come up; back on ${from}.`,
+    `Multibot's runtime ${VERSION} did not come up; back on ${from}.`,
   );
 };

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { Attachment, Message } from "@wrkrsh/multibots-runtime";
 import { partSize } from "../../shared/features/library";
 import { library } from "./library";
-import { bot, folder, rested, server, started, type Said } from "../rig";
+import { thread, folder, rested, server, started, type Said } from "../rig";
 
 test("a file sent in parts reaches the bot, and one it made the user, on every server", async () => {
   const dirs = [await folder(), await folder()];
@@ -20,9 +20,9 @@ test("a file sent in parts reaches the bot, and one it made the user, on every s
     others: () => new Map([["two", two]]),
     says,
   });
-  const ask = (botId: string, name: string, input: unknown) =>
-    one.bots.handle({
-      botId,
+  const ask = (threadId: string, name: string, input: unknown) =>
+    one.threads.handle({
+      threadId,
       feature: "library",
       input,
       name,
@@ -31,7 +31,7 @@ test("a file sent in parts reaches the bot, and one it made the user, on every s
   try {
     await started(two);
     await started(one);
-    const { id } = await one.bots.handle(bot("Ada"));
+    const { id } = await one.threads.handle(thread("Ada"));
     const sent = Buffer.alloc(partSize + 1000, "take these figures ");
     const upload = async (from: number) =>
       (await ask(id, "upload", {
@@ -65,7 +65,7 @@ test("a file sent in parts reaches the bot, and one it made the user, on every s
     assert.deepEqual(message.attachments, [file]);
     const { messages } = await rested(one, id, 2);
     assert.ok(asked[0]!.includes("attachments/figures.txt"));
-    assert.ok(asked[1]!.includes("outside the bot's folder"));
+    assert.ok(asked[1]!.includes("outside this thread's folder"));
     assert.deepEqual(
       messages.flatMap(({ files = [] }) => files),
       [
@@ -84,8 +84,8 @@ test("a file sent in parts reaches the bot, and one it made the user, on every s
       "month,total\nMarch,3",
     );
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });

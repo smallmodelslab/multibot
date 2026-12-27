@@ -91,7 +91,7 @@ export class Renewing {
     const { host } = this;
     const now = Date.now();
     const servers = host.servers();
-    // Multibots Cloud doesn't sleep.
+    // Multibot Cloud doesn't sleep.
     if (servers.some(({ cloud, id }) => cloud && id === host.id)) return;
     this.met ||= servers.some(({ id }) => id !== host.id);
     if (!this.counting || (this.met && now - this.counted > countMs * 3))

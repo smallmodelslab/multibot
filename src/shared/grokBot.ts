@@ -42,16 +42,3 @@ export const grokRecipeSchema = z.object({
   plugins: z.array(z.object({ name: text.min(1) })).default([]),
   gettingStarted: z.object({ skill: text.min(1) }).optional(),
 }) satisfies z.ZodType<GrokRecipe, unknown>;
-
-// Grok Bot's avatar colours as the nearest of a bot's colours here; its
-// black, brown and gray have none.
-export const grokHues: Partial<Record<string, number>> = {
-  blue: 215,
-  cyan: 185,
-  green: 145,
-  magenta: 300,
-  orange: 20,
-  red: 330,
-  violet: 265,
-  yellow: 55,
-};

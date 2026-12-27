@@ -1,4 +1,4 @@
-// What an app and its tools are called in the code a bot writes.
+// What an app and its tools are called in the code a thread writes.
 
 // The names its REPL has of its own, or the language does, which no app and
 // no variable takes.
@@ -59,7 +59,7 @@ export const methodNames = (id: string, tools: string[]) => {
   );
 };
 
-// The tool a bot means by a name, its own or the one it has there.
+// The tool a thread means by a name, its own or the one it has there.
 export const toolNamed = (id: string, tools: string[], name: string) => {
   const names = methodNames(id, tools);
   const exact = names.get(name) ?? tools.find((tool) => tool === name);

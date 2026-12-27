@@ -174,7 +174,7 @@ const limited = async ({ body }: Response) => {
 
 const looked = async (
   { source }: Watch,
-  botId: string,
+  threadId: string,
   host: FeatureHost,
   signal: AbortSignal,
 ): Promise<unknown> => {
@@ -191,7 +191,7 @@ const looked = async (
       : read(await page.text());
   }
   if (source.kind === "command") {
-    const { exitCode, output } = await host.shell(botId, source.command, {
+    const { exitCode, output } = await host.shell(threadId, source.command, {
       signal,
       timeoutSeconds: lookMs / 1000,
     });
@@ -203,7 +203,7 @@ const looked = async (
       throw new Error("It printed more than 16,000 characters.");
     return read(output);
   }
-  const tools = await host.tools(botId, signal);
+  const tools = await host.tools(threadId, signal);
   const tool = Object.hasOwn(tools, source.name) && tools[source.name];
   if (!tool || !tool.execute)
     throw new Error(
@@ -271,12 +271,12 @@ const itemsOf = (
 
 const look = async (
   spec: Watch,
-  botId: string,
+  threadId: string,
   host: FeatureHost,
   stopping: AbortSignal,
 ) => {
   const signal = AbortSignal.any([stopping, AbortSignal.timeout(lookMs)]);
-  const items = itemsOf(spec, await looked(spec, botId, host, signal));
+  const items = itemsOf(spec, await looked(spec, threadId, host, signal));
   if (items.length > keptItems)
     throw new Error(
       `It found ${items.length} items, and at most ${keptItems} can be watched: narrow it.`,
@@ -336,20 +336,20 @@ const textOfWatch = (spec: Watch) => {
 export const watch = defineTrigger<Watch>({
   about:
     "Something in an app or on a web page with no trigger of its own: it is checked on an interval, without you, and the routine starts when it has changed. What is there now counts as seen. Try the source yourself first, and give it an id and fields where you can. Each item to narrow by `where` has `change` (new, changed or gone) and `item`, with the item's fields in it, as “item.status”.",
-  check: async (spec, { botId, host, routineId, signal }) => {
+  check: async (spec, { threadId, host, routineId, signal }) => {
     if (minutesOf(spec) < pageMinutes && spec.source.kind === "page")
       throw new Error(
         `A web page is checked every ${pageMinutes} minutes at most.`,
       );
     let items: Item[];
     try {
-      items = await look(spec, botId, host, signal);
+      items = await look(spec, threadId, host, signal);
     } catch (error) {
       throw new Error(
         `The routine is not saved, as checking “${spec.what}” failed: ${whyOf(error)}`,
       );
     }
-    await host.bot(botId).update<State>(file, {}, (state) => ({
+    await host.thread(threadId).update<State>(file, {}, (state) => ({
       ...state,
       [keyOf(routineId, spec)]: {
         ...fresh(),
@@ -367,12 +367,6 @@ export const watch = defineTrigger<Watch>({
   },
   input,
   matches: (spec, { id }) => id.startsWith(`${specKey(spec)}:`),
-  // A command would run on their computer with no model to look at it first,
-  // and a tool is of an app they may not have.
-  shared: (spec) =>
-    spec.source.kind === "page"
-      ? `${textOfWatch(spec)}: ${spec.source.url}`
-      : null,
   text: textOfWatch,
 });
 
@@ -401,23 +395,24 @@ export const startLooking = (host: FeatureHost) => {
 const lateMs = 60_000;
 
 const all = (host: FeatureHost) =>
-  host.routines.all().flatMap(([botId, routines]) => {
+  host.routines.all().flatMap(([threadId, routines]) => {
     const watches = routines.flatMap((routine) =>
       watchesOf(routine).map((trigger) => ({
         key: keyOf(routine.id, trigger.spec),
+        mine: () => host.minds(threadId, routine),
         on: routine.enabled,
         routineId: routine.id,
         spec: trigger.spec,
       })),
     );
-    return watches.length && host.writes(botId) ? [{ botId, watches }] : [];
+    return watches.some(({ mine }) => mine()) ? [{ threadId, watches }] : [];
   });
 type One = ReturnType<typeof all>[number]["watches"][number];
 
 export const nextLook = (host: FeatureHost, now: number) => {
   const next = all(host).flatMap(({ watches }) =>
-    watches.flatMap(({ key, on, spec }) => {
-      if (!on) return [];
+    watches.flatMap(({ key, mine, on, spec }) => {
+      if (!on || !mine()) return [];
       const { every, last } = beatOf(key, spec, now);
       return [last + every];
     }),
@@ -429,17 +424,17 @@ export const lookAround = async (host: FeatureHost) => {
   const { beats, stop } = going.get(host)!;
   const now = Date.now();
   await every(
-    all(host).map(async ({ botId, watches }) => {
-      const state = await host.bot(botId).read<State>(file, {});
+    all(host).map(async ({ threadId, watches }) => {
+      const state = await host.thread(threadId).read<State>(file, {});
       // Nothing is kept of one paused or gone, so it starts over from what is
       // there when it is back.
       const on = new Set(watches.flatMap(({ key, on }) => (on ? [key] : [])));
       if (Object.keys(state).some((key) => !on.has(key)))
-        await host.turn(botId, () =>
-          host.bot(botId).update<State>(file, {}, (state) => {
+        await host.turn(threadId, () =>
+          host.thread(threadId).update<State>(file, {}, (state) => {
             const now = new Set(
               host.routines
-                .of(botId)
+                .of(threadId)
                 .flatMap((routine) =>
                   watchesOf(routine).map(({ spec }) =>
                     routine.enabled ? keyOf(routine.id, spec) : "",
@@ -453,14 +448,14 @@ export const lookAround = async (host: FeatureHost) => {
         );
       await every(
         watches.map(async (one) => {
-          if (!one.on) return;
+          if (!one.on || !one.mine()) return;
           const { last } = beatOf(one.key, one.spec, now);
           const before = beats.get(one.key);
           beats.set(one.key, last);
           const due = last > (before ?? now - lateMs);
           const seen = Object.hasOwn(state, one.key) ? state[one.key]! : null;
           if (!due && seen && !seen.telling) return;
-          await lookAt(host, botId, one, seen ?? fresh(), stop.signal);
+          await lookAt(host, threadId, one, seen ?? fresh(), stop.signal);
         }),
       );
     }),
@@ -479,15 +474,15 @@ const every = async (looks: Promise<unknown>[]) => {
 // next look to say again, and it is taken once, as it has the same id.
 const lookAt = async (
   host: FeatureHost,
-  botId: string,
-  { key, routineId, spec }: One,
+  threadId: string,
+  { key, mine, routineId, spec }: One,
   seen: Seen,
   stopping: AbortSignal,
 ) => {
   const keep = (next: Seen) =>
-    host.turn(botId, async () => {
+    host.turn(threadId, async () => {
       const still = host.routines
-        .of(botId)
+        .of(threadId)
         .some(
           (routine) =>
             routine.enabled &&
@@ -497,26 +492,26 @@ const lookAt = async (
         );
       if (still)
         await host
-          .bot(botId)
+          .thread(threadId)
           .update<State>(file, {}, (state) => ({ ...state, [key]: next }));
     });
   const tell = async ({ telling, ...next }: Seen) => {
     if (!telling) return;
     await host.fire(telling);
-    if (host.writes(botId)) await keep(next);
+    if (mine()) await keep(next);
   };
   if (seen.telling) return tell(seen);
   let items: Item[];
   try {
-    items = await look(spec, botId, host, stopping);
+    items = await look(spec, threadId, host, stopping);
   } catch (error) {
     if (stopping.aborted || seen.failures >= told) return;
     const failures = seen.failures + 1;
     await keep({ ...seen, failures });
     if (failures === told)
-      await host.turn(botId, () =>
+      await host.turn(threadId, () =>
         host.routines.failed(
-          botId,
+          threadId,
           routineId,
           `Checking for ${spec.what} fails: ${whyOf(error)}`,
         ),

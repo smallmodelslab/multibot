@@ -2,9 +2,9 @@ import { parseArgs } from "node:util";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { Resvg } from "@resvg/resvg-js";
-import { encodeAvatarGif } from "../src/features/avatars/gif";
-import { accessoriesSchema } from "../src/features/avatars/appearance";
-import { motions, type Motion } from "../src/features/avatars/motion";
+import { encodeAvatarGif } from "../src/avatars/gif";
+import { accessoriesSchema } from "../src/avatars/appearance";
+import { motions, type Motion } from "../src/avatars/motion";
 
 const { values } = parseArgs({
   options: {

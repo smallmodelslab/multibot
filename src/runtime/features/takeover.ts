@@ -4,12 +4,12 @@ import { z } from "zod";
 import type { Step, TakeoverCommands } from "../../shared/features/takeover";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 
-// The user taking over the screen a bot uses, for a step only they can do:
-// the bot asks with a card and its run ends; the user does the step, through
-// a live view of that screen from another computer, and the bot goes on.
-// While they have the screen its bots wait (../turns.ts).
+// The user taking over the screen a thread uses, for a step only they can do:
+// the bot asks with a card and its run ends; the user does the step, through a
+// live view of that screen from another computer, and the bot goes on. While
+// they have the screen its threads wait (../turns.ts).
 
-// Whether a bot here uses a screen: this computer's, with or without Chrome
+// Whether a thread here uses a screen: this computer's, with or without Chrome
 // alone, or another's.
 const onScreen = ({ computer }: FeatureHost) =>
   computer.screen() === "ready" ||

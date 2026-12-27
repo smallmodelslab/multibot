@@ -29,9 +29,9 @@ import {
   watchLimits,
 } from "./triggers/watch";
 
-// A bot's routines as it sets them, with everything that may start one: times,
-// a webhook, and what features have them wait for (`host.routines.kinds`),
-// among them this one's own watch of an app or a page.
+// A thread's routines as it sets them, with everything that may start one:
+// times, a webhook, and what features have them wait for
+// (`host.routines.kinds`), among them this one's own watch of an app or a page.
 
 const narrowed = {
   where: z
@@ -63,7 +63,7 @@ const narrowed = {
     ),
 };
 
-// What a bot gives as a trigger: a time, its webhook, or one of the kinds.
+// What a thread gives as a trigger: a time, its webhook, or one of the kinds.
 type Given =
   | Time
   | ({ kind: "webhook" } & Narrowed)
@@ -89,7 +89,7 @@ const triggerInput = (kinds: FeatureHost["routines"]["kinds"]) =>
 const isTime = (given: Given): given is Time =>
   times.some(({ shape }) => shape.kind.value === given.kind);
 
-// How a routine keeps what a bot gave, its times in `timeZone`.
+// How a routine keeps what a thread gave, its times in `timeZone`.
 export const triggerOf = (
   given: Given,
   kinds: FeatureHost["routines"]["kinds"],
@@ -148,13 +148,13 @@ export const checkLimits = (
 const answer = (routines: Routine[]) =>
   routines.map(({ enabled, id, title }) => ({ enabled, id, title }));
 
-// Sets a routine of a bot's, from its run or turn: the one of its id as it is
-// changed, or a new one. It is on unless it says otherwise; one changed stays
-// as it was, and keeps its next time while its times stay the same. Settles
-// with what trying its new triggers found, for the bot.
+// Sets a routine of a thread's, from its run or turn: the one of its id as it
+// is changed, or a new one. It is on unless it says otherwise; one changed
+// stays as it was, and keeps its next time while its times stay the same.
+// Settles with what trying its new triggers found, for the bot.
 export const setRoutine = async (
   host: FeatureHost,
-  botId: string,
+  threadId: string,
   {
     enabled,
     id,
@@ -167,11 +167,11 @@ export const setRoutine = async (
   },
   signal = new AbortController().signal,
 ) => {
-  const current = host.routines.of(botId);
+  const current = host.routines.of(threadId);
   const changed = current.find((each) => each.id === id);
   limit(
     !changed && current.length >= routineLimits.routines,
-    `A bot has at most ${routineLimits.routines} routines.`,
+    `A thread has at most ${routineLimits.routines} routines.`,
   );
   checkLimits(triggers, id, host);
   const checks: string[] = [];
@@ -185,17 +185,19 @@ export const setRoutine = async (
       continue;
     const said = await host.routines.kinds
       .get(trigger.on)
-      ?.check?.(trigger.spec, { botId, host, routineId: id, signal });
+      ?.check?.(trigger.spec, { threadId, host, routineId: id, signal });
     if (said) checks.push(said);
   }
   const started = startedBy(triggers);
   // Checks can take a while: the user may have paused it since, or
   // deleted it.
-  await host.routines.change(botId, (routines) => {
+  await host.routines.change(threadId, (routines) => {
     const was = routines.find((each) => each.id === id);
     if (changed && !was) throw new Error("The user has deleted that routine.");
     const now = Date.now();
+    const madeAt = was ? was.madeAt : now;
     const routine: Routine = {
+      ...(madeAt !== undefined && { madeAt }),
       enabled: enabled ?? was?.enabled ?? true,
       id,
       instructions,
@@ -216,7 +218,7 @@ export const setRoutine = async (
   return checks;
 };
 
-const tools = ({ botId, host, importing }: Run) => ({
+const tools = ({ threadId, host, importing }: Run) => ({
   set_routine: tool({
     description:
       "Create a routine that wakes you with its instructions whenever one of its triggers starts it, or change one by its id.",
@@ -246,7 +248,7 @@ const tools = ({ botId, host, importing }: Run) => ({
       { enabled, id, instructions, title, triggers: given },
       { abortSignal },
     ) => {
-      const current = host.routines.of(botId);
+      const current = host.routines.of(threadId);
       const changed = id ? current.find((each) => each.id === id) : undefined;
       if (id && !changed) throw new Error(`No routine has the id ${id}.`);
       if (!given && !changed) throw new Error("Say what starts it: triggers.");
@@ -256,7 +258,7 @@ const tools = ({ botId, host, importing }: Run) => ({
         )[0] ?? host.timeZone();
       const checks = await setRoutine(
         host,
-        botId,
+        threadId,
         {
           enabled: importing() ? false : enabled,
           id: changed?.id ?? randomUUID(),
@@ -270,21 +272,21 @@ const tools = ({ botId, host, importing }: Run) => ({
         },
         abortSignal,
       );
-      return { checks, routines: answer(host.routines.of(botId)) };
+      return { checks, routines: answer(host.routines.of(threadId)) };
     },
   }),
   delete_routine: tool({
     description: "Delete one of your routines by its id.",
     inputSchema: z.object({ id: z.string() }),
     execute: async ({ id }) => {
-      await remove(host, botId, id);
-      return answer(host.routines.of(botId));
+      await remove(host, threadId, id);
+      return answer(host.routines.of(threadId));
     },
   }),
 });
 
-const remove = (host: FeatureHost, botId: string, routineId: string) =>
-  host.routines.change(botId, (routines) =>
+const remove = (host: FeatureHost, threadId: string, routineId: string) =>
+  host.routines.change(threadId, (routines) =>
     routines.filter(({ id }) => id !== routineId),
   );
 
@@ -294,11 +296,11 @@ const senderChoices = Object.values(senders)
   .map(({ label, setup }) => `${label}: ${setup}`)
   .join(" ");
 
-const prompt = ({ botId, host }: Run) =>
+const prompt = ({ threadId, host }: Run) =>
   [
     `Routines wake you at set times, or when something happens. Set one with set_routine when the user wants something done later, regularly, or whenever something happens, picking the triggers that fit; tell them when it runs. For what happens in an app, use the app's own trigger when there is one, else a webhook when the app can call one, else a watch. Keep a trigger as narrow as what the user asked for: every run spends their usage. The user opens a webhook routine among your details to copy its URL and pick who calls it; tell them which to pick: ${senderChoices} You never see a webhook's secrets. A routine you change keeps its own timeZone, if it has one.`,
     `Your routines: ${JSON.stringify(
-      host.routines.of(botId).map((routine) => ({
+      host.routines.of(threadId).map((routine) => ({
         enabled: routine.enabled,
         id: routine.id,
         instructions: routine.instructions,
@@ -312,12 +314,12 @@ const prompt = ({ botId, host }: Run) =>
 
 export const triggers = defineFeature<TriggersCommands>({
   commands: {
-    delete: async ({ routineId }, { botId, host }) => {
-      await remove(host, botId!, routineId);
+    delete: async ({ routineId }, { threadId, host }) => {
+      await remove(host, threadId!, routineId);
       return null;
     },
-    test: async ({ routineId }, { botId, host }) => {
-      await host.routines.test(botId!, routineId);
+    test: async ({ routineId }, { threadId, host }) => {
+      await host.routines.test(threadId!, routineId);
       return null;
     },
   },

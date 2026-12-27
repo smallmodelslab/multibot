@@ -103,7 +103,7 @@ export const fits = <M extends { role: string }>(
   });
 };
 
-// How many of what waits for a bot one run reads: as many of the oldest as
+// How many of what waits for a thread one run reads: as many of the oldest as
 // fit a model's window together (the largest, without one), one at least.
 export const batchOf = (waiting: UserContent[], contextWindow = 0) => {
   const budget = budgetOf(contextWindow);
@@ -117,7 +117,7 @@ export const batchOf = (waiting: UserContent[], contextWindow = 0) => {
   return count;
 };
 
-// How many of a bot's oldest turns no model is sent again: none until it
+// How many of a thread's oldest turns no model is sent again: none until it
 // holds twice what fits the largest window, then all before what does, the
 // newest `batch` of the user's kept.
 export const unsent = (context: { role: string }[], batch = 1) =>
@@ -131,13 +131,13 @@ const quick = { multibots: { quick: true } };
 const isQuick = (options: Options["providerOptions"]) =>
   Boolean(options?.multibots?.quick);
 
-// The bots' models in the user's order, as one: each call goes to the first
+// The threads' models in the user's order, as one: each call goes to the first
 // that answers, with its own options and as much of the conversation as fits
-// it, the newest `batch()` messages of the user's whole. The first that can
-// be had leads: the run is told about it, fits its context to it and offers
-// the tools its provider runs. The rest are had only once a call reaches
-// them, so one that can't be, or is slow to, holds up nothing before it. A
-// run stopped (`signal`) stops waiting for one.
+// it, the newest `batch()` messages of the user's whole. The first that can be
+// had leads: the run is told about it, fits its context to it and offers the
+// tools its provider runs. The rest are had only once a call reaches them, so
+// one that can't be, or is slow to, holds up nothing before it. A run stopped
+// (`signal`) stops waiting for one.
 export const fallback = async (
   models: Fallback[],
   signal: AbortSignal,

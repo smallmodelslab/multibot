@@ -18,12 +18,12 @@ import {
   sha256,
 } from "./http";
 
-// The bots' email addresses, at a domain of ours: a user claims one name
+// The bot's email addresses, at a domain of ours: a user claims one name
 // there, for good, and their computers take what comes for it and send from
 // it. Resend receives and sends for the domain. A name is held by a secret of
 // its user's, whose hash is all that is kept, and each is a Durable Object
 // (./mailbox.ts). Only a user it is on for claims one: there are no accounts
-// here, so their Multibots Cloud stands for them, with requests signed as to
+// here, so their Multibot Cloud stands for them, with requests signed as to
 // it (`userHeaders`, src/shared/peer.ts), and MAIL_INVITES lists the invites
 // of those it is on for.
 //

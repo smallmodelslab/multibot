@@ -50,9 +50,9 @@ export const lessons = (team: {
         ? `What the team taught you, for everyone you work with: ${JSON.stringify(known.map(({ id, text }) => ({ id, text })))}`
         : "";
     },
-    tools: ({ asked, botId }) => {
+    tools: ({ asked, threadId }) => {
       const { id: ownerId, name: owner } = team.owner();
-      const its = team.personOf(botId)?.id === ownerId;
+      const its = team.personOf(threadId)?.id === ownerId;
       return {
         teach_team: tool({
           description: `Keep something for everyone who works with you: the team's decision, how it wants something done, or a better way to do a task. Use it when the user teaches you something the whole team should have, never for what concerns only them, which stays in this chat. ${
@@ -67,7 +67,7 @@ export const lessons = (team: {
               !all.some(({ id, waiting }) => id === replaces && !waiting)
             )
               throw new Error(`Nothing you know has the id ${replaces}.`);
-            const from = team.personOf(botId);
+            const from = team.personOf(threadId);
             if (!from) throw new Error("The user is no longer in the team.");
             const waiting = !its || asked() === null;
             const lesson: TeamLesson = {

@@ -9,16 +9,17 @@ import type { DraftCard, DraftEdit } from "../shared/features/drafts";
 import { draftsFeature } from "./features/drafts";
 import { MaybeSent } from "./plugins";
 import {
-  bot,
+  thread,
   folder,
   rested,
   server,
   started,
+  wake,
   type Said,
   type Server,
 } from "./rig";
 
-// The messages bots write (./features/drafts.ts), on servers of ./rig.ts
+// The messages threads write (./features/drafts.ts), on servers of ./rig.ts
 // with apps that keep what they are asked.
 
 type Args = Record<string, unknown>;
@@ -102,24 +103,27 @@ const begin = async (
       says,
     }),
   );
-  const { id: botId } = await one.bots.handle(bot("Ada"));
+  const { id: threadId } = await one.threads.handle(thread("Ada"));
   const put = async (path: string, text: string) => {
-    const at = join(dir, botId, "files", path);
+    const at = join(dir, threadId, "files", path);
     await mkdir(dirname(at), { recursive: true });
     await writeFile(at, text);
   };
   await put("report.txt", "One");
   return {
-    botId,
-    cards: () => cardsOf(one, botId),
+    threadId,
+    cards: () => cardsOf(one, threadId),
     decide: async (
       card: Card<DraftCard>,
       choice: string,
       edit?: Partial<DraftEdit>,
     ) => {
-      const { messages } = (await one.bots.handle({ botId, type: "bot.get" }))!;
-      await one.bots.handle({
-        botId,
+      const { messages } = (await one.threads.handle({
+        threadId,
+        type: "thread.get",
+      }))!;
+      await one.threads.handle({
+        threadId,
         cardId: card.id,
         choice,
         input: edit,
@@ -128,32 +132,31 @@ const begin = async (
         )!.id,
         type: "card.decide",
       });
-      return (await cardsOf(one, botId)).find(({ id }) => id === card.id)!;
+      return (await cardsOf(one, threadId)).find(({ id }) => id === card.id)!;
     },
     dir,
     end: async () => {
-      await one.bots.close();
+      await one.threads.close();
       await rm(dir, { force: true, recursive: true });
     },
     one,
     put,
     says,
-    // Has the bot run, asked by the user or by another bot, until it rests
-    // with that many messages of its own.
-    run: async (replies: number, from?: string) => {
-      await one.bots.handle({
-        botId,
+    // Has the bot run, asked by the user, until it rests with that many messages
+    // of its own.
+    run: async (replies: number) => {
+      await one.threads.handle({
+        threadId,
         text: "Go",
-        type: "bot.send",
+        type: "thread.send",
         uploads: [],
-        ...(from ? { from } : {}),
       });
-      return rested(one, botId, replies);
+      return rested(one, threadId, replies);
     },
   };
 };
-const cardsOf = async ({ bots }: Server, botId: string) =>
-  (await bots.handle({ botId, type: "bot.get" }))!.messages.flatMap(
+const cardsOf = async ({ threads }: Server, threadId: string) =>
+  (await threads.handle({ threadId, type: "thread.get" }))!.messages.flatMap(
     ({ cards }) => (cards ?? []) as Card<DraftCard>[],
   );
 
@@ -282,7 +285,7 @@ test("a file changed since stops the send, and what fails keeps the draft", asyn
     // A server that stopped as it sent one doesn't know whether it went.
     fail = null;
     const tried = made.ran.length;
-    await at.one.replica.write(at.botId, "drafts.json", () => ({
+    await at.one.replica.write(at.threadId, "drafts.json", () => ({
       data: { sends: { [card!.id]: "sending" } },
     }));
     const stoppedThen = await at.decide(card!, "send");
@@ -361,8 +364,8 @@ test("with drafts off, what the user asks for goes out at once, and the rest wai
     asked,
   );
   try {
-    await at.one.bots.handle({
-      botId: at.botId,
+    await at.one.threads.handle({
+      threadId: at.threadId,
       feature: "drafts",
       input: { off: true },
       name: "setOff",
@@ -372,9 +375,9 @@ test("with drafts off, what the user asks for goes out at once, and the rest wai
     assert.deepEqual(await at.cards(), []);
     assert.equal(made.ran[0]![0], "GMAIL_SEND_EMAIL");
 
-    // Another bot asks, not the user.
-    const { id: other } = await at.one.bots.handle(bot("Bo"));
-    await at.run(3, other);
+    // What wakes it isn't the user.
+    await wake(at.one, at.threadId, "Go");
+    await rested(at.one, at.threadId, 3);
     assert.equal((await at.cards()).length, 1);
     assert.equal(made.ran.length, 1);
 
@@ -391,11 +394,11 @@ test("with drafts off, what the user asks for goes out at once, and the rest wai
 test("a draft another server wrote goes out through that server's apps", async () => {
   const made = apps();
   const at = await begin(made, [calls(email())]);
-  const { botId, dir } = at;
+  const { threadId, dir } = at;
   const away = await folder();
   try {
     await at.run(2);
-    await at.one.bots.close();
+    await at.one.threads.close();
     // The bot moves to another server, whose apps are others.
     const here = apps();
     const others = new Map<string, Server>();
@@ -418,21 +421,24 @@ test("a draft another server wrote goes out through that server's apps", async (
         }),
       ),
     );
-    const { messages } = (await two.bots.handle({ botId, type: "bot.get" }))!;
+    const { messages } = (await two.threads.handle({
+      threadId,
+      type: "thread.get",
+    }))!;
     const message = messages.find(({ cards }) => cards)!;
-    await two.bots.handle({
-      botId,
+    await two.threads.handle({
+      threadId,
       cardId: message.cards![0]!.id,
       choice: "send",
       messageId: message.id,
       type: "card.decide",
     });
-    const [card] = await cardsOf(two, botId);
+    const [card] = await cardsOf(two, threadId);
     assert.equal(card!.data.outcome, "sent");
     assert.deepEqual([made.ran.length, here.ran.length], [1, 0]);
     assert.deepEqual(made.held, ["report.txt: One"]);
-    await others.get("one")!.bots.close();
-    await two.bots.close();
+    await others.get("one")!.threads.close();
+    await two.threads.close();
   } finally {
     await at.end();
     await rm(away, { force: true, recursive: true });
@@ -448,8 +454,8 @@ test("a copyable message never goes out even with drafts off", async () => {
   };
   const at = await begin(made, [{ tool: "draft_message", input }, "Ready."]);
   try {
-    await at.one.bots.handle({
-      botId: at.botId,
+    await at.one.threads.handle({
+      threadId: at.threadId,
       feature: "drafts",
       input: { off: true },
       name: "setOff",

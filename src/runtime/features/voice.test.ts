@@ -9,7 +9,7 @@ import type { ChatCard, MemoCard } from "../../shared/features/voice";
 import { hearingRate, wav } from "../../shared/hearing";
 import { kept, voice } from "./voice";
 import type { OwnModels, SpeechModel } from "../ownModels";
-import { bot, folder, rested, server, started, type Said } from "../rig";
+import { thread, folder, rested, server, started, type Said } from "../rig";
 import { serverVoice } from "../voice";
 
 // Voice memos, dictation and what a voice chat leaves, on a server of
@@ -76,7 +76,7 @@ const withVoice = async (
   says: Said[],
   act: (
     one: Awaited<ReturnType<typeof started>>,
-    botId: string,
+    threadId: string,
     told: string[],
   ) => Promise<void>,
   hasVoice = true,
@@ -101,10 +101,10 @@ const withVoice = async (
     }),
   );
   try {
-    const { id } = await one.bots.handle(bot("Ada"));
+    const { id } = await one.threads.handle(thread("Ada"));
     await act(one, id, told);
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 };
@@ -116,19 +116,19 @@ const heard = Buffer.from(wav(new Float32Array(hearingRate))).toString(
 test("a bot answers with a voice memo, its sound had once it is played", () =>
   withVoice(
     [{ input: { text: "It's *sunny*." }, tool: "send_voice_memo" }, ""],
-    async (one, botId) => {
-      await one.bots.handle({
-        botId,
+    async (one, threadId) => {
+      await one.threads.handle({
+        threadId,
         text: "Tell me the weather",
-        type: "bot.send",
+        type: "thread.send",
         uploads: [],
       });
-      const { bot: shown, messages } = await rested(one, botId, 1);
+      const { thread: shown, messages } = await rested(one, threadId, 1);
       const [message] = messages.filter(({ role }) => role === "bot");
       const card = message!.cards![0] as Card<MemoCard>;
       // It asks nothing of the user, so the bot doesn't wait for them.
       assert.equal(card.state, "done");
-      assert.equal(shown.waiting, undefined);
+      assert.equal(shown.waiting, 0);
       assert.equal(message!.text, "Voice memo: It's *sunny*.");
       assert.equal(card.data.seconds, 1);
       assert.equal(card.data.levels!.length, 48);
@@ -138,8 +138,8 @@ test("a bot answers with a voice memo, its sound had once it is played", () =>
       ) as { input: string; voice: string };
       assert.deepEqual([said.input, said.voice], ["It's sunny.", "ada"]);
 
-      const clip = (await one.bots.handle({
-        botId,
+      const clip = (await one.threads.handle({
+        threadId,
         feature: "voice",
         input: { id: card.data.id },
         name: "memo",
@@ -148,8 +148,8 @@ test("a bot answers with a voice memo, its sound had once it is played", () =>
       const sound = Buffer.from(clip.audio, "base64");
       assert.equal(sound.readUInt32LE(40), sound.length - 44);
       await assert.rejects(
-        one.bots.handle({
-          botId,
+        one.threads.handle({
+          threadId,
           feature: "voice",
           input: { id: "../../bot" },
           name: "memo",
@@ -162,14 +162,14 @@ test("a bot answers with a voice memo, its sound had once it is played", () =>
 test("with no speech model, the bot is told what a voice memo takes", () =>
   withVoice(
     [{ input: { text: "Hello" }, tool: "send_voice_memo" }, "I can't yet."],
-    async (one, botId, told) => {
-      await one.bots.handle({
-        botId,
+    async (one, threadId, told) => {
+      await one.threads.handle({
+        threadId,
         text: "Send me a voice memo",
-        type: "bot.send",
+        type: "thread.send",
         uploads: [],
       });
-      const { messages } = await rested(one, botId, 1);
+      const { messages } = await rested(one, threadId, 1);
       assert.equal(messages.at(-1)!.text, "I can't yet.");
       assert.ok(told.at(-1)!.includes("Voice memos take a speech model"));
     },
@@ -177,10 +177,10 @@ test("with no speech model, the bot is told what a voice memo takes", () =>
   ));
 
 test("what the user dictates is written down, by ChatGPT's when it is first", async () => {
-  await withVoice([], async (one, botId) => {
+  await withVoice([], async (one, threadId) => {
     assert.equal(
-      await one.bots.handle({
-        botId,
+      await one.threads.handle({
+        threadId,
         feature: "voice",
         input: { audio: heard },
         name: "transcribe",
@@ -202,34 +202,39 @@ test("what the user dictates is written down, by ChatGPT's when it is first", as
 });
 
 test("a voice chat leaves its length and what was said in it", () =>
-  withVoice(["Sunny, all day."], async (one, botId) => {
+  withVoice(["Sunny, all day."], async (one, threadId) => {
     const call = async () => {
-      const { callId } = await one.bots.handle({
-        botId,
+      const { callId } = await one.threads.handle({
+        threadId,
         sdp: null,
         type: "voice.start",
       });
       return {
         callId,
-        stop: () => one.bots.handle({ botId, callId, type: "voice.stop" }),
+        stop: () =>
+          one.threads.handle({ threadId, callId, type: "voice.stop" }),
       };
     };
     const { callId, stop } = await call();
-    const listened = one.bots.handle({ botId, callId, type: "voice.listen" });
-    await one.bots.handle({
+    const listened = one.threads.handle({
+      threadId,
+      callId,
+      type: "voice.listen",
+    });
+    await one.threads.handle({
       audio: heard,
-      botId,
+      threadId,
       callId,
       type: "voice.hear",
     });
     assert.ok((await listened).clip);
     await stop();
-    const { messages } = await rested(one, botId, 2);
+    const { messages } = await rested(one, threadId, 2);
     const card = messages.at(-1)!.cards![0] as Card<ChatCard>;
     assert.equal(messages.at(-1)!.text, "Voice chat, 0:00");
     assert.deepEqual(
-      await one.bots.handle({
-        botId,
+      await one.threads.handle({
+        threadId,
         feature: "voice",
         input: { id: card.data.id },
         name: "chat",
@@ -243,8 +248,8 @@ test("a voice chat leaves its length and what was said in it", () =>
 
     // One in which nothing was said leaves nothing.
     await (await call()).stop();
-    await one.bots.exclusive(botId, async () => {});
-    const after = await one.bots.handle({ botId, type: "bot.get" });
+    await one.threads.exclusive(threadId, async () => {});
+    const after = await one.threads.handle({ threadId, type: "thread.get" });
     assert.equal(after!.messages.length, messages.length);
   }));
 

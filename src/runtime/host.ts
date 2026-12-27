@@ -1,4 +1,4 @@
-// The native messaging host Chrome starts for the Multibots extension: the
+// The native messaging host Chrome starts for the Multibot extension: the
 // runtime's `browser-host <folder> <origin>`, through the script in the
 // folder it set Chrome up with (./browser.ts). It only passes messages
 // between the extension's stdio, which Chrome frames with their length, and
@@ -34,17 +34,17 @@ export const browserHost = (folder: string, origin: string | undefined) => {
   // Chrome names the extension that started it first.
   const { origin: expected } = read<{ origin: string }>(
     "host.json",
-    "Set up Chrome in Multibots' settings.",
+    "Set up Chrome in Multibot's settings.",
   );
   if (origin !== expected)
-    fail("This extension is not the one Multibots set up.");
+    fail("This extension is not the one Multibot set up.");
   const { socket: path, token } = read<{ socket: string; token: string }>(
     "connection.json",
-    "Start Multibots on this computer.",
+    "Start Multibot on this computer.",
   );
 
   const socket = connect(path);
-  socket.on("error", () => fail("Start Multibots on this computer."));
+  socket.on("error", () => fail("Start Multibot on this computer."));
   socket.on("close", () => process.exit(0));
   socket.write(`${JSON.stringify({ token })}\n`);
 

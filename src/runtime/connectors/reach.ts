@@ -52,7 +52,7 @@ const open = async (name: string, way: Way): Promise<Client> => {
     await import("@modelcontextprotocol/client");
   const made = () =>
     new Client(
-      { name: "multibots", title: "Multibots", version },
+      { name: "multibots", title: "Multibot", version },
       {
         // What an app answers is the bot's to judge, not held back for how
         // it describes itself.

@@ -4,16 +4,7 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./board": "./src/Whiteboard.tsx",
     "./files": "./src/files.ts",
-    "./scene": "./src/scene.ts",
-    "./vite": "./src/vite.ts"
-  },
-  "dependencies": {
-    "@excalidraw/excalidraw": "0.18.1"
-  },
-  "peerDependencies": {
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "./scene": "./src/scene.ts"
   }
 }

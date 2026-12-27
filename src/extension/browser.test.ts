@@ -16,8 +16,8 @@ import type { Card } from "@wrkrsh/multibots-runtime";
 import { Browser } from "../runtime/browser";
 import { vault } from "../runtime/features/vault";
 import {
-  bot as newBot,
-  folder as botsFolder,
+  thread as newThread,
+  folder as dataFolder,
   rested,
   server,
   started,
@@ -29,7 +29,7 @@ import { botTools, localShell } from "../runtime/tools";
 import { feedItems, members, serveFixtures } from "./fixtures";
 
 // A bot's browser tool against a real Chrome, with the built extension
-// loaded and the native messaging host set up as Multibots sets it up, in a
+// loaded and the native messaging host set up as Multibot sets it up, in a
 // profile of its own. Run `bun run build` first. CHROME names the browser
 // when it is not Google Chrome where it usually is.
 
@@ -178,9 +178,14 @@ after(async () => {
   await rm(scratch, { force: true, recursive: true });
 });
 
-const toolsOf = (bot: string) =>
+const toolsOf = (thread: string) =>
   botTools({
-    browser: { bot, name: `Bot ${bot}`, onUse: () => {}, send: browser.send },
+    browser: {
+      name: () => `Thread ${thread}`,
+      thread,
+      onUse: () => {},
+      send: browser.send,
+    },
     folder,
     shell: localShell(() => {
       throw new Error("No other computers here.");
@@ -204,20 +209,20 @@ const toolsOf = (bot: string) =>
 type Input = Parameters<
   NonNullable<ReturnType<typeof toolsOf>["browser"]>["execute"]
 >[0];
-const use = (bot: string, input: Partial<Input>) =>
-  toolsOf(bot).browser!.execute!(input as Input, {
+const use = (thread: string, input: Partial<Input>) =>
+  toolsOf(thread).browser!.execute!(input as Input, {
     context: {},
     messages: [],
     toolCallId: "test",
   }) as Promise<{ text: string; images: string[] }>;
 
-const outlineOf = (bot: string, tab: number) =>
+const outlineOf = (thread: string, tab: number) =>
   // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
-  use(bot, { action: "snapshot", tab }).then(({ text }) => text);
+  use(thread, { action: "snapshot", tab }).then(({ text }) => text);
 
-const navigate = (bot: string, tab: number, url: string) =>
+const navigate = (thread: string, tab: number, url: string) =>
   // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
-  use(bot, { action: "navigate", tab, url });
+  use(thread, { action: "navigate", tab, url });
 // The page a form was sent to, once it is there.
 const arrived = async (look: () => Promise<string>) => {
   for (let tries = 0; tries < 100; tries += 1) {
@@ -227,9 +232,9 @@ const arrived = async (look: () => Promise<string>) => {
   }
   throw new Error("The form was sent nowhere.");
 };
-const pictureOf = (bot: string, tab: number) =>
+const pictureOf = (thread: string, tab: number) =>
   // oxlint-disable-next-line react/rules-of-hooks -- this file's use, not React's
-  use(bot, { action: "screenshot", tab }).then(({ images }) => images[0]!);
+  use(thread, { action: "screenshot", tab }).then(({ images }) => images[0]!);
 
 // A picture's first 600 rows. Its height changes while Chrome's bar about the
 // debugger slides in, and a PNG's row depends on those above it alone.
@@ -354,7 +359,7 @@ test("what a bot stops waiting for stops in Chrome too", async () => {
   const reading = browser.send(
     {
       action: "scroll_capture",
-      bot: "a",
+      thread: "a",
       maxSteps: 300,
       ref: refOf(outline, 'dialog "Members"'),
       tab,
@@ -383,7 +388,7 @@ test("scroll_capture waits for a page that loads more at its end, and what loads
   assert.equal(count(lines, "End of feed"), 1);
 });
 
-test("an extension Chrome loaded before Multibots updated it reloads into this one", async () => {
+test("an extension Chrome loaded before Multibot updated it reloads into this one", async () => {
   const { socket: path, token } = JSON.parse(
     await readFile(join(scratch, "home", "browser", "connection.json"), "utf8"),
   ) as { socket: string; token: string };
@@ -399,16 +404,16 @@ test("an extension Chrome loaded before Multibots updated it reloads into this o
 // A vault on a server of its own, its model saying what `says` has, whose
 // Chrome is this one.
 const vaultServer = async (says: Said[], asked: string[]) => {
-  const dir = await botsFolder();
+  const dir = await dataFolder();
   const one = await started(
     server({ asked, browser, dir, features: [vault], says }),
   );
-  const { id: botId } = await one.bots.handle(newBot("Ada"));
+  const { id: threadId } = await one.threads.handle(newThread("Ada"));
   const ask = <K extends keyof VaultCommands>(
     name: K,
     input: VaultCommands[K]["input"],
   ) =>
-    one.bots.handle({
+    one.threads.handle({
       feature: "vault",
       input,
       name,
@@ -419,20 +424,28 @@ const vaultServer = async (says: Said[], asked: string[]) => {
   const run = async (text: string, ...steps: Said[]) => {
     says.push(...steps);
     const before = asked.length;
-    await one.bots.handle({ botId, text, type: "bot.send", uploads: [] });
-    const detail = await rested(one, botId, (replies += 1), 60_000);
+    await one.threads.handle({
+      text,
+      threadId,
+      type: "thread.send",
+      uploads: [],
+    });
+    const detail = await rested(one, threadId, (replies += 1), 60_000);
     return { detail, read: asked.slice(before).join("\n") };
   };
   const close = async () => {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   };
-  return { ask, botId, close, one, run, shown: () => (replies += 1) };
+  return { ask, threadId, close, one, run, shown: () => (replies += 1) };
 };
 
 test("a bot signs in with the vault, or a form the user fills in, and never sees what went in", async () => {
   const asked: string[] = [];
-  const { ask, botId, close, one, run, shown } = await vaultServer([], asked);
+  const { ask, threadId, close, one, run, shown } = await vaultServer(
+    [],
+    asked,
+  );
   const password = "correct horse battery";
   const code = "open sesame 42";
   try {
@@ -457,11 +470,11 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     const elsewhere = logins.find((each) => each !== login)!;
 
     const opened = tabOf(
-      (await use(botId, { action: "open", url: `${fixtures.url}sign-in` }))
+      (await use(threadId, { action: "open", url: `${fixtures.url}sign-in` }))
         .text,
     );
-    const look = () => outlineOf(botId, opened);
-    const picture = () => pictureOf(botId, opened);
+    const look = () => outlineOf(threadId, opened);
+    const picture = () => pictureOf(threadId, opened);
     const fields = (outline: string) => [
       { kind: "username", ref: refOf(outline, 'textbox "Email"') },
       { kind: "password", ref: refOf(outline, 'textbox "Password"') },
@@ -504,7 +517,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
       tool: "fill_from_vault",
     });
     assert.match(filled.read, /Filled\./);
-    await use(botId, {
+    await use(threadId, {
       action: "click",
       ref: refOf(outline, '"Show password"'),
       tab: opened,
@@ -518,7 +531,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
       );
 
     // Sent, it is in the page's text, title and address, but not to the bot.
-    await use(botId, {
+    await use(threadId, {
       action: "click",
       ref: refOf(outline, 'button "Sign in"'),
       tab: opened,
@@ -535,7 +548,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     // A picture of it is one of any password as long, once it was filled.
     const said = async (password: string) => {
       const query = new URLSearchParams({ password, user: "ada" });
-      await navigate(botId, opened, `${fixtures.url}signed-in?${query}`);
+      await navigate(threadId, opened, `${fixtures.url}signed-in?${query}`);
       return top(await picture());
     };
     const other = "another horse battery";
@@ -547,7 +560,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
       username: "other",
       website: fixtures.url,
     });
-    await navigate(botId, opened, `${fixtures.url}sign-in`);
+    await navigate(threadId, opened, `${fixtures.url}sign-in`);
     const otherLogin = (await ask("list", null)).logins.find(
       ({ username }) => username === "other",
     )!;
@@ -563,7 +576,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     assert.equal(await said(other), dots);
 
     // What isn't saved, the user types into a card.
-    await navigate(botId, opened, `${fixtures.url}sign-in`);
+    await navigate(threadId, opened, `${fixtures.url}sign-in`);
     shown();
     const { detail } = await run("Sign in as Grace", {
       input: {
@@ -577,15 +590,15 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
     const message = detail.messages.findLast(({ cards }) => cards)!;
     const card = message.cards![0] as Card<FormCard>;
     assert.equal(card.data.where, fixtures.url.slice(0, -1));
-    await one.bots.handle({
-      botId,
+    await one.threads.handle({
+      threadId,
       cardId: card.id,
       choice: "fill",
       input: { save: true, values: ["grace@example.com", code] },
       messageId: message.id,
       type: "card.decide",
     });
-    const woken = await rested(one, botId, shown(), 60_000);
+    const woken = await rested(one, threadId, shown(), 60_000);
     const answered = woken.messages.find(({ id }) => id === message.id)!
       .cards![0] as Card<FormCard>;
     assert.deepEqual(
@@ -612,7 +625,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
 
     // Nothing of either is in what the bot keeps or was asked.
     const kept = JSON.stringify(
-      await one.bots.handle({ botId, type: "bot.get" }),
+      await one.threads.handle({ threadId, type: "thread.get" }),
     );
     for (const secret of [
       password,
@@ -624,7 +637,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
       assert.ok(!asked.join("\n").includes(secret), secret);
       assert.ok(!kept.includes(secret), secret);
     }
-    await use(botId, { action: "close", tab: opened });
+    await use(threadId, { action: "close", tab: opened });
   } finally {
     await close();
   }
@@ -632,7 +645,7 @@ test("a bot signs in with the vault, or a form the user fills in, and never sees
 
 test("contact info fills an address, lists included, and reads as dots", async () => {
   const asked: string[] = [];
-  const { ask, botId, close, run } = await vaultServer([], asked);
+  const { ask, threadId, close, run } = await vaultServer([], asked);
   try {
     await ask("saveContact", {
       address_line_1: "12 Analytical Row",
@@ -651,10 +664,10 @@ test("contact info fills an address, lists included, and reads as dots", async (
     });
     const [home] = (await ask("list", null)).contacts;
     const tab = tabOf(
-      (await use(botId, { action: "open", url: `${fixtures.url}address` }))
+      (await use(threadId, { action: "open", url: `${fixtures.url}address` }))
         .text,
     );
-    const outline = (await use(botId, { action: "snapshot", tab })).text;
+    const outline = (await use(threadId, { action: "snapshot", tab })).text;
     const { read } = await run(
       "Fill in my address",
       { input: {}, tool: "list_vault" },
@@ -673,7 +686,7 @@ test("contact info fills an address, lists included, and reads as dots", async (
       },
     );
     assert.match(read, /Home, with first_name, last_name, address_line_1/);
-    const filled = (await use(botId, { action: "snapshot", tab })).text;
+    const filled = (await use(threadId, { action: "snapshot", tab })).text;
     assert.equal(filled.match(/= "•••"/g)?.length, 3);
     assert.doesNotMatch(filled + asked.join("\n"), /Analytical|Lovelace/);
   } finally {

@@ -4,7 +4,7 @@ import type { FeatureHost } from "../../features";
 import { MaybeSent } from "../../plugins";
 import { addressOf, arrived, kept, link, mailOf, type Held } from "./inbox";
 
-// The bots' address at a domain of the user's own that Resend receives and
+// The threads' address at a domain of the user's own that Resend receives and
 // sends for, on the user's Resend API key, in place of one at the relay. Its
 // mail is taken by asking Resend for what came, so nothing has to reach this
 // computer from outside.
@@ -69,9 +69,9 @@ export const linkResend = async (
   const wanted = address.trim().toLowerCase();
   const held = await addressOf(host);
   if (held && !(held.resend && held.address === wanted))
-    throw new Error(`Your bots have an address already: ${held.address}.`);
+    throw new Error(`There is an address already: ${held.address}.`);
   if (!/^[a-z0-9._-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(wanted))
-    throw new Error("Type an address such as bots@example.com.");
+    throw new Error("Type an address such as bot@example.com.");
   const [name, at] = wanted.split("@") as [string, string];
   let domain: Domain | undefined;
   for (let after = ""; !domain;) {
@@ -99,7 +99,7 @@ export const linkResend = async (
   });
 };
 
-// Whether mail to this address is the bots': their own, or an alias of it.
+// Whether mail to this address is the threads': their own, or an alias of it.
 const ours = (address: string, to: string) => {
   const [name, at] = address.split("@");
   const [local, domain] = to.toLowerCase().split("@");
@@ -161,7 +161,7 @@ const lateMs = 60_000;
 // server so it is not read again.
 const others = new WeakMap<FeatureHost, Set<string>>();
 
-// Takes what came to the bots' address since it last looked, and looks from
+// Takes what came to the threads' address since it last looked, and looks from
 // there next time once all of it is kept.
 export const collectResend = async (host: FeatureHost, held: Held) => {
   const { address, resend: linked, secret } = held;

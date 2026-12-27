@@ -11,8 +11,8 @@ import { meeting } from "../shared/routines";
 import { fallback, type Fallback } from "./fallback";
 import { timeIn } from "./zone";
 
-// What starts routines and what came of it, as bots.ts keeps it with each
-// bot's runs, in the one write of its run state: so whichever server writes
+// What starts routines and what came of it, as threads.ts keeps it with each
+// thread's runs, in the one write of its run state: so whichever server writes
 // the bot next knows what was taken, what waits and what ran.
 
 // Each routine's newest runs; when those of the last hour started; and what
@@ -42,7 +42,7 @@ const hourMs = 60 * 60_000;
 const limited = "Automation run rate limit exceeded";
 const keptIds = 200;
 
-// The id in a bot's inbox of what started one of its routines.
+// The id in a thread's inbox of what started one of its routines.
 const runPrefix = "routine:";
 const short = (id: string) =>
   createHash("sha256").update(id).digest("base64url").slice(0, 12);
@@ -61,7 +61,7 @@ export const takes = (runs: Runs, routineId: string, id: string) => {
 
 // A run of a routine, kept as its newest: its id in the bot's inbox, or null
 // for one past the hour's limits, which fails and isn't tried again. `all` is
-// every bot's runs.
+// every thread's runs.
 export const begin = (
   runs: Runs,
   all: Runs[],

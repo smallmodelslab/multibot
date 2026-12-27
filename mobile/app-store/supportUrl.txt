@@ -1,1 +1,1 @@
-https://github.com/smallmodelslab/multibots/issues
+https://github.com/smallmodelslab/multibot/issues

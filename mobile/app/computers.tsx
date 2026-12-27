@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Linking, ScrollView, Text, TextInput, View } from "react-native";
 
 import { formatCode, normalizeCode } from "../../src/shared/peer";
-import { addComputer, messageOf, useComputers } from "../src/data";
+import { addComputer, messageOf, outdated, useComputers } from "../src/data";
 import { colors, Group, Note, Row } from "../src/ui";
 
 const fieldStyle = {
@@ -53,7 +53,9 @@ export default function Computers() {
               <Row first={index === 0} key={host.id}>
                 <View
                   style={{
-                    backgroundColor: colors.green,
+                    backgroundColor: outdated(host)
+                      ? colors.tertiary
+                      : colors.green,
                     borderRadius: 4,
                     height: 8,
                     width: 8,
@@ -64,11 +66,12 @@ export default function Computers() {
                     {host.name}
                   </Text>
                   <Text style={{ color: colors.secondary, fontSize: 15 }}>
-                    {!host.server
-                      ? host.os
-                      : host.model
-                        ? `${host.os}, a server on ${host.model}`
-                        : `${host.os}, a server with no model set up`}
+                    {outdated(host) ??
+                      (!host.serves
+                        ? host.os
+                        : host.model
+                          ? `${host.os}, a server on ${host.model}`
+                          : `${host.os}, a server with no model set up`)}
                   </Text>
                 </View>
               </Row>
@@ -138,9 +141,9 @@ export default function Computers() {
             <Note color={colors.red}>{problem}</Note>
           ) : (
             <Note>
-              A computer running Multibots on this phone's Tailscale account,
-              and the pairing code in its Settings. Your other computers are
-              found through it.
+              A computer running Multibot on this phone's Tailscale account, and
+              the pairing code in its Settings. Your other computers are found
+              through it.
             </Note>
           )}
         </View>

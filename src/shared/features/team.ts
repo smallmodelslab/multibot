@@ -1,9 +1,9 @@
-import type { Accessories, Bot, Command } from "@wrkrsh/multibots-runtime";
+import type { Accessories, Thread, Command } from "@wrkrsh/multibots-runtime";
 
-// Team bots (relay/src/team.ts): a bot shared with other people, hosted in an
-// object of its own at the relay. Each person in it, its owner or a member,
-// has an address there and a code of their own, which their requests are
-// signed with as one computer's to another are (src/shared/peer.ts).
+// Team bots (relay/src/team.ts): a bot shared with other people, hosted
+// in an object of its own at the relay. Each person in it, its owner or a
+// member, has an address there and a code of their own, which their requests
+// are signed with as one computer's to another are (src/shared/peer.ts).
 
 // What its owner sets of a team bot.
 export type TeamBot = {
@@ -42,24 +42,24 @@ export type TeamView = Omit<TeamBot, "instructions"> & {
   members: TeamMember[] | null;
   lessons: TeamLesson[] | null;
   // Their own chat with it, which nobody else in it sees, as a window lists a
-  // bot: its id is `teamBotId`, and so is its server's.
-  chat: Bot;
+  // thread: its id is `teamThreadId`, and so is its server's.
+  chat: Thread;
 };
 
-// A team bot's id as a window has it, one of the feature's own
+// A chat's id as a window has it, one of the feature's own
 // (`Feature.elsewhere`).
 const prefix = "team-";
-export const teamBotId = (team: string) => `${prefix}${team}`;
-export const teamOf = (botId: string) =>
-  botId.startsWith(prefix) ? botId.slice(prefix.length) : null;
+export const teamThreadId = (team: string) => `${prefix}${team}`;
+export const teamOf = (threadId: string) =>
+  threadId.startsWith(prefix) ? threadId.slice(prefix.length) : null;
 
-// What someone may ask of their own chat: what a window asks of a bot, but to
-// change or delete the bot, and what a hosted bot has none of, voice chats and
-// texts to send.
+// What someone may ask of their own chat: what a window asks of a thread, but
+// to change or delete it, and what a hosted bot has none of, voice chats
+// and texts to send.
 export const chatAsks = [
-  "bot.get",
-  "bot.send",
-  "bot.stop",
+  "thread.get",
+  "thread.send",
+  "thread.stop",
   "card.decide",
   // Testing and deleting a routine.
   "feature",
@@ -76,14 +76,14 @@ export const chatAsks = [
   "whiteboard.save",
 ] as const satisfies Command["type"][];
 type Asked = Extract<Command, { type: (typeof chatAsks)[number] }>;
-type InChat<C> = C extends unknown ? Omit<C, "botId" | "from"> : never;
+type InChat<C> = C extends unknown ? Omit<C, "threadId"> : never;
 export type ChatCommand = InChat<Asked>;
 
 // What someone in a team asks of it, by path. Only its owner asks what is
 // under "/owner".
 export type TeamAsks = {
   "/view": { input: null; result: TeamView };
-  // Answers as a server does for a bot.
+  // Answers as a server does for a thread.
   "/chat": { input: ChatCommand; result: unknown };
   // Their chat goes with them, as it does for a member its owner removes.
   "/leave": { input: null; result: null };
@@ -108,7 +108,7 @@ export type TeamEvent =
   | { whiteboard: true }
   | { gone: true };
 
-// What makes a team bot, at POST /team: an invite to Multibots Cloud and an
+// What makes a team bot, at POST /team: an invite to Multibot Cloud and an
 // Anthropic API key, its owner's name, the code they will sign with and their
 // time zone, and the bot. They pick its id and their own there, so what they
 // keep before asking reaches it though the answer never comes.
@@ -160,7 +160,7 @@ export type TeamCommands = {
   };
   join: { input: { link: string }; result: string };
   // Something of `TeamAsks`, of one of them. Leaving one, as deleting the
-  // user's own, is what `bot.delete` asks of it, and pinning it `bot.update`.
+  // user's own, is what `thread.delete` asks of it, and pinning it `thread.update`.
   ask: {
     input: { [P in keyof TeamAsks]: TeamAsk<P> }[keyof TeamAsks];
     result: unknown;

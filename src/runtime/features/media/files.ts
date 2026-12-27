@@ -3,7 +3,7 @@ import { resolve, sep } from "node:path";
 import type { Disk } from "../../disk";
 import { pictureOf, type Picture } from "../../pictures";
 
-// The images a bot hands a model.
+// The images a thread hands a model.
 
 export const dataUrl = ({ data, type }: Picture) =>
   `data:${type};base64,${data.toString("base64")}`;
@@ -11,7 +11,7 @@ export const dataUrl = ({ data, type }: Picture) =>
 // What every model takes together, at most.
 const mostBytes = 35 * 1024 * 1024;
 
-// The images at `paths` in a bot's library, by path.
+// The images at `paths` in a thread's library, by path.
 export const readPictures = async (
   disk: Disk,
   folder: string,

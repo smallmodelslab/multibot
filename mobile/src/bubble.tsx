@@ -17,7 +17,7 @@ import Animated, {
 import Svg, { Path } from "react-native-svg";
 
 import { previewOf } from "../../src/shared/preview";
-import type { Attachment, Bot, Message } from "@wrkrsh/multibots-runtime";
+import type { Attachment, Message } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
 import type { CopyDraft } from "../../src/shared/features/drafts";
 import { CopyDraftCard } from "./copy-draft";
@@ -45,12 +45,12 @@ const Tail = ({ color, mine }: { color: string; mine: boolean }) => (
   </Svg>
 );
 
-type Attached = { bot: Pick<Bot, "id">; file: Attachment };
+type Attached = { file: Attachment; threadId: string };
 
-const AttachedImage = ({ bot, file }: Attached) => {
-  const url = useDataUrl(bot.id, file);
+const AttachedImage = ({ file, threadId }: Attached) => {
+  const url = useDataUrl(threadId, file);
   return (
-    <Pressable onPress={() => openFile(bot.id, file.path).catch(showError)}>
+    <Pressable onPress={() => openFile(threadId, file.path).catch(showError)}>
       <Image
         contentFit="cover"
         source={url}
@@ -66,9 +66,9 @@ const AttachedImage = ({ bot, file }: Attached) => {
   );
 };
 
-const AttachedFile = ({ bot, file }: Attached) => (
+const AttachedFile = ({ file, threadId }: Attached) => (
   <Pressable
-    onPress={() => openFile(bot.id, file.path).catch(showError)}
+    onPress={() => openFile(threadId, file.path).catch(showError)}
     style={{
       alignItems: "center",
       backgroundColor: colors.fill,
@@ -89,17 +89,17 @@ const AttachedFile = ({ bot, file }: Attached) => (
 );
 
 export const Bubble = ({
-  bot,
   color,
   message,
   onLongPress,
   tail,
+  threadId,
 }: {
-  bot: Pick<Bot, "id">;
   color: string;
   message: Message;
   onLongPress?: () => void;
   tail: boolean;
+  threadId: string;
 }) => {
   const dark = useColorScheme() === "dark";
   // Held down, natively, so that the markdown's own text view, which takes
@@ -169,9 +169,9 @@ export const Bubble = ({
         >
           {message.attachments?.map((file) =>
             file.type.startsWith("image/") ? (
-              <AttachedImage bot={bot} file={file} key={file.path} />
+              <AttachedImage file={file} key={file.path} threadId={threadId} />
             ) : (
-              <AttachedFile bot={bot} file={file} key={file.path} />
+              <AttachedFile file={file} key={file.path} threadId={threadId} />
             ),
           )}
           {copy ? (
@@ -183,10 +183,10 @@ export const Bubble = ({
           ) : message.draft ? (
             <View>
               <DraftCard
-                bot={bot}
                 draft={message.draft}
                 fill={fill}
                 messageId={message.id}
+                threadId={threadId}
               />
               {tail ? <Tail color={fill} mine={mine} /> : null}
             </View>

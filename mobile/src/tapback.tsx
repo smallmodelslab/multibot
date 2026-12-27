@@ -5,12 +5,11 @@ import type { SFSymbol } from "sf-symbols-typescript";
 import {
   quickReactions,
   toggleReaction,
-  type Bot,
   type Message,
 } from "@wrkrsh/multibots-runtime";
 import { change } from "./actions";
 import { Bubble } from "./bubble";
-import { botKey, call } from "./data";
+import { call, threadKey } from "./data";
 import { colors, Glass, Icon } from "./ui";
 
 const Item = ({
@@ -52,12 +51,12 @@ const Item = ({
 
 // A change to a conversation's messages, shown at once.
 const changeMessages = (
-  bot: Pick<Bot, "id">,
+  threadId: string,
   edit: (messages: Message[]) => Message[],
   request: Promise<unknown>,
 ) =>
   change<{ messages: Message[] } | null>(
-    botKey(bot.id),
+    threadKey(threadId),
     (detail) => detail && { ...detail, messages: edit(detail.messages) },
     request,
   );
@@ -65,23 +64,23 @@ const changeMessages = (
 // A message held down, as Messages shows one: reactions over it, and what
 // can be done with it under it.
 export const Tapback = ({
-  bot,
   color,
   message,
   onClose,
   onReply,
+  threadId,
 }: {
-  bot: Pick<Bot, "id">;
   color: string;
   message: Message;
   onClose: () => void;
   onReply: () => void;
+  threadId: string;
 }) => {
   const mine = message.role === "user";
   const react = (emoji: string) => {
     onClose();
     changeMessages(
-      bot,
+      threadId,
       (messages) =>
         messages.map((each) =>
           each.id === message.id
@@ -89,9 +88,9 @@ export const Tapback = ({
             : each,
         ),
       call({
-        botId: bot.id,
         emoji,
         messageId: message.id,
+        threadId,
         type: "message.react",
       }),
     );
@@ -99,11 +98,11 @@ export const Tapback = ({
   const remove = () => {
     onClose();
     changeMessages(
-      bot,
+      threadId,
       (messages) => messages.filter((each) => each.id !== message.id),
       call({
-        botId: bot.id,
         messageId: message.id,
+        threadId,
         type: "message.delete",
       }),
     );
@@ -154,7 +153,7 @@ export const Tapback = ({
           pointerEvents="none"
           style={{ maxHeight: "50%", overflow: "hidden" }}
         >
-          <Bubble bot={bot} color={color} message={message} tail />
+          <Bubble color={color} message={message} tail threadId={threadId} />
         </View>
         <Glass
           style={{

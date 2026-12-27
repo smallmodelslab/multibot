@@ -4,7 +4,7 @@ import { mostRecipients } from "../../src/shared/features/email";
 import type { Env } from "./env";
 import { sha256 } from "./http";
 
-// One of the bots' email addresses (./mail.ts), by its name: who holds it,
+// One of the bot's email addresses (./mail.ts), by its name: who holds it,
 // what came for it until their computer takes it, and what leaves it.
 
 // How much waits at most, and for how long.
@@ -545,7 +545,7 @@ export class Mailbox extends DurableObject<Env> {
       Number(this.env.MAIL_DAILY),
     ))
       ? null
-      : "Too many emails left Multibots today. Try again tomorrow.";
+      : "Too many emails left Multibot today. Try again tomorrow.";
   }
 
   // One message, to Resend, which sends one of a key once.

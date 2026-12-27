@@ -49,9 +49,9 @@ export const serviceLog = () =>
     ? `journalctl --user -u ${serviceName()}`
     : join(logFolder(), "runtime.log");
 
-// What the service runs with besides what its system gives: the folders,
-// ports and services a runtime tried out uses, and the PATH of whoever set
-// it up, whose commands the bots' shells then find.
+// What the service runs with besides what its system gives: the folders, ports
+// and services a runtime tried out uses, and the PATH of whoever set it up,
+// whose commands the threads' shells then find.
 const carried = [
   "MULTIBOTS_DOWNLOADS",
   "MULTIBOTS_HOME",
@@ -170,7 +170,7 @@ const linux = {
     await write(
       linux.unit(),
       `[Unit]
-Description=Multibots runtime
+Description=Multibot runtime
 
 [Service]
 ExecStart=${quote(command())} run
@@ -286,7 +286,7 @@ const system =
 export const up = async () => {
   if (!existsSync(command()))
     throw new Error(
-      `Multibots' runtime isn't installed at ${command()}. Install it first.`,
+      `Multibot's runtime isn't installed at ${command()}. Install it first.`,
     );
   await system.up();
 };

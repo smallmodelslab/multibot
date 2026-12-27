@@ -15,9 +15,9 @@ const silentMs = 75_000;
 // How long the relay holds a request, after which it is gone from there.
 const heldMs = 7 * 24 * 60 * 60_000;
 
-// The webhooks this server listens to: those of the routines of the bots
-// it writes. A new listener at the relay replaces the one before, so the
-// server that writes a bot next takes its requests from then on.
+// The webhooks this server listens to: those of the routines of the threads it
+// writes. A new listener at the relay replaces the one before, so the server
+// that writes a thread next takes its requests from then on.
 export class Webhooks {
   // What stops listening to each, by routine, and what it listens with.
   private readonly listeners = new Map<

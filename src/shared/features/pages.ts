@@ -1,4 +1,4 @@
-// What a bot's pages are to a window: reports, dashboards and trackers it
+// What a thread's pages are to a window: reports, dashboards and trackers it
 // made, which stay in its library and which it keeps editing in place.
 
 export type PageInfo = {
@@ -15,7 +15,7 @@ export type PageInfo = {
 
 export type PagesCommands = {
   list: { input: null; result: PageInfo[] };
-  // A page as a document for its frame, by its id (src/main/frames.ts).
+  // A page as a document for its frame, by its id (app/src/pages).
   frame: { input: string; result: string };
   // Its numbers, as JSON, for a frame that already shows it.
   data: { input: string; result: PageData };
@@ -34,35 +34,3 @@ export type PageData = { [name: string]: unknown };
 
 // What a page's card holds: which it is, and its title as it was then.
 export type PageCard = { page: string; title: string };
-
-// A part of a page the user picked to comment on: where it is (a CSS path),
-// what it is called, how its HTML starts, the words picked in it, if any, and
-// where it shows in the frame.
-export type Picked = {
-  path: string;
-  name: string;
-  html: string;
-  words: string;
-  at: { left: number; top: number; width: number; height: number };
-};
-
-// What a page's frame says to what shows it, which takes it as from the bot,
-// not from the user.
-export type FromPage =
-  | { type: "ready" }
-  // One of its buttons was pressed, which runs this routine.
-  | { type: "run"; routine: string }
-  // One of its links was, to this address.
-  | { type: "open"; url: string }
-  | { type: "picked"; picked: Picked }
-  | { type: "scrolled"; top: number }
-  // A key that is the window's: "escape", or "comment" for its shortcut.
-  | { type: "key"; key: "escape" | "comment" };
-
-// What it is told.
-export type ToPage =
-  | { type: "data"; data: PageData }
-  // Whether a click picks a part to comment on, and the parts commented on.
-  | { type: "commenting"; on: boolean; marked: string[] }
-  | { type: "scroll"; top: number }
-  | { type: "print" };

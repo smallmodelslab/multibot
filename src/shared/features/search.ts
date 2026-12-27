@@ -1,10 +1,10 @@
 import type { Message } from "@wrkrsh/multibots-runtime";
 import { previewOf } from "../preview";
 
-// What a search finds across every bot's chat.
+// What a search finds across every thread's chat.
 
 export type Found = {
-  botId: string;
+  threadId: string;
   // The message it is in, which opening it goes to; null for a file no
   // message has or names, and a routine.
   messageId: string | null;
@@ -12,7 +12,7 @@ export type Found = {
 };
 export type FoundMessage = Found & {
   role: Message["role"];
-  // The other bot, when one sent it or was sent it.
+  // The other thread, when one sent it or was sent it.
   from?: string;
   to?: string;
   // The words around what was found.
@@ -21,7 +21,7 @@ export type FoundMessage = Found & {
 export type FoundFile = Found & { path: string };
 // `title` is what the message calls it, where it does.
 export type FoundLink = Found & { url: string; title?: string };
-export type FoundRoutine = { botId: string; id: string; title: string };
+export type FoundRoutine = { threadId: string; id: string; title: string };
 
 // How far back a search of the messages got: to those sent before this, or
 // null once it has been through them all.
@@ -104,9 +104,9 @@ export const matcher = (query: string): Matcher | null => {
 export const textOf = (message: Message) =>
   message.draft?.text || message.text || message.forwarded?.text || "";
 
-// A message as its chat shows it, on one line, when it has what is looked
-// for: what only a bot's markdown has, such as the address of a link, is no
-// words of its.
+// A message as its chat shows it, on one line, when it has what is looked for:
+// what only a thread's markdown has, such as the address of a link, is no words
+// of its.
 export const lineWith = (message: Message, found: Matcher) => {
   const text = textOf(message);
   if (!text || !found.in(text)) return null;

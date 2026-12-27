@@ -14,50 +14,50 @@
       media="(prefers-color-scheme: dark)"
       content="#121212"
     />
-    <title>Multibots privacy</title>
+    <title>Multibot privacy</title>
     <meta
       name="description"
-      content="What Multibots and its Chrome extension keep on your computers, and what they send elsewhere."
+      content="What Multibot and its Chrome extension keep on your computers, and what they send elsewhere."
     />
     <link rel="canonical" href="https://multibots.ca/privacy/" />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="../../branding/multibots/multibots.svg"
+      href="../../branding/multibot/multibot.svg"
       media="(prefers-color-scheme: light)"
     />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="../../branding/multibots/multibots-dark.svg"
+      href="../../branding/multibot/multibot-dark.svg"
       media="(prefers-color-scheme: dark)"
     />
     <script type="module" src="../docs/docs.ts"></script>
   </head>
   <body>
     <header class="masthead">
-      <a class="brand" href="/">Multibots</a>
+      <a class="brand" href="/">Multibot</a>
     </header>
     <div class="docs">
       <nav class="contents" aria-label="Contents"></nav>
       <article>
         <h1>Privacy</h1>
         <p>
-          Multibots runs on your own computers, with no account with us. This is
+          Multibot runs on your own computers, with no account with us. This is
           what stays on them, and what leaves them.
         </p>
 
         <h2 id="computers">On your computers</h2>
         <p>
-          Your bots, their conversations, routines, whiteboards and files are
-          kept on the computers where you run Multibots, and copied between them
+          Your bot, its threads, memory, routines, whiteboards and files are
+          kept on the computers where you run Multibot, and copied between them
           directly over your Tailscale network.
         </p>
 
         <h2 id="elsewhere">What leaves them</h2>
         <ul>
           <li>
-            A bot sends what it works on to the chat models in your order in
+            Your bot sends what it works on to the chat models in your order in
             Settings: ChatGPT or Grok, through your own account, and models you
             host. Each model the order tries can receive it, the next one
             whenever one fails. That includes your messages, the files it reads
@@ -69,14 +69,14 @@
             voice first in your order in Settings: ChatGPT's voice, or
             transcription and speech servers you host, which also take the call
             when ChatGPT's voice is first but can't place it. It can be another
-            provider than the bot's model. On your own servers, the next of a
-            kind takes over when one fails; a call on ChatGPT's voice that fails
-            ends.
+            provider than the bot's chat model. On your own servers, the next of
+            a kind takes over when one fails; a call on ChatGPT's voice that
+            fails ends.
           </li>
           <li>
             What you dictate goes, as sound, to ChatGPT's transcription or to
             transcription servers you host, in that order too, the next one
-            whenever one fails. What a bot says in a voice memo goes to speech
+            whenever one fails. What the bot says in a voice memo goes to speech
             servers you host.
           </li>
           <li>
@@ -84,8 +84,9 @@
             the key you gave.
           </li>
           <li>
-            If you sign in to Multidesktop so bots can use your other computers,
-            their screens and shells are reached through Multidesktop's cloud.
+            If you sign in to Multidesktop so your bot can use your other
+            computers, their screens and shells are reached through
+            Multidesktop's cloud.
           </li>
           <li>
             A routine you start from a webhook receives its calls through our
@@ -95,18 +96,19 @@
             days after nothing listens to it.
           </li>
           <li>
-            A bot you share is kept at the same relay: its name, look,
-            instructions, routines and skills, as you saw them when you shared
-            it. Anyone with its link can read them on multibots.ca, until you
-            stop sharing it or delete the bot.
+            A bot you shared as a copy, when Multibot had several, is kept at
+            the same relay: its name, look, instructions, routines and skills,
+            as you saw them when you shared it. Anyone with its link can read
+            them on multibots.ca, until you stop sharing it, in the details of
+            the thread that bot became, or delete that thread.
           </li>
           <li>
-            Multibots checks downloads.wrkrsh.com for updates. When it hits a
+            Multibot checks downloads.wrkrsh.com for updates. When it hits a
             critical error, it reports the error to us, naming what failed,
             never your messages or keys.
           </li>
           <li>
-            Unless you turn it off under Privacy in Settings, Multibots also
+            Unless you turn it off under Privacy in Settings, Multibot also
             tells us through PostHog which features you use, whether they
             worked, and what failed. PostHog receives your IP address and an
             identifier of your computer. It records no messages, files or keys.
@@ -121,24 +123,24 @@
 
         <h2 id="chrome">The Chrome extension</h2>
         <p>
-          The Multibots extension lets your bots use tabs of their own in your
-          Chrome. It talks only to Multibots on the same computer, through
+          The Multibot extension lets your bot use tabs of its own in your
+          Chrome. It talks only to Multibot on the same computer, through
           Chrome's native messaging, and never to a server itself.
         </p>
         <ul>
           <li>
-            It reads and acts on pages only in the tabs your bots open, which
-            Chrome groups under each bot's name. Your own tabs stay out of its
-            reach.
+            It reads and acts on pages only in the tabs your bot opens, which
+            Chrome groups under each thread's name. Your own tabs stay out of
+            its reach.
           </li>
           <li>
             What it reads there, the page's text, address, title, outline and
-            pictures of it, goes to Multibots on your computer for the bot that
-            asked, and from there to that bot's model as above.
+            pictures of it, goes to Multibot on your computer, and from there to
+            the bot's model as above.
           </li>
           <li>
-            It keeps which tabs belong to which bot, and whether you stopped
-            bots, in Chrome's own storage on your computer.
+            It keeps which tabs belong to which thread, and whether you stopped
+            the bot, in Chrome's own storage on your computer.
           </li>
           <li>
             It collects nothing else. Nothing it reads is sold, or used for
@@ -155,8 +157,8 @@
 
         <h2 id="questions">Questions</h2>
         <p>
-          Multibots is open source. Ask about privacy, or anything else, in
-          <a href="https://github.com/smallmodelslab/multibots/issues"
+          Multibot is open source. Ask about privacy, or anything else, in
+          <a href="https://github.com/smallmodelslab/multibot/issues"
             >its issues</a
           >.
         </p>

@@ -3,7 +3,7 @@ import { DurableObject } from "cloudflare:workers";
 import { framePolicy, frameSandbox } from "../../src/shared/frame";
 import type { Env } from "./env";
 
-// The pages users share from Multibots (src/runtime/features/pages.ts): each
+// The pages users share from Multibot (src/runtime/features/pages.ts): each
 // a bot's own HTML, whole in one document, that anyone with its link may
 // open. As with webhooks there are no accounts: a page is a Durable Object
 // named by its id, the first half of the SHA-256 of a secret only the bot's

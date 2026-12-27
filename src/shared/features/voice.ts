@@ -1,6 +1,6 @@
 import type { VoiceTurn } from "../voice";
 
-// Voice memos and voice chats in a bot's conversation, and dictation.
+// Voice memos and voice chats in a thread's conversation, and dictation.
 
 // A clip, its audio in base64.
 export type Clip = { audio: string; type: string };

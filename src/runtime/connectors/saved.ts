@@ -2,7 +2,7 @@ import type { FeatureHost } from "../features";
 import type { Grant } from "../oauth";
 import { inCatalog, type CatalogEntry } from "./catalog";
 
-// What the connectors keep, in the folder the user's bots share
+// What the connectors keep, in the folder the user's threads share
 // (../features.ts): which there are, in connectors.json, and how each is
 // reached and signed in to, in a sealed file of its own.
 

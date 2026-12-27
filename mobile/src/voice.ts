@@ -16,7 +16,7 @@ import {
   toHearingRate,
   wav,
 } from "../../src/shared/hearing";
-import type { Bot, Host } from "@wrkrsh/multibots-runtime";
+import type { Host } from "@wrkrsh/multibots-runtime";
 import { call, messageOf } from "./data";
 
 export type VoiceCall = {
@@ -46,13 +46,13 @@ const extensions: Record<string, string> = {
   "audio/wav": "wav",
 };
 
-// A voice chat with a bot, for as long as the screen holding it is open. On
+// A voice chat in a thread, for as long as the screen holding it is open. On
 // ChatGPT it is the microphone and speaker on a WebRTC call to OpenAI, which
 // the bot's computer places and listens in on. On the user's own models the
 // phone hears the user itself, sending each thing they say once they pause,
 // and plays what the bot says, as the desktop's window does.
 export const useVoiceCall = (
-  bot: Pick<Bot, "id">,
+  threadId: string,
   kind: NonNullable<Host["voice"]>["kind"],
   muted: boolean,
 ) => {
@@ -78,7 +78,7 @@ export const useVoiceCall = (
     };
     const place = async (sdp: string | null) => {
       const answer = await call({
-        botId: bot.id,
+        threadId,
         sdp,
         type: "voice.start",
       });
@@ -87,7 +87,7 @@ export const useVoiceCall = (
       // Hung up while it was being placed: it ends there too.
       if (ended)
         void call({
-          botId: bot.id,
+          threadId,
           callId,
           type: "voice.stop",
         }).catch(() => {});
@@ -97,7 +97,7 @@ export const useVoiceCall = (
     const own = async (placed: { callId: string } | null) => {
       if (!(await requestRecordingPermissionsAsync()).granted)
         throw new Error(
-          "Multibots isn't allowed to use the microphone. Allow it in Settings.",
+          "Multibot isn't allowed to use the microphone. Allow it in Settings.",
         );
       const answer = placed ?? (await place(null));
       if (!answer) return;
@@ -114,7 +114,7 @@ export const useVoiceCall = (
             ? undefined
             : call({
                 audio,
-                botId: bot.id,
+                threadId,
                 callId: id,
                 type: "voice.hear",
               }).then(
@@ -176,7 +176,7 @@ export const useVoiceCall = (
       let playing = Promise.resolve();
       while (!ended) {
         const heard = await call({
-          botId: bot.id,
+          threadId,
           callId: id,
           type: "voice.listen",
         }).catch(async () => {
@@ -245,12 +245,12 @@ export const useVoiceCall = (
       for (const stop of stops) stop();
       if (callId)
         void call({
-          botId: bot.id,
+          threadId,
           callId,
           type: "voice.stop",
         }).catch(() => {});
     };
-  }, [bot.id, kind, stream]);
+  }, [kind, stream, threadId]);
 
   useEffect(() => mute.current(muted), [muted, state.live]);
 

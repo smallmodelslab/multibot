@@ -14,84 +14,84 @@
       media="(prefers-color-scheme: dark)"
       content="#121212"
     />
-    <title>Run an AI agent on your own computers — Multibots</title>
+    <title>Run an AI agent on your own computers — Multibot</title>
     <meta
       name="description"
-      content="Run AI agents on your own Mac, Windows or Linux computers with Multibots: routines on a schedule or webhook keep them working while you're away, on your ChatGPT plan or models you host."
+      content="Run an AI agent on your own Mac, Windows or Linux computers with Multibot: routines on a schedule or webhook keep it working while you're away, on your ChatGPT plan or models you host."
     />
     <link rel="canonical" href="https://multibots.ca/self-hosted-ai-agent/" />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="../../branding/multibots/multibots.svg"
+      href="../../branding/multibot/multibot.svg"
       media="(prefers-color-scheme: light)"
     />
     <link
       rel="icon"
       type="image/svg+xml"
-      href="../../branding/multibots/multibots-dark.svg"
+      href="../../branding/multibot/multibot-dark.svg"
       media="(prefers-color-scheme: dark)"
     />
     <script type="module" src="../docs/docs.ts"></script>
   </head>
   <body>
     <header class="masthead">
-      <a class="brand" href="/">Multibots</a>
+      <a class="brand" href="/">Multibot</a>
     </header>
     <div class="docs">
       <nav class="contents" aria-label="Contents"></nav>
       <article data-answer>
         <h1>How do I run an AI agent on my own computer, around the clock?</h1>
         <p>
-          Install Multibots on a computer that stays on, such as a Mac mini or a
+          Install Multibot on a computer that stays on, such as a Mac mini or a
           Linux desktop, leave it running, and sign in to ChatGPT or connect a
-          model you host there. Each bot you make is an AI agent with its own
-          conversation, files and shell on your computers, and routines that
+          model you host there. You get an AI agent of your own, with a shell on
+          your computers, a thread for each thing you give it, and routines that
           wake it on a schedule or when a webhook is called, so it keeps working
-          while you're away. Your laptop reaches it over Tailscale. Multibots is
+          while you're away. Your laptop reaches it over Tailscale. Multibot is
           free and open source, for Apple silicon Macs, Windows and x86-64
-          Linux, and your bots run on no server of ours.
+          Linux, and your bot runs on no server of ours.
         </p>
 
         <h2 id="where">What runs where</h2>
         <p>
-          Every computer running Multibots is a server unless you turn that off:
-          it keeps a copy of every bot, with its conversation, routines and
-          files, and runs them. Copies leave out node_modules folders, files
+          Every computer running Multibot is a server unless you turn that off:
+          it keeps a copy of every thread, with its conversation, routines and
+          files, and runs your bot. Copies leave out node_modules folders, files
           ending in .tmp, symbolic links and files over 200 MiB; other servers
           keep the last copy they had of a file that grows past that. A computer
-          with server mode off runs no bots: it reaches the ones your servers
-          run. Your computers find each other over Tailscale and copy bots
-          between them, end-to-end encrypted, with no server of ours in between.
+          with server mode off doesn't run the bot: it reaches your servers.
+          Your computers find each other over Tailscale and copy threads between
+          them, end-to-end encrypted, with no server of ours in between.
         </p>
         <p>
-          A bot's work leaves them as what it sends its model, which is ChatGPT
-          or a model server you choose, what it reaches through the apps and
-          tools you give it, and its webhooks' calls, which come in through our
-          relay at hooks.wrkrsh.com. The <a href="/privacy/">privacy page</a>
+          The bot's work leaves them as what it sends its model, which is
+          ChatGPT or a model server you choose, what it reaches through the apps
+          and tools you give it, and its webhooks' calls, which come in through
+          our relay at hooks.wrkrsh.com. The
+          <a href="/privacy/">privacy page</a>
           lists everything that leaves them, usage analytics and update checks
           included.
         </p>
 
         <h2 id="away">Keep it working while you're away</h2>
         <p>
-          Routines wake a bot once, weekly at a set time, every 5 minutes to 24
-          hours within the hours and days you pick, when an app or a web page it
-          watches changes, or whenever its webhook is called, by GitHub, Stripe,
-          Slack or any sender with a key. Ask a bot to do something regularly
-          and it sets the routine itself.
+          Routines wake your bot once, weekly at a set time, every 5 minutes to
+          24 hours within the hours and days you pick, when an app or a web page
+          it watches changes, or whenever its webhook is called, by GitHub,
+          Stripe, Slack or any sender with a key. Ask it to do something
+          regularly and it sets the routine itself.
         </p>
         <p>
-          Bots run while Multibots runs on at least one of your servers. On a
-          Mac it keeps running when you close its window; on Windows and Linux,
-          closing the last window quits it, so minimize it instead. A laptop
-          that sleeps hands its bots to your other servers, which go on from the
-          last saved step they received, so a step in flight may run again. Each
+          Your bot runs on any of your servers that is on, from when you sign in
+          to it, whether or not Multibot's window is open. A laptop that sleeps
+          leaves its threads to your other servers, which go on from the last
+          saved step they received, so a step in flight may run again. Each
           server signs in to ChatGPT or adds its models for itself, so a desktop
-          that stays on, with its own, keeps them working.
+          that stays on, with its own, keeps it working.
         </p>
 
-        <h2 id="can-do">What a bot can do</h2>
+        <h2 id="can-do">What it can do</h2>
         <ul>
           <li>Run any command in a shell on its computer, as you.</li>
           <li>
@@ -117,7 +117,7 @@
 
         <h2 id="before">Before you start</h2>
         <p>
-          A bot acts as you. Its shell runs commands with your permissions,
+          Your bot acts as you. Its shell runs commands with your permissions,
           unsandboxed, and anything it reads, such as a web page, an email or a
           webhook's call, can try to steer it. An automatic review checks what
           it does and asks you first when it should, but can be wrong. Make

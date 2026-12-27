@@ -6,8 +6,8 @@ import type { Env } from "./env";
 
 // A cloud's shell: a Linux machine at E2B that is this cloud's alone, or in a
 // team bot (./team.ts) each chat's, so nothing of one is in reach of another,
-// made when its first command runs, paused once nothing has for a while, and kept
-// then as it was. The bots' folders are in the cloud's own storage
+// made when its first command runs, paused once nothing has for a while, and
+// kept then as it was. The threads' folders are in the cloud's own storage
 // (./disk.ts), so before a command the bot's is brought up to date there, and
 // after it what the command changed comes back. Packages a command installs
 // stay there, and so does a file too large for the cloud.
@@ -116,7 +116,7 @@ export const sandboxShell = (
   };
   const wake = async (folder: string, key: string, timeoutMs: number) => {
     const apiKey = env.E2B_API_KEY;
-    if (!apiKey) throw new Error("Multibots Cloud has no shell yet.");
+    if (!apiKey) throw new Error("Multibot Cloud has no shell yet.");
     const id = await ctx.storage.get<string>(key);
     if (id)
       try {

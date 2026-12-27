@@ -1,6 +1,6 @@
 {
   "client_id": "https://multibots.ca/oauth/client.json",
-  "client_name": "Multibots",
+  "client_name": "Multibot",
   "client_uri": "https://multibots.ca",
   "redirect_uris": ["http://127.0.0.1/callback", "http://localhost/callback"],
   "grant_types": ["authorization_code", "refresh_token"],

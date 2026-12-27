@@ -3,11 +3,11 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Tool } from "@modelcontextprotocol/client";
 
-// The apps Multibots connects itself, as the Plugins page lists them. Each
-// is an MCP server and what a bot needs to know to use it well, which its
-// tools don't say.
+// The apps Multibot connects itself, as the Plugins page lists them. Each is
+// an MCP server and what a thread needs to know to use it well, which its tools
+// don't say.
 export type CatalogEntry = {
-  // Its name in the code bots write.
+  // Its name in the code threads write.
   id: string;
   name: string;
   // Where its MCP server is. One on the user's own computer is found again
@@ -18,7 +18,7 @@ export type CatalogEntry = {
   local?: true;
   // What the bot is told of it.
   use: string;
-  // Tools of it no bot can use from outside it.
+  // Tools of it no thread can use from outside it.
   hides?: (tool: Tool) => boolean;
   // Whether a call sends someone a message, which waits as a draft
   // (./messages.ts), where the tool's name doesn't tell, as of one to an

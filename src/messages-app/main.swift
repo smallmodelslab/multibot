@@ -3,7 +3,7 @@ import Carbon
 import SQLite3
 import Security
 
-// Multibots Messages: the one part of Multibots that reads the user's
+// Multibot Messages: the one part of Multibot that reads the user's
 // Messages and sends from it, for the runtime (src/runtime/imessage.ts).
 // macOS grants Full Disk Access and Automation to an app by its signature, so
 // they are given to this small app rather than to the runtime, whose place
@@ -330,7 +330,7 @@ func answer(_ request: Json) throws -> Json {
       throw Failure(message: "There is no one to send it to.")
     }
     return ["sent": true]
-  default: throw Failure(message: "Multibots Messages can't do that.")
+  default: throw Failure(message: "Multibot Messages can't do that.")
   }
 }
 
@@ -342,7 +342,7 @@ func reply(_ answer: Json) -> Never {
 
 answerForItself()
 guard startedByRuntime() else {
-  reply(["error": "Multibots Messages answers only Multibots' runtime."])
+  reply(["error": "Multibot Messages answers only Multibot's runtime."])
 }
 do {
   let input = FileHandle.standardInput.readDataToEndOfFile()

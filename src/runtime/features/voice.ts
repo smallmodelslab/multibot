@@ -13,8 +13,8 @@ import { loudness, wav } from "../../shared/hearing";
 import type { VoiceTurn } from "../../shared/voice";
 import { defineCard, defineFeature, type FeatureHost } from "../features";
 
-// Voice memos a bot sends, read out by the user's speech models; what is left
-// of a voice chat, its length and what was said; and the user's dictation,
+// Voice memos a thread sends, read out by the user's speech models; what is
+// left of a voice chat, its length and what was said; and the user's dictation,
 // written down on what its voice chats hear with. Each memo and chat is a file
 // of its own under voice/, read once it is played or opened.
 
@@ -108,11 +108,11 @@ export const kept = (audio: Buffer) => {
 const fileOf = (id: string) => `voice/${z.uuid().parse(id)}.json`;
 
 const found = async <T>(
-  { botId, host }: { botId?: string; host: FeatureHost },
+  { threadId, host }: { threadId?: string; host: FeatureHost },
   id: string,
   what: string,
 ) => {
-  const file = await host.bot(botId!).read<T | null>(fileOf(id), null);
+  const file = await host.thread(threadId!).read<T | null>(fileOf(id), null);
   if (!file) throw new Error(`${host.name} doesn't have that ${what} yet.`);
   return file;
 };
@@ -142,24 +142,24 @@ export const voice = defineFeature<VoiceCommands>({
     transcribe: ({ audio }, { host }) =>
       host.voice.transcribe(Buffer.from(audio, "base64")),
   },
-  // A memo is a card in the bot's own conversation, as its reply is.
+  // A memo is a card in the thread's own conversation, as its reply is.
   harmless: { send_voice_memo: true },
   name: "voice",
   anytime: ["chat", "memo", "transcribe"],
-  tools: ({ botId, card, host, signal, working }) => ({
+  tools: ({ threadId, card, host, signal, working }) => ({
     send_voice_memo: tool({
       description:
-        "Sends the user a voice memo: your words read aloud in your voice, which they play in your conversation, with its transcript. For when they ask for one, or to hear something.",
+        "Sends the user a voice memo: your words read aloud in your voice, which they play in this thread, with its transcript. For when they ask for one, or to hear something.",
       execute: async ({ text }) => {
         if (!host.voice.speaks())
           throw new Error(
             "Voice memos take a speech model, and this server has none. The user connects one under Your models in Settings, on a computer that is a server. Tell them, and answer in writing.",
           );
         working("Recording a voice memo");
-        const said = await host.voice.say(botId, text, signal);
+        const said = await host.voice.say(text, signal);
         const { audio, ...sound } = kept(said.audio);
         const id = randomUUID();
-        await host.bot(botId).write(fileOf(id), {
+        await host.thread(threadId).write(fileOf(id), {
           audio: audio.toString("base64"),
           type: said.type,
         } satisfies Clip);
@@ -169,10 +169,10 @@ export const voice = defineFeature<VoiceCommands>({
       inputSchema: memoInput,
     }),
   }),
-  voiceChat: async ({ began, ended, turns }, { botId, host }) => {
+  voiceChat: async ({ began, ended, turns }, { threadId, host }) => {
     const id = randomUUID();
-    await host.bot(botId).write(fileOf(id), turns);
-    await host.cards.show<ChatCard>(botId, "voiceChat", {
+    await host.thread(threadId).write(fileOf(id), turns);
+    await host.cards.show<ChatCard>(threadId, "voiceChat", {
       id,
       seconds: Math.round((ended - began) / 1000),
     });

@@ -9,7 +9,7 @@ import {
 import { RefreshRefused, type CallableModel } from "./codex";
 import { streamed } from "./streamed";
 
-// The user's Grok subscription as a bot's model: xAI's RFC 8628 device-code
+// The user's Grok subscription as a thread's model: xAI's RFC 8628 device-code
 // OAuth flow (using xAI's shared public Grok CLI client id; the consent page
 // may name Grok Build) and the CLI Responses proxy. Fetch only.
 
@@ -585,7 +585,7 @@ const reasoningOptions = (effort: Effort | null, cacheKey: string) => ({
   },
 });
 
-// A model of the Grok account's, for a bot: one prompt cache per bot.
+// A model of the Grok account's, for a thread: one prompt cache per bot.
 export const grokModel = (
   getTokens: () => Promise<Pick<GrokTokens, "access" | "email" | "userId">>,
   model: GrokModel,

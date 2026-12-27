@@ -67,7 +67,7 @@ const listOf = (kind: OwnModelKind): ModelList =>
   kind === "transcription" || kind === "speech" ? "voice" : kind;
 
 // The models this computer's user hosts, in the order they are tried with
-// ChatGPT among them: the bots', the voice's, and those that make images and
+// ChatGPT among them: the bot's, the voice's, and those that make images and
 // videos. They stay on this computer, their keys sealed as the ChatGPT sign-in is; another computer
 // connects its own.
 export class OwnModels {
@@ -232,7 +232,7 @@ export class OwnModels {
     return next;
   }
 
-  // The bots' models, in the order they try them.
+  // The bot's models, in the order it tries them.
   bots() {
     return this.lists.bots.filter(this.settled);
   }
@@ -300,7 +300,7 @@ export class OwnModels {
     };
   }
 
-  // What makes images, or videos, for this server's bots, in the order they
+  // What makes images, or videos, for this server's bot, in the order it
   // are tried: ChatGPT while signed in.
   makers(of: "images" | "videos", signedIn: boolean) {
     return this.lists[of]

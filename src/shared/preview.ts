@@ -1,4 +1,4 @@
-import type { Bot } from "@wrkrsh/multibots-runtime";
+import type { Thread } from "@wrkrsh/multibots-runtime";
 
 // How lists and quotes say a message in a line: its text without markdown,
 // and when it was said.
@@ -27,16 +27,18 @@ export const quoteOf = (message: {
   message.forwarded?.text ||
   (message.attachments ?? []).map((file) => file.name).join(", ");
 
-// What a bot last said, or what it is for before it said anything.
-export const botPreview = (bot: Bot) =>
+// What a thread last said, or what it is for before it said anything.
+export const botPreview = (thread: Thread) =>
   previewOf(
-    bot.last
-      ? (bot.last.draft &&
-          `iMessage to ${bot.last.draft.to}: ${bot.last.draft.text}`) ||
-          (bot.last.to && `To ${bot.last.to.name}: ${bot.last.text}`) ||
-          (bot.last.from && `${bot.last.from.name}: ${bot.last.text}`) ||
-          quoteOf(bot.last)
-      : bot.instructions,
+    thread.last
+      ? (thread.last.draft &&
+          `iMessage to ${thread.last.draft.to}: ${thread.last.draft.text}`) ||
+          (thread.last.to &&
+            `To ${thread.last.to.name}: ${thread.last.text}`) ||
+          (thread.last.from &&
+            `${thread.last.from.name}: ${thread.last.text}`) ||
+          quoteOf(thread.last)
+      : thread.instructions,
   );
 
 const dayMs = 24 * 60 * 60 * 1000;

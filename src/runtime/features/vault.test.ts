@@ -13,7 +13,7 @@ import {
 } from "../../shared/features/vault";
 import type { Repls } from "../computer";
 import {
-  bot,
+  thread,
   folder,
   rested,
   server,
@@ -33,15 +33,15 @@ const ask = <K extends keyof VaultCommands>(
   name: K,
   input: VaultCommands[K]["input"],
 ) =>
-  at.bots.handle({
+  at.threads.handle({
     feature: "vault",
     input,
     name,
     type: "feature",
   }) as Promise<VaultCommands[K]["result"]>;
 
-const waiting = async (at: Server, botId: string) => {
-  const detail = await at.bots.handle({ botId, type: "bot.get" });
+const waiting = async (at: Server, threadId: string) => {
+  const detail = await at.threads.handle({ threadId, type: "thread.get" });
   for (const { cards = [], id } of detail!.messages)
     for (const card of cards)
       if (card.state === "waiting") return { card, messageId: id };
@@ -50,25 +50,25 @@ const waiting = async (at: Server, botId: string) => {
 
 const decide = async (
   at: Server,
-  botId: string,
+  threadId: string,
   choice: string,
   input?: unknown,
 ) => {
-  const { card, messageId } = await waiting(at, botId);
-  await at.bots.handle({
-    botId,
+  const { card, messageId } = await waiting(at, threadId);
+  await at.threads.handle({
+    threadId,
     cardId: card.id,
     choice,
     input,
     messageId,
     type: "card.decide",
   });
-  const detail = await at.bots.handle({ botId, type: "bot.get" });
+  const detail = await at.threads.handle({ threadId, type: "thread.get" });
   return detail!.messages.find(({ id }) => id === messageId)!.cards![0]!;
 };
 
-const send = (at: Server, botId: string, text: string) =>
-  at.bots.handle({ botId, text, type: "bot.send", uploads: [] });
+const send = (at: Server, threadId: string, text: string) =>
+  at.threads.handle({ threadId, text, type: "thread.send", uploads: [] });
 
 test("a secret the user types into a card is in a command's environment, and not in what the bot reads", async () => {
   const dir = await folder();
@@ -96,9 +96,9 @@ test("a secret the user types into a card is in a command's environment, and not
   );
   const value = "-----BEGIN KEY-----\nghp_ab+cd/ef==\n-----END KEY-----";
   try {
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await send(one, botId, "Any pull requests?");
-    await rested(one, botId, 2);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await send(one, threadId, "Any pull requests?");
+    await rested(one, threadId, 2);
     says.push({
       input: {
         command:
@@ -107,15 +107,15 @@ test("a secret the user types into a card is in a command's environment, and not
       },
       tool: "shell_with_secrets",
     });
-    const card = await decide(one, botId, "save", { value });
+    const card = await decide(one, threadId, "save", { value });
     assert.match(card.text, /^Saved GITHUB_TOKEN/);
-    await rested(one, botId, 3);
+    await rested(one, threadId, 3);
     const read = asked.at(-1)!;
     // Its three lines came whole, and went out as dots, in base64 too, and
     // after a user's name.
     assert.match(read, /3\\+n•{6}=*\\+nbWU6•{3}=*\\+nafter/);
     const kept = JSON.stringify(
-      await one.bots.handle({ botId, type: "bot.get" }),
+      await one.threads.handle({ threadId, type: "thread.get" }),
     );
     for (const part of ["ghp_ab", "BEGIN KEY"]) {
       assert.ok(!asked.join("\n").includes(part), part);
@@ -126,7 +126,7 @@ test("a secret the user types into a card is in a command's environment, and not
       ["GITHUB_TOKEN"],
     );
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -223,15 +223,15 @@ test("the vault is one on every server, and a form decided on another fills wher
       },
       tool: "ask_to_fill",
     });
-    const { id: botId } = await one.bots.handle(bot("Ada"));
-    await send(one, botId, "Order it");
-    await rested(one, botId, 2);
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
+    await send(one, threadId, "Order it");
+    await rested(one, threadId, 2);
     await until(
       async () =>
-        (await two.bots.handle({ botId, type: "bot.get" }))?.messages.length ===
-        3,
+        (await two.threads.handle({ threadId, type: "thread.get" }))?.messages
+          .length === 3,
     );
-    const card = (await decide(two, botId, "fill", {
+    const card = (await decide(two, threadId, "fill", {
       save: true,
       values: ["swordfish"],
     })) as Card<FormCard>;
@@ -255,13 +255,13 @@ test("the vault is one on every server, and a form decided on another fills wher
       ),
     );
   } finally {
-    await one.bots.close();
-    await two.bots.close();
+    await one.threads.close();
+    await two.threads.close();
     for (const dir of dirs) await rm(dir, { force: true, recursive: true });
   }
 });
 
-// A screen with an app that has the elements given, as the code a bot's
+// A screen with an app that has the elements given, as the code a thread's
 // computer runs drives one.
 const screenOf = (elements: (Partial<UiElement> & { name: string })[]) => {
   const values: string[][] = [];
@@ -335,7 +335,7 @@ test("a saved login goes into an app only once the user lets it, and a password 
       website: "shop.example",
     });
     const [login] = (await ask(one, "list", null)).logins;
-    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     const fill = (password: string | undefined): Said => ({
       input: {
         app: "Shop",
@@ -348,24 +348,24 @@ test("a saved login goes into an app only once the user lets it, and a password 
       tool: "fill_from_vault",
     });
     says.push(fill("Notes"));
-    await send(one, botId, "Sign in");
-    await rested(one, botId, 1);
+    await send(one, threadId, "Sign in");
+    await rested(one, threadId, 1);
     assert.match(asked.at(-1)!, /No field that hides what is typed fits/);
 
     says.push(fill(undefined));
-    await send(one, botId, "Try again");
-    await rested(one, botId, 3);
+    await send(one, threadId, "Try again");
+    await rested(one, threadId, 3);
     assert.deepEqual(values, []);
-    const card = (await decide(one, botId, "fill")) as Card<FormCard>;
+    const card = (await decide(one, threadId, "fill")) as Card<FormCard>;
     assert.equal(card.data.failure, null);
     assert.deepEqual(values, [
       ["7/0", "ada"],
       ["7/1", "hunter22"],
     ]);
-    await rested(one, botId, 4);
+    await rested(one, threadId, 4);
     assert.ok(!asked.join("\n").includes("hunter22"));
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -400,7 +400,7 @@ test("a fill the user is asked about names the login as they know it, without it
       website: "https://shop.example",
     });
     const [login] = (await ask(one, "list", null)).logins;
-    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     says.push(
       {
         input: {
@@ -416,9 +416,9 @@ test("a fill the user is asked about names the login as they know it, without it
       },
       JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
     );
-    await send(one, botId, "Sign in to the shop");
-    await rested(one, botId, 1);
-    const { card } = await waiting(one, botId);
+    await send(one, threadId, "Sign in to the shop");
+    await rested(one, threadId, 1);
+    const { card } = await waiting(one, threadId);
     assert.equal(card.kind, "approval");
     assert.match(card.text, /shop\.example, ada/);
     // And the page it goes into.
@@ -426,13 +426,13 @@ test("a fill the user is asked about names the login as they know it, without it
     // The review was told it too.
     assert.match(asked.at(-1)!, /shop\.example, ada/);
     const kept = JSON.stringify(
-      await one.bots.handle({ botId, type: "bot.get" }),
+      await one.threads.handle({ threadId, type: "thread.get" }),
     );
     assert.ok(!card.text.includes(login!.id));
     for (const said of [asked.join("\n"), kept])
       assert.ok(!said.includes(password));
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -474,7 +474,7 @@ test("contact info can only go to the origin the user approved, even after a pau
   );
   try {
     const item = await saveContact(one);
-    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     const input = {
       fields: [{ kind: "email", ref: 3 }],
       item,
@@ -482,8 +482,8 @@ test("contact info can only go to the origin the user approved, even after a pau
       tab: 1,
     };
     says.push({ input, tool: "fill_from_vault" });
-    await send(one, botId, "Use Home");
-    const missing = await rested(one, botId, 1);
+    await send(one, threadId, "Use Home");
+    const missing = await rested(one, threadId, 1);
     assert.ok(!missing.messages.some(({ cards }) => cards?.length));
     assert.match(asked.at(-1)!, /Give the website/);
     const request = async (replies: number) => {
@@ -494,30 +494,30 @@ test("contact info can only go to the origin the user approved, even after a pau
         },
         JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
       );
-      await send(one, botId, "Use Home at the shop");
-      await rested(one, botId, replies);
-      const { card } = await waiting(one, botId);
+      await send(one, threadId, "Use Home at the shop");
+      await rested(one, threadId, replies);
+      const { card } = await waiting(one, threadId);
       assert.match(card.text, /shop\.example in Chrome/);
     };
     await request(2);
     origin = "https://shop.example:444";
-    await decide(one, botId, "once");
-    await rested(one, botId, 3);
+    await decide(one, threadId, "once");
+    await rested(one, threadId, 3);
     assert.deepEqual(filled, []);
     assert.match(asked.at(-1)!, /page moved/i);
     origin = website;
     await request(4);
     says.push({ input: { ...input, website }, tool: "fill_from_vault" });
-    await decide(one, botId, "deny");
-    await rested(one, botId, 5);
+    await decide(one, threadId, "deny");
+    await rested(one, threadId, 5);
     assert.match(asked.at(-1)!, /The user denied exactly this/);
     await request(6);
-    await decide(one, botId, "once");
-    await rested(one, botId, 7);
+    await decide(one, threadId, "once");
+    await rested(one, threadId, 7);
     assert.deepEqual(filled, [website]);
     assert.ok(!asked.join("\n").includes("ada@private.example"));
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });
@@ -553,7 +553,7 @@ test("a fill given both a tab and an app is asked about as a page's, and fills n
   );
   try {
     const item = await saveContact(one);
-    const { id: botId } = await one.bots.handle(bot("Ada"));
+    const { id: threadId } = await one.threads.handle(thread("Ada"));
     says.push(
       {
         input: {
@@ -568,17 +568,17 @@ test("a fill given both a tab and an app is asked about as a page's, and fills n
       },
       JSON.stringify({ action: "", verdict: "ask", why: "Check it." }),
     );
-    await send(one, botId, "hello");
-    await rested(one, botId, 1);
+    await send(one, threadId, "hello");
+    await rested(one, threadId, 1);
     // Not taken for an app's, which its form card alone asks about.
-    const { card } = await waiting(one, botId);
+    const { card } = await waiting(one, threadId);
     assert.equal(card.kind, "approval");
     assert.deepEqual(
       sent.filter(({ action }) => action === "fill"),
       [],
     );
   } finally {
-    await one.bots.close();
+    await one.threads.close();
     await rm(dir, { force: true, recursive: true });
   }
 });

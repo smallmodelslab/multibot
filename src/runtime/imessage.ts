@@ -16,11 +16,11 @@ import {
 import { logError } from "./log";
 import { RELEASE } from "./release";
 
-// The user's Messages on this Mac, which its bots search and read, and from
+// The user's Messages on this Mac, which its threads search and read, and from
 // which the texts they approve are sent. Both go through a small app of its
-// own, Multibots Messages (src/messages-app), which alone has what macOS asks
+// own, Multibot Messages (src/messages-app), which alone has what macOS asks
 // the user for: Full Disk Access to read Messages' database, and leave to
-// send from Messages. The runtime has neither, as its bots' shells would
+// send from Messages. The runtime has neither, as its threads' shells would
 // have them too. Nothing here runs until the user allows it in Settings.
 //
 // A text is sent once: the Mac that sends it keeps each by its message's id,
@@ -38,11 +38,11 @@ const programOf = (app: string) =>
   join(app, "Contents", "MacOS", "Multibots Messages");
 
 const notImessage =
-  "That group isn't on iMessage, and Multibots sends only over iMessage.";
+  "That group isn't on iMessage, and Multibot sends only over iMessage.";
 const groupChanged =
   "That group's name or who is in it changed since this was written. Have it written again.";
 const allowFirst =
-  "Multibots isn't allowed to send from Messages. Allow it in Settings on that Mac.";
+  "Multibot isn't allowed to send from Messages. Allow it in Settings on that Mac.";
 // How long after the user pressed Send a Mac that was away still sends it.
 const approvalMs = 10 * 60_000;
 // How long after a text was claimed Messages may still take it.
@@ -78,7 +78,7 @@ type Access = {
 };
 
 type Saved = {
-  // The user let bots read and send.
+  // The user let threads read and send.
   on: boolean;
   // Messages last let the app send, which macOS says only while it is open.
   sends: boolean;
@@ -412,7 +412,7 @@ export class Imessage {
     const state = this.saved.on
       ? await this.check().catch((error: Error): ImessageState => {
           if (!this.failing)
-            logError("imessage", "Multibots Messages didn't answer.", {
+            logError("imessage", "Multibot Messages didn't answer.", {
               error,
             });
           this.failing = error;
@@ -461,7 +461,7 @@ export class Imessage {
       .then(async ({ sends }) => {
         if (sends === "unknown")
           throw new Error(
-            "macOS couldn't ask whether Multibots may use Messages. Open Messages, then try again.",
+            "macOS couldn't ask whether Multibot may use Messages. Open Messages, then try again.",
           );
         this.saved.sends = sends === "allowed";
         await this.save();
@@ -473,7 +473,7 @@ export class Imessage {
       }));
   }
 
-  // The user lets bots read and send, and is shown what macOS needs told, or
+  // The user lets threads read and send, and is shown what macOS needs told, or
   // why it can't be.
   async allow() {
     if (this.current === "none" || this.current === "ready") return;
@@ -491,7 +491,7 @@ export class Imessage {
     } else if (this.reads() && !this.saved.sends) await this.askToSend();
   }
 
-  // Whether bots read Messages now, and whether they write texts to send.
+  // Whether threads read Messages now, and whether they write texts to send.
   reads() {
     return this.current === "needsMessages" || this.current === "ready";
   }

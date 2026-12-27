@@ -1,0 +1,49 @@
+[package]
+name = "multibot-live"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Voice chats, dictation, voice memos and other computers' screens"
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+futures.workspace = true
+gpui.workspace = true
+gpui-component.workspace = true
+if-addrs = "0.16"
+image = { version = "0.25", default-features = false, features = ["png"] }
+openh264 = "0.9"
+polling = "3"
+serde.workspace = true
+serde_json.workspace = true
+socket2 = "0.6"
+sonora = "0.3"
+sonora-common-audio = "0.3"
+str0m = { version = "0.26", default-features = false, features = ["rust-crypto"] }
+symphonia = { version = "0.6", default-features = false, features = ["aac", "flac", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+unsafe-libopus = "0.1"
+yuv = "0.8"
+
+# cpal needs ALSA's headers to build on Linux, where PulseAudio's protocol,
+# which PipeWire speaks too, needs nothing.
+[target.'cfg(target_os = "linux")'.dependencies]
+pulseaudio = "0.3"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+cpal = "0.18"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSCursor", "NSEvent", "NSResponder"] }
+objc2-av-foundation = { version = "0.3", default-features = false, features = ["AVCaptureDevice", "AVMediaFormat", "block2"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSString"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+gpui_platform.workspace = true

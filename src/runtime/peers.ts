@@ -9,6 +9,7 @@ import {
 import { isIP } from "node:net";
 
 import {
+  apart,
   ask,
   askAt,
   codeFrom,
@@ -28,10 +29,11 @@ import {
   type HostInfo as Info,
 } from "../shared/peer";
 import {
+  protocol,
   uploadLimits,
   type RuntimeState,
   type Change,
-  type BotStatus,
+  type ThreadStatus,
   type Command,
   type Host,
 } from "@wrkrsh/multibots-runtime";
@@ -40,18 +42,18 @@ import { linkCloud } from "./cloudLink";
 import { relay } from "./relay";
 import { readSealed, removeSealed, writeSealed } from "./seal";
 
-// Multibots on the user's other computers, found and reached over their
+// Multibot on the user's other computers, found and reached over their
 // tailnet: nothing on the internet between them. Each client listens on its
 // own tailnet address and answers only the computers of the same Tailscale
 // user, whose addresses Tailscale vouches for. A tagged device keeps the ID
 // of the user who made it but belongs to its tags, such as a shared server,
 // so it is not the user's. Of those, it answers only the clients that hold
 // its pairing code (src/shared/peer.ts), and it reaches only those. A client
-// asks the servers about the bots, and hears what changes on their events
-// streams; the servers send each other their copies of the bots
-// (src/runtime/replica.ts), and what a bot one of them writes is doing.
+// asks the servers about the threads, and hears what changes on their events
+// streams; the servers send each other their copies of the threads
+// (src/runtime/replica.ts), and what a thread one of them writes is doing.
 //
-// The user's Multibots Cloud, once they turn it on, is one more server, over
+// The user's Multibot Cloud, once they turn it on, is one more server, over
 // the internet, with the same code; and through it computers reach each other
 // where the tailnet doesn't.
 
@@ -142,7 +144,7 @@ export class Peers {
   // The user's computers the cloud reaches, asked through it while this one
   // doesn't reach them itself.
   private readonly through = new Map<string, Peer>();
-  // The user's Multibots Cloud.
+  // The user's Multibot Cloud.
   private cloud: {
     address: string;
     link: ReturnType<typeof linkCloud> | null;
@@ -151,7 +153,7 @@ export class Peers {
   } | null = null;
   private readonly subscribers = new Set<ServerResponse>();
   private readonly connecting = new Set<string>();
-  // The user's computers whose Multibots holds another code, by address.
+  // The user's computers whose Multibot holds another code, by address.
   private readonly unpaired = new Map<string, string>();
   // The user's tailnet addresses, this computer's included.
   private allowed = new Set<string>();
@@ -172,9 +174,9 @@ export class Peers {
       // (src/runtime/route.ts).
       answer: (path: string, body: unknown) => Promise<unknown>;
       onHosts: () => void;
-      onChange: (change: Change, from: string, status?: BotStatus) => void;
-      // What the bots this server writes are doing, those doing anything.
-      statuses: () => [string, BotStatus][];
+      onChange: (change: Change, from: string, status?: ThreadStatus) => void;
+      // What the threads this server writes are doing, those doing anything.
+      statuses: () => [string, ThreadStatus][];
     },
   ) {}
 
@@ -203,10 +205,15 @@ export class Peers {
   }
 
   // Turns the user's cloud on; every computer that holds the pairing code
-  // reaches it then.
+  // reaches it then. It makes the user's bot when no server has it.
   async turnOnCloud(invite: string, key: string, timeZone: string) {
+    const all = [
+      this.options.self(),
+      ...this.reached().map(({ info }) => info),
+    ];
+    const alone = !all.some(({ server, serves }) => serves || server);
     const answer = await fetch(`${relay}/cloud`, {
-      body: JSON.stringify({ code: this.code, invite, key, timeZone }),
+      body: JSON.stringify({ alone, code: this.code, invite, key, timeZone }),
       headers: { "content-type": "application/json" },
       method: "POST",
       signal: AbortSignal.timeout(60_000),
@@ -216,17 +223,17 @@ export class Peers {
       error?: string;
     } | null;
     if (!said?.address)
-      throw new Error(said?.error ?? "Multibots Cloud can't be reached.");
+      throw new Error(said?.error ?? "Multibot Cloud can't be reached.");
     await this.setCloud(said.address);
   }
 
-  // Gives the cloud another key for its bots to run on.
+  // Gives the cloud another key for its threads to run on.
   async changeCloudKey(key: string) {
-    if (!this.cloud) throw new Error("Multibots Cloud is off.");
+    if (!this.cloud) throw new Error("Multibot Cloud is off.");
     await askAt(this.cloud.address, this.code, "/key", { key });
   }
 
-  // Settles once another server has every bot, and the cloud keeps nothing.
+  // Settles once another server has every thread, and the cloud keeps nothing.
   async turnOffCloud() {
     if (!this.cloud) return;
     const { address } = this.cloud;
@@ -288,7 +295,7 @@ export class Peers {
             stop: new AbortController(),
           });
         this.options.onHosts();
-        if (!peer) this.options.onChange({ botId: null }, from);
+        if (!peer) this.options.onChange({ threadId: null }, from);
       },
       onGone: (hostId) => {
         this.through.get(hostId)?.stop.abort();
@@ -310,7 +317,7 @@ export class Peers {
           stop: new AbortController(),
         });
         this.options.onHosts();
-        this.options.onChange({ botId: null }, info.id);
+        this.options.onChange({ threadId: null }, info.id);
       },
       self: this.options.self,
       statuses: this.options.statuses,
@@ -349,7 +356,7 @@ export class Peers {
         (error: unknown) => {
           if (error instanceof Unpaired) return;
           throw new Error(
-            "Multibots Cloud can't be reached to take the new code. Try again once it is online, or turn it off.",
+            "Multibot Cloud can't be reached to take the new code. Try again once it is online, or turn it off.",
           );
         },
       );
@@ -394,11 +401,19 @@ export class Peers {
     return [...new Map([...this.through, ...this.peers]).values()];
   }
 
-  // The other servers online.
+  // The other servers online, those of another protocol aside, which say things
+  // another way.
   servers() {
     return this.reached()
-      .filter(({ info }) => info.server)
+      .filter(({ info }) => info.serves && info.protocol === protocol)
       .map(({ info }) => info);
+  }
+
+  // Whether one of a protocol before 8 is.
+  earlier(withModel = false) {
+    return this.reached().some(
+      ({ info }) => info.server && (!withModel || info.model != null),
+    );
   }
 
   private async discover() {
@@ -461,7 +476,7 @@ export class Peers {
       (request, response) => void this.serve(request, response),
     );
     this.server.on("error", (error) => {
-      console.error("Multibots could not listen on the tailnet:", error);
+      console.error("Multibot could not listen on the tailnet:", error);
       this.listening = null;
     });
     this.server.listen(this.options.port, ip);
@@ -519,9 +534,9 @@ export class Peers {
           "content-type": "text/event-stream",
         });
         response.write(": open\n\n");
-        // What the bots this server writes are doing now.
-        for (const [botId, status] of this.options.statuses())
-          response.write(`data: ${JSON.stringify({ botId, status })}\n\n`);
+        // What the threads this server writes are doing now.
+        for (const [threadId, status] of this.options.statuses())
+          response.write(`data: ${JSON.stringify({ threadId, status })}\n\n`);
         this.subscribers.add(response);
         const beat = setInterval(() => response.write(": beat\n\n"), 25_000);
         request.on("close", () => {
@@ -551,8 +566,12 @@ export class Peers {
         request.method === "POST" ||
         request.url === "/openbots/manifest"
       ) {
+        const path = (request.url ?? "").replace(/^\/openbots/, "");
+        const spoken = request.headers["x-openbots-protocol"];
+        const why = apart(path, String(spoken));
+        if (why) throw new Error(why);
         const result = await this.options.answer(
-          (request.url ?? "").replace(/^\/openbots/, ""),
+          path,
           body ? JSON.parse(body) : undefined,
         );
         json(200, { result: result ?? null });
@@ -566,7 +585,7 @@ export class Peers {
     }
   }
 
-  // `name` is the computer's on the tailnet, shown while its Multibots
+  // `name` is the computer's on the tailnet, shown while its Multibot
   // holds another code.
   private async connect(address: string, name = address) {
     if (
@@ -599,7 +618,7 @@ export class Peers {
       this.adopt(info);
       this.options.onHosts();
       // What changed while it was away is read anew.
-      this.options.onChange({ botId: null }, info.id);
+      this.options.onChange({ threadId: null }, info.id);
       void ask(address, code, "/hello", {
         body: JSON.stringify({ port: this.options.port }),
       }).catch(() => {});
@@ -649,11 +668,12 @@ export class Peers {
     this.options.onHosts();
   }
 
-  // A bot changed on another computer.
+  // A thread changed on another computer.
   private heard(from: string, event: Exclude<HostEvent, { host: Info }>) {
+    if (this.peer(from).info.protocol !== protocol) return;
     this.options.onChange(
       {
-        botId: event.botId,
+        threadId: event.threadId,
         ...(event.whiteboard && { whiteboard: true }),
         ...(event.feature && { feature: event.feature }),
       },
@@ -673,13 +693,13 @@ export class Peers {
       response.write(`data: ${JSON.stringify(event)}\n\n`);
   }
 
-  // Tells the peers a bot changed, or only its whiteboard, or which there
-  // are; or what this server is doing with a bot it writes.
+  // Tells the peers a thread changed, or only its whiteboard, or which there
+  // are; or what this server is doing with a thread it writes.
   changed(
-    botId: string | null,
-    extra?: { whiteboard?: true; status?: BotStatus; feature?: string },
+    threadId: string | null,
+    extra?: { whiteboard?: true; status?: ThreadStatus; feature?: string },
   ) {
-    this.send({ botId, ...extra });
+    this.send({ threadId, ...extra });
   }
 
   // Tells the peers this computer changed, such as its ChatGPT sign-in.
@@ -722,12 +742,12 @@ export class Peers {
     });
   }
 
-  // Asks a server, which hands it to the one writing the bot.
+  // Asks a server, which hands it to the one writing the thread.
   call(hostId: string, command: Command) {
     return this.untilGone(hostId, "/call", command);
   }
 
-  // Hands a command to the server writing its bot, to be handled there.
+  // Hands a command to the server writing its thread, to be handled there.
   handOn(hostId: string, command: Command) {
     return this.untilGone(hostId, "/here", command);
   }
@@ -741,11 +761,11 @@ export class Peers {
     );
   }
 
-  copy(hostId: string, botId: string, path: string) {
+  copy(hostId: string, threadId: string, path: string) {
     return this.ask<Copy | null>(
       hostId,
       "/copy",
-      { botId, path },
+      { threadId, path },
       this.deadline(hostId, 300_000),
     );
   }

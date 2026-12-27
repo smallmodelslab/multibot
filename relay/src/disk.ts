@@ -1,9 +1,9 @@
 import type { Disk, DiskEntry } from "../../src/runtime/disk";
 import { magic, openWith, sealWith } from "../../src/runtime/sealed";
 
-// A cloud's copies of the bots in its Durable Object's SQLite, as a disk
-// (src/runtime/disk.ts): each file in pieces, as a value there holds at most
-// 2 MB. A folder is there while a file in it is, and nothing is in a file.
+// A cloud's copies of the threads in its Durable Object's SQLite, as a disk
+// (src/runtime/disk.ts): each file in pieces, as a value there holds at most 2
+// MB. A folder is there while a file in it is, and nothing is in a file.
 
 const piece = 1_900_000;
 

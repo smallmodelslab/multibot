@@ -8,11 +8,11 @@ import type {
 
 import type { ReplPart, ReplResult } from "../computer";
 
-// Where a bot's code runs that uses the connectors: one JavaScript REPL of a
+// Where a thread's code runs that uses the connectors: one JavaScript REPL of a
 // run, as the other wrkrsh products have (packages/repl-rust). Variables last
-// between its cells, and a cell's last value is printed. It is a QuickJS of
-// its own, so the code reaches the apps and nothing else: not this computer,
-// its files or the network.
+// between its cells, and a cell's last value is printed. It is a QuickJS of its
+// own, so the code reaches the apps and nothing else: not this computer, its
+// files or the network.
 
 const stackLimit = 256 * 1024;
 // Code runs on the runtime's own thread, so a stretch of it that waits for

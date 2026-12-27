@@ -22,15 +22,14 @@ import {
 } from "../shared/browser";
 import type { ChromeState } from "@wrkrsh/multibots-runtime";
 
-// The user's Chrome, for bots to use tabs of their own in, through the
-// Multibots extension. Setting it up copies the extension to a folder of
-// Multibots', for the user to load in Chrome once, and registers a native
+// The user's Chrome, for threads to use tabs of their own in, through the
+// Multibot extension. Setting it up copies the extension to a folder of
+// Multibot's, for the user to load in Chrome once, and registers a native
 // messaging host that only that extension may start: the runtime itself
-// (host.ts). The host reaches the runtime over a private socket,
-// with a token both read from a file only the user can; nothing listens on
-// a port a web page could find. A setup made before is refreshed at each
-// launch, so updates reach the extension, which reloads when its protocol
-// is not Multibots'.
+// (host.ts). The host reaches the runtime over a private socket, with a token
+// both read from a file only the user can; nothing listens on a port a web page
+// could find. A setup made before is refreshed at each launch, so updates reach
+// the extension, which reloads when its protocol is not Multibot's.
 
 // Where Chrome looks for the user's own native messaging hosts.
 export const chromeHosts = join(
@@ -55,7 +54,7 @@ const quoted = (text: string) => `'${text.replaceAll("'", `'\\''`)}'`;
 
 const disconnected = () =>
   new Error(
-    "Chrome is not connected. Set it up in Multibots' settings, with the Multibots extension on in Chrome.",
+    "Chrome is not connected. Set it up in Multibot's settings, with the Multibot extension on in Chrome.",
   );
 
 export class Browser {
@@ -128,7 +127,7 @@ export class Browser {
         join(hosts, `${browserHost}.json`),
         JSON.stringify({
           allowed_origins: [origin],
-          description: "Multibots",
+          description: "Multibot",
           name: browserHost,
           path: host,
           type: "stdio",
@@ -200,7 +199,7 @@ export class Browser {
           if (message.hello !== browserProtocol) {
             if (this.reloading)
               return socket.end(
-                `${JSON.stringify({ error: "This extension does not match Multibots. Set Chrome up again in Multibots' settings." })}\n`,
+                `${JSON.stringify({ error: "This extension does not match Multibot. Set Chrome up again in Multibot's settings." })}\n`,
               );
             this.reloading = true;
             say({ reload: true });
@@ -210,7 +209,7 @@ export class Browser {
           if (this.connected && this.connected !== socket) {
             say({
               error:
-                "Another Chrome profile is connected to Multibots. Turn the extension off there first.",
+                "Another Chrome profile is connected to Multibot. Turn the extension off there first.",
             });
             return socket.end();
           }
