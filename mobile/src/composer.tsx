@@ -87,6 +87,7 @@ export const Composer = ({
   const hasDraft = Boolean(text.trim() || uploads.length);
   const ready = hasDraft && !attaching && !sending && !hold;
   const room = uploadLimits.count - uploads.length;
+  const loading = attaching ? "Your files are still being attached." : null;
 
   const attach = () =>
     ActionSheetIOS.showActionSheetWithOptions(
@@ -157,11 +158,10 @@ export const Composer = ({
     >
       <GlassButton
         hold={
-          attaching
-            ? "Your files are still being attached."
-            : room <= 0
-              ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
-              : null
+          loading ??
+          (room <= 0
+            ? `You’ve attached ${uploadLimits.count} files. Remove one to attach another.`
+            : null)
         }
         icon="plus"
         label="Attach"
@@ -177,6 +177,7 @@ export const Composer = ({
       >
         {unsent.length ? (
           <Pressable
+            accessibilityHint={loading ?? undefined}
             accessibilityRole="button"
             disabled={attaching}
             onPress={() => {
@@ -191,7 +192,12 @@ export const Composer = ({
             }}
             style={{ paddingHorizontal: 16, paddingTop: 10 }}
           >
-            <Text style={{ color: colors.blue, fontSize: 15 }}>
+            <Text
+              style={{
+                color: attaching ? colors.tertiary : colors.blue,
+                fontSize: 15,
+              }}
+            >
               Restore unsent message
             </Text>
           </Pressable>
@@ -260,10 +266,7 @@ export const Composer = ({
           />
           {hasDraft ? (
             <Pressable
-              accessibilityHint={
-                hold ??
-                (attaching ? "Your files are still being attached." : undefined)
-              }
+              accessibilityHint={hold ?? loading ?? undefined}
               accessibilityLabel="Send"
               disabled={!ready}
               onPress={send}

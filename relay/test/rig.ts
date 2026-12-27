@@ -161,7 +161,7 @@ export const startRelay = async () => {
   };
   const url = `http://${address}`;
   let said = "";
-  let running: ChildProcess;
+  let running: ChildProcess | undefined;
   const start = async () => {
     const started = spawn(
       join(import.meta.dirname, "../node_modules/.bin/wrangler"),
@@ -199,7 +199,13 @@ export const startRelay = async () => {
     }
   };
   const halt = async () => {
-    if (running.exitCode !== null || running.signalCode !== null) return;
+    // Without a pid it never launched.
+    if (
+      !running?.pid ||
+      running.exitCode !== null ||
+      running.signalCode !== null
+    )
+      return;
     const exited = once(running, "exit");
     // On Windows the launcher leaves the worker holding the database.
     if (process.platform === "win32")
