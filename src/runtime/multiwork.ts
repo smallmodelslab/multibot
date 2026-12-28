@@ -218,7 +218,7 @@ const wakeText = (wake: Envelope) => {
             : `The user answered your question "${wake.question.text}": ${wake.answer}`,
         ];
       case "task_done":
-        return [`The task you assigned was marked done. ${wake.task.title}`];
+        return [`The task you assigned was marked done. ${data(wake.task)}`];
       case "agents":
         return [
           "The coding agents you started in Multifactory have stopped. Each one's state says how: idle once it stopped working, failed when it never started (its error says why), removed when Multifactory lists it no longer, and anything else when it was still going a day after it started. Before you tell the user, read what each one that has a session did in its T3 thread (multiwork_multifactory_call with t3_thread_read: the session's last part is the threadId, its first part the computer), and name each thread by its title in what you write.",
