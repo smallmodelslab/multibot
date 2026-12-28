@@ -44,9 +44,27 @@ pub fn shared(cx: &mut App) -> Shared {
     cx.global::<Shared>().clone()
 }
 
-/// Whether the computer has no webview at all: Windows 10 may lack its own.
+/// Windows 10 may lack WebView2. On a Mac, WebKit ships with the OS.
 pub fn lacking() -> bool {
-    cfg!(windows) && wry::webview_version().is_err()
+    #[cfg(target_os = "macos")]
+    {
+        false
+    }
+    #[cfg(windows)]
+    {
+        use webview2_com::{
+            CoTaskMemPWSTR,
+            Microsoft::Web::WebView2::Win32::GetAvailableCoreWebView2BrowserVersionString,
+        };
+        use windows::core::{PCWSTR, PWSTR};
+
+        let mut version = PWSTR::null();
+        // SAFETY: the default runtime writes a COM-allocated string to our out parameter.
+        let result =
+            unsafe { GetAvailableCoreWebView2BrowserVersionString(PCWSTR::null(), &mut version) };
+        drop(CoTaskMemPWSTR::from(version));
+        result.is_err()
+    }
 }
 
 /// The app's window, to open a webview in with the app out of use.

@@ -78,10 +78,10 @@ windows-sys = { workspace = true, features = [
     "Win32_UI_Input_KeyboardAndMouse",
 ] }
 
-# The system's own webview, for the pages the bot makes. Wayland's windows
-# can't hold one, so there the user's browser shows them.
+# Mac and Windows use their native webviews. Linux opens the user's browser,
+# so don't pull in Wry's GTK and X11 defaults.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-wry = "0.57"
+wry = { version = "0.57", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
