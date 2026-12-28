@@ -1,5 +1,5 @@
 import { MockLanguageModelV4 } from "ai/test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -130,8 +130,12 @@ const disk = {
   readSealed: async <T>(path: string) =>
     JSON.parse((await readFile(path)).toString()) as T,
   unseal: async <T>(saved: Buffer) => JSON.parse(saved.toString()) as T,
-  writeSealed: (path: string, value: unknown) =>
-    writeFile(path, JSON.stringify(value)),
+  // Like seal.ts, let a concurrent reader see either complete version.
+  writeSealed: async (path: string, value: unknown) => {
+    const pending = `${path}.${crypto.randomUUID()}.tmp`;
+    await writeFile(pending, JSON.stringify(value));
+    await rename(pending, path);
+  },
 };
 
 const no = (what: string) => () => Promise.reject(new Error(what));

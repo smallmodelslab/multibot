@@ -4,6 +4,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import type { ThreadDetail, Card } from "@wrkrsh/multibots-runtime";
 import type {
@@ -336,6 +337,13 @@ test("one server renews a sign-in for them all, and another takes over once it i
     online = true;
     await one.replica.catchUp("two");
     await two.replica.catchUp("one");
+    // The merge sends the higher renewal count back asynchronously.
+    // Let it arrive before expiring that sign-in a second time.
+    const version = (at: Server) =>
+      at.replica.manifest().shared?.["connectors.mail.sealed"];
+    const merged = version(two);
+    assert.ok(merged);
+    assert.ok(await until(() => isDeepStrictEqual(version(one), merged)));
     expire();
     await Promise.all([call(one), call(two)]);
     assert.deepEqual([seen.refreshes, seen.revoked], [3, false]);
