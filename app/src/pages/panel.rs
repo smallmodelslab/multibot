@@ -239,18 +239,7 @@ impl Panel {
         if changed {
             frame.update(cx, |frame, cx| frame.show(version, cx));
         } else if before.at.to_bits() != page.at.to_bits() {
-            let command = feature_command("pages", "data", Some(self.thread()), json!(page.id));
-            let data = store::call::<Value>(command, cx);
-            cx.spawn(async move |_, cx| {
-                let data = data.await;
-                cx.update(|cx| match data {
-                    Ok(data) => frame.update(cx, |frame, cx| {
-                        frame.tell(&json!({ "type": "data", "data": data }), cx);
-                    }),
-                    Err(error) => toast::error(&error, cx),
-                });
-            })
-            .detach();
+            frame.update(cx, |frame, cx| frame.refresh_data(cx));
         }
     }
 

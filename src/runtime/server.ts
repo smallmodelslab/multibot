@@ -66,7 +66,7 @@ import { Grok } from "./grok";
 import { inboxName, linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
-import { features } from "./features/index";
+import { features, serverCapabilities } from "./features/index";
 import { localGrokBots } from "./grokBot";
 import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
@@ -214,9 +214,6 @@ type Client = {
   limited: boolean;
   can: Set<string>;
 };
-
-// What this runtime can do beyond its protocol, by name.
-const canDo = features.map(({ name }) => name);
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.
@@ -606,8 +603,7 @@ export const serve = async (again: string[]) => {
     const [first] = activeModels();
     return {
       can: [
-        ...canDo,
-        boardName,
+        ...serverCapabilities,
         boardGridName,
         ...(voice.hears() ? [hearsName] : []),
         ...(linked ? [linkedName, inboxName(linked.userId)] : []),
@@ -951,8 +947,8 @@ export const serve = async (again: string[]) => {
       hook: (threadId) => made.hook(threadId),
       hooks: () => made.hooks(),
       roster: (account) => made.roster(account),
-      wake: (threadId, wakeId, account, text) =>
-        made.wakeFromMultiwork(threadId, wakeId, account, text),
+      wake: (threadId, wakeId, account, text, createdAt) =>
+        made.wakeFromMultiwork(threadId, wakeId, account, text, createdAt),
     });
     hostChanged();
     await computer.start();

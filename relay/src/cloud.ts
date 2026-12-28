@@ -13,7 +13,7 @@ import {
   claudeModel,
   claudeModelName,
 } from "../../src/runtime/claude";
-import { features } from "../../src/runtime/features/index";
+import { serverCapabilities } from "../../src/runtime/features/index";
 import {
   largestFile,
   Replica,
@@ -25,7 +25,6 @@ import { openWith, sealWith } from "../../src/runtime/sealed";
 import {
   apart,
   beat,
-  boardName,
   goneStatus,
   urlOf,
   userHeaders,
@@ -60,8 +59,6 @@ type Setup = { code: string; key: string; timeZone: string };
 // What it needs to answer for itself: its id and address.
 type Place = { id: string; address: string };
 
-// What it says it can do (`Host.can`).
-const canDo = [...features.map((feature) => feature.name), boardName];
 // How long a computer may say nothing, its beats every 25 seconds included.
 const quietMs = 75_000;
 
@@ -148,7 +145,7 @@ export class Cloud extends DurableObject<Env> {
     const failed = (what: string, error: unknown) =>
       console.error(what, messageOf(error));
     const self = (): HostInfo => ({
-      can: canDo,
+      can: serverCapabilities,
       cloud: true,
       id: place.id,
       largest,
@@ -221,7 +218,7 @@ export class Cloud extends DurableObject<Env> {
       replica,
       servers: () => [
         {
-          can: canDo,
+          can: serverCapabilities,
           cloud: true,
           id: place.id,
           name,

@@ -1,4 +1,6 @@
+import { boardName } from "../../shared/peer";
 import type { Feature } from "../features";
+import { draftRouting } from "../multiwork";
 import { approvals } from "./approvals";
 import { checkins } from "./checkins";
 import { connectors } from "./connectors";
@@ -41,4 +43,11 @@ export const features: Feature[] = [
   triggers,
   vault,
   voice,
+];
+
+// Cloud and computers must advertise the same rules for choosing a writer.
+export const serverCapabilities = [
+  ...features.map(({ name }) => name),
+  boardName,
+  draftRouting,
 ];

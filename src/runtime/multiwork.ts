@@ -80,6 +80,9 @@ const shown = (text: string) =>
 
 // What a computer linked to Multiwork says it can do (`Host.can`).
 export const linkedName = "multiwork";
+// All servers, linked or not, must agree on whether a draft can move
+// a thread to the computer that will publish it.
+export const draftRouting = "multiwork-draft-routing";
 // Identify the WorkOS user that can receive an answer, including for a
 // wake stored before this computer joined. Keep the user id off Host.can.
 export const inboxName = (user: string) =>
@@ -100,6 +103,7 @@ export type RosterSource = {
     wakeId: string,
     account: string,
     text: string,
+    createdAt: number,
   ) => Promise<void>;
 };
 
@@ -297,6 +301,10 @@ const signedWake = (
 // Multiwork answered that the key no longer links anyone: the user
 // disconnected this computer in Multiwork's Settings.
 class Dropped extends Error {}
+
+// send_mail_to_user gives the same refusal for a missing wake and a bot
+// mismatch. Only the sender knows whether the wake is old enough to be gone.
+export class RejectedWake extends Error {}
 
 export class Multiwork {
   private saved: Saved | null = null;
@@ -641,10 +649,10 @@ export class Multiwork {
       result?: unknown;
       error?: { message?: string };
     } | null;
-    if (!answer)
-      throw new Error(`Multiwork's MCP answered ${response.status}.`);
-    if (answer.error)
+    if (answer?.error)
       throw new Error(answer.error.message ?? "Multiwork's MCP failed.");
+    if (!response.ok || !answer)
+      throw new Error(`Multiwork's MCP answered ${response.status}.`);
     return answer.result;
   }
 
@@ -670,6 +678,14 @@ export class Multiwork {
     const text = (result.content ?? [])
       .map((part) => part.text ?? "")
       .join("\n");
+    if (
+      name === "send_mail_to_user" &&
+      result.isError === true &&
+      result.content?.length === 1 &&
+      result.content[0]?.type === "text" &&
+      text === "That wake isn't this bot's, or is too old to answer."
+    )
+      throw new RejectedWake(text);
     if (result.isError) throw new Error(text || `${name} failed.`);
     return text;
   }
@@ -807,7 +823,7 @@ export class Multiwork {
       );
       return;
     }
-    await source.wake(botId, id, saved.user, wakeText(wake));
+    await source.wake(botId, id, saved.user, wakeText(wake), wake.createdAt);
   }
 
   // Multiwork's tools for a bot's run, as the bot, while this computer is

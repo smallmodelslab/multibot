@@ -13,6 +13,7 @@ import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { features as everyFeature } from "./features/index";
+import { draftRouting } from "./multiwork";
 import type { OwnModel } from "./ownModels";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
@@ -177,8 +178,12 @@ export const server = ({
   earlier = () => false,
   features,
   hostId = "one",
+  imessage = {},
   makers = {},
   multiwork = {},
+  onError = (_threadId, error) => {
+    throw error;
+  },
   others = () => new Map(),
   own = { voice: () => [] },
   plugins = noPlugins,
@@ -198,6 +203,8 @@ export const server = ({
   earlier?: (withModel?: boolean) => boolean;
   features?: Feature[];
   hostId?: string;
+  imessage?: Partial<ConstructorParameters<typeof Threads>[0]["imessage"]>;
+  onError?: ConstructorParameters<typeof Threads>[0]["onError"];
   says?: Says;
   asked?: string[];
   // The models it makes images and videos with: none, unless given.
@@ -218,6 +225,7 @@ export const server = ({
     ...(features ?? everyFeature).map(({ name }) => name),
     boardName,
     boardGridName,
+    draftRouting,
   ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();
@@ -275,6 +283,7 @@ export const server = ({
       recipient: no("no Messages"),
       state: () => "none",
       texts: no("no Messages"),
+      ...imessage,
     },
     largest: largestFile,
     models: () =>
@@ -290,9 +299,7 @@ export const server = ({
       changes.push({ threadId, ...extra });
       for (const each of [...heard]) each();
     },
-    onError: (_threadId, error) => {
-      throw error;
-    },
+    onError,
     onRunning: () => {},
     own: { makers: (of) => makers[of] ?? [], ...own },
     plugins,
