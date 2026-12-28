@@ -575,19 +575,29 @@ impl Conversation {
                 .text_color(cx.palette().text_secondary)
         };
         if let Some(hold) = self.hold(cx) {
-            if self.on_board
-                && let Some(store::RuntimeUpdate::Switch(change)) = store::runtime_update(cx)
-                && store::runtime_hint(cx).as_ref() == Some(&hold)
-            {
-                let (from, to) = (change.from, change.to);
-                return Some(
-                    line(cx)
-                        .child(div().min_w_0().child(format!(
-                            "Board prompts need the {to} runtime. Switching from {from} also affects Multiwork."
-                        )))
-                        .child(crate::settings::runtime_button(to))
-                        .into_any_element(),
-                );
+            if self.on_board && store::runtime_hint(cx).as_ref() == Some(&hold) {
+                match store::runtime_update(cx) {
+                    Some(store::RuntimeUpdate::Switch(change)) => {
+                        let (from, to) = (change.from, change.to);
+                        return Some(
+                            line(cx)
+                                .child(div().min_w_0().child(format!(
+                                    "Board prompts need the {to} runtime. Switching from {from} also affects Multiwork."
+                                )))
+                                .child(crate::settings::runtime_button(to))
+                                .into_any_element(),
+                        );
+                    }
+                    Some(store::RuntimeUpdate::Interrupted { .. }) => {
+                        return Some(
+                            line(cx)
+                                .child(div().min_w_0().child(hold))
+                                .child(crate::settings::retry_runtime_button())
+                                .into_any_element(),
+                        );
+                    }
+                    _ => {}
+                }
             }
             return Some(
                 line(cx)

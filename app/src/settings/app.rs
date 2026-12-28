@@ -86,6 +86,9 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
         let runtime = match status {
             store::RuntimeUpdate::Progress(note) => row(stands(title, note, None, cx)),
             store::RuntimeUpdate::Failed(problem) => row(stands(title, "", Some(&problem), cx)),
+            store::RuntimeUpdate::Interrupted { note, .. } => {
+                row(stands(title, "", Some(&note), cx)).child(retry_runtime_button())
+            }
             store::RuntimeUpdate::Switch(change) => {
                 let (from, to) = (change.from, change.to);
                 let note = format!("Switching from {from} also affects Multiwork.");
@@ -102,6 +105,10 @@ pub(crate) fn update_controls(cx: &App) -> impl IntoElement + use<> {
                 .child(followed),
         )
         .children(runtime)
+}
+
+pub(crate) fn retry_runtime_button() -> Button {
+    quiet_button("retry-runtime", "Try again").on_click(|_, _, cx| store::retry_runtime(cx))
 }
 
 pub(crate) fn runtime_button(channel: &str) -> Button {
