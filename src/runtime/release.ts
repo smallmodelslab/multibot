@@ -19,13 +19,16 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { protocol, type ChannelName } from "@wrkrsh/multibots-runtime";
 import {
+  checkAutomaticInstall,
   command,
   commandTarget,
   downloads,
   executable,
   installFolder,
   product,
+  rejected,
   releaseTarget,
+  SEMVER,
   unpackRelease,
   verifyRelease,
   versionsFolder,
@@ -58,10 +61,6 @@ const healthy = join(installFolder(), "healthy");
 // How `serve` ends to move to the release the command leads to, which `run`
 // starts in its place.
 export const moving = 75;
-
-// X.Y.Z or X.Y.Z-<prerelease>, such as X.Y.Z-nightly.N.
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
 
 // Whether release `a` is newer than `b`, so a release follows its own
 // nightlies.
@@ -107,8 +106,6 @@ export const linked = async () => {
     : undefined;
 };
 
-const rejected = (version: string) =>
-  existsSync(join(versions, `${version}.rejected`));
 const lastUp = async () =>
   (await readFile(healthy, "utf8").catch(() => "")).trim();
 
@@ -177,8 +174,7 @@ export const install = async (
   await locked(async () => {
     // The app can be downloading while the supervisor rolls back this
     // release. Only a manual install should try a rejected version again.
-    if (automatic && rejected(version))
-      throw new Error(`Multibot's runtime ${version} could not start here.`);
+    if (automatic) checkAutomaticInstall(version);
     const release = join(versions, version);
     if (!existsSync(release)) {
       if (!archive)

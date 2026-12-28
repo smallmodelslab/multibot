@@ -241,6 +241,20 @@ const start = async (
   await runtime(["up"]);
 };
 
+// X.Y.Z or X.Y.Z-<prerelease>, such as X.Y.Z-nightly.N.
+export const SEMVER =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+
+export const rejected = (version: string) =>
+  existsSync(join(versionsFolder(), `${version}.rejected`));
+
+export const checkAutomaticInstall = (version: string) => {
+  if (rejected(version))
+    throw new Error(
+      `Multibot's runtime ${version} could not start here. Install a newer Multibot release.`,
+    );
+};
+
 type Catalog = {
   version: string;
   assets: { name: string; url: string; sha256: string; size: number }[];
@@ -264,6 +278,9 @@ const install = async (
   if (!response.ok)
     throw new Error(`The release catalog answered ${response.status}.`);
   const catalog = (await response.json()) as Catalog;
+  if (typeof catalog?.version !== "string" || !SEMVER.test(catalog.version))
+    throw new Error("The release catalog has no valid runtime version.");
+  checkAutomaticInstall(catalog.version);
   const name = `${product}-${catalog.version}-${want}.tar.gz`;
   const asset = catalog.assets.find((each) => each.name === name);
   if (!asset)
@@ -296,7 +313,13 @@ const install = async (
     const unpacked = join(folder, "release");
     await unpackRelease(archive, unpacked, catalog.version);
     await verifyRelease(unpacked, catalog.version, options.verify);
-    await runtime(["install", archive], join(unpacked, executable));
+    // A rollback can happen during the download. Older releases ignore
+    // --automatic, newer ones check again under the install lock.
+    checkAutomaticInstall(catalog.version);
+    await runtime(
+      ["install", archive, "--automatic"],
+      join(unpacked, executable),
+    );
   } finally {
     await rm(folder, { force: true, recursive: true });
   }
