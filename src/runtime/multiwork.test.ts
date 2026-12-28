@@ -10,6 +10,7 @@ import {
   Multiwork,
   RejectedWake,
 } from "./multiwork";
+import { serverCapabilities } from "./features/index";
 import { folder, idle, pair, server, started, thread, until } from "./rig";
 import { newHook } from "./webhook";
 
@@ -214,7 +215,7 @@ test("an old reply survives a matching RPC error and another wake, and a young r
 
 test("a draft alone changes writers only once all servers support it", async () => {
   let linked = "one";
-  const { one, two, close } = await pair((hostId) => ({
+  const { all, one, two, close } = await pair((hostId) => ({
     imessage,
     multiwork: { answers: () => linked === hostId },
     says: [
@@ -226,8 +227,12 @@ test("a draft alone changes writers only once all servers support it", async () 
       "Still here.",
     ],
   }));
+  const dir = await folder();
+  const cloud = server({ dir, hostId: "cloud" });
   one.can.push(linkedName, inboxName("account"));
   try {
+    await started(cloud);
+    all.set("cloud", { ...cloud, can: serverCapabilities });
     const { id: threadId } = await one.threads.handle(thread("Research"));
     await one.threads.handle({
       type: "thread.update",
@@ -255,6 +260,8 @@ test("a draft alone changes writers only once all servers support it", async () 
     assert.equal(two.threads.writer(threadId), "two");
   } finally {
     await close();
+    await cloud.threads.close();
+    await rm(dir, { force: true, recursive: true });
   }
 });
 

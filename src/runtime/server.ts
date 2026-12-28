@@ -63,10 +63,10 @@ import {
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
-import { draftRouting, inboxName, linkedName, Multiwork } from "./multiwork";
+import { inboxName, linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
-import { features } from "./features/index";
+import { features, serverCapabilities } from "./features/index";
 import { localGrokBots } from "./grokBot";
 import { Imessage } from "./imessage";
 import { lockDataFolder } from "./lock";
@@ -214,9 +214,6 @@ type Client = {
   limited: boolean;
   can: Set<string>;
 };
-
-// What this runtime can do beyond its protocol, by name.
-const canDo = features.map(({ name }) => name);
 
 // Listens at the socket; null when another holds it, as a runtime of the
 // data folder does on Windows, where the pipe is the lock.
@@ -606,10 +603,8 @@ export const serve = async (again: string[]) => {
     const [first] = activeModels();
     return {
       can: [
-        ...canDo,
-        boardName,
+        ...serverCapabilities,
         boardGridName,
-        draftRouting,
         ...(voice.hears() ? [hearsName] : []),
         ...(linked ? [linkedName, inboxName(linked.userId)] : []),
       ],
