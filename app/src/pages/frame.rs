@@ -240,6 +240,7 @@ impl Frame {
             json!({ "error": error }),
         );
         self.view = View::Failed;
+        self.waits = Task::ready(());
         self.state = State::Failed;
         cx.notify();
     }
