@@ -216,6 +216,10 @@ pub fn state(cx: &App) -> Option<Rc<RuntimeState>> {
 pub enum RuntimeUpdate {
     Progress(SharedString),
     Failed(SharedString),
+    Interrupted {
+        note: SharedString,
+        switch_from: Option<String>,
+    },
     Switch(install::ChannelChange),
 }
 
@@ -228,12 +232,29 @@ pub fn runtime_update(cx: &App) -> Option<RuntimeUpdate> {
 /// Why an action requiring a newer local runtime is still waiting.
 pub fn runtime_hint(cx: &App) -> Option<SharedString> {
     runtime_update(cx).map(|status| match status {
-        RuntimeUpdate::Progress(note) | RuntimeUpdate::Failed(note) => note,
+        RuntimeUpdate::Progress(note)
+        | RuntimeUpdate::Failed(note)
+        | RuntimeUpdate::Interrupted { note, .. } => note,
         RuntimeUpdate::Switch(install::ChannelChange { from, to, .. }) => {
             format!("To switch from {from}, choose “Use {to} runtime” in Settings → Updates.")
                 .into()
         }
     })
+}
+
+/// Retry a transfer on the live connection, keeping the board and its draft.
+pub fn retry_runtime(cx: &mut App) {
+    store(cx).update(cx, |this, cx| {
+        let Some(RuntimeUpdate::Interrupted { switch_from, .. }) = &this.runtime_update else {
+            return;
+        };
+        let switch_from = switch_from.clone();
+        // Interrupted is only set between attempts. Cancel the backoff timer.
+        this.staging = None;
+        this.runtime_update = None;
+        this.stage_runtime(switch_from, cx);
+        cx.notify();
+    });
 }
 
 /// A managed runtime can be shared with Multiwork. Only change its channel
@@ -485,6 +506,13 @@ impl Store {
     }
 
     fn connect(&mut self, connection: Option<Connection>) {
+        // A replacement connection must check its own release immediately,
+        // even when the previous one was waiting for a download retry.
+        if connection.is_none()
+            && matches!(self.runtime_update, Some(RuntimeUpdate::Interrupted { .. }))
+        {
+            self.staging = None;
+        }
         if connection.is_none()
             || self.staging.is_none()
             || connection
@@ -516,6 +544,10 @@ impl Store {
                     if running == updates::VERSION {
                         return None;
                     }
+                    if matches!(this.runtime_update, Some(RuntimeUpdate::Interrupted { .. })) {
+                        this.runtime_update = None;
+                        cx.notify();
+                    }
                     Some((running, options(cx)))
                 }) else {
                     break;
@@ -526,7 +558,8 @@ impl Store {
                 let task = io().spawn(async move {
                     install::catch_up(&options, &from, change_channel, |progress| {
                         doing.unbounded_send(progress).ok();
-                    }).await
+                    })
+                    .await
                 });
                 let mut last = None;
                 while let Some(progress) = done.next().await {
@@ -544,15 +577,18 @@ impl Store {
                         _ => continue,
                     };
                     this.update(cx, |this, cx| {
-                        if this.connection.as_ref().is_some_and(|c| c.runtime.version == running) {
+                        if this
+                            .connection
+                            .as_ref()
+                            .is_some_and(|c| c.runtime.version == running)
+                        {
                             this.runtime_update = Some(RuntimeUpdate::Progress(hint));
                             cx.notify();
                         }
-                    }).ok();
+                    })
+                    .ok();
                 }
-                let result = task
-                    .await
-                    .unwrap_or_else(|error| Err(error.into()));
+                let result = task.await.unwrap_or_else(|error| Err(error.into()));
                 let Ok(Some(delay)) = this.update(cx, |this, cx| {
                     if this.connection.as_ref()?.runtime.version != running {
                         return Some(0);
@@ -562,9 +598,15 @@ impl Store {
                         Ok(outcome) => {
                             this.runtime_update = match outcome {
                                 CatchUp::Current | CatchUp::Unmanaged => None,
-                                CatchUp::AnotherChannel(change) => Some(RuntimeUpdate::Switch(change)),
-                                CatchUp::Rejected => Some(RuntimeUpdate::Failed(install::Rejected.to_string().into())),
-                                CatchUp::Staged => Some(RuntimeUpdate::Progress(WAITING_FOR_IDLE.into())),
+                                CatchUp::AnotherChannel(change) => {
+                                    Some(RuntimeUpdate::Switch(change))
+                                }
+                                CatchUp::Rejected => Some(RuntimeUpdate::Failed(
+                                    install::Rejected.to_string().into(),
+                                )),
+                                CatchUp::Staged => {
+                                    Some(RuntimeUpdate::Progress(WAITING_FOR_IDLE.into()))
+                                }
                             };
                             None
                         }
@@ -575,15 +617,21 @@ impl Store {
                                 json!({ "error": format!("{error:#}") }),
                             );
                             if !install::interrupted(&error) {
-                                this.runtime_update = Some(RuntimeUpdate::Failed(install::failure_hint(&error).into()));
+                                this.runtime_update = Some(RuntimeUpdate::Failed(
+                                    install::failure_hint(&error).into(),
+                                ));
                                 return None;
                             }
                             let delay = backoff.next();
-                            this.runtime_update = Some(RuntimeUpdate::Failed(if delay.is_some() {
+                            let note = if delay.is_some() {
                                 "Download interrupted. Multibot will try again automatically."
                             } else {
-                                "Download failed. Check your connection. Multibot will retry when it reconnects or reopens."
-                            }.into()));
+                                "Download failed. Check your connection."
+                            };
+                            this.runtime_update = Some(RuntimeUpdate::Interrupted {
+                                note: note.into(),
+                                switch_from: switch_from.clone(),
+                            });
                             delay
                         }
                     }

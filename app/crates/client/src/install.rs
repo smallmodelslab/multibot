@@ -83,27 +83,62 @@ fn install_folder() -> PathBuf {
 
 /// The executable the runtime's command on the PATH leads to: a link's target,
 /// or the one the .cmd names on Windows.
-fn installed() -> Option<PathBuf> {
-    let found = if cfg!(windows) {
-        let command = fs::read_to_string(install_folder().join("bin/multibots.cmd")).ok()?;
-        PathBuf::from(command.strip_prefix("@\"")?.split('"').next()?)
-    } else if set("MULTIBOTS_INSTALL").is_some() {
-        fs::read_link(install_folder().join("bin/multibots")).ok()?
+fn command_target() -> Option<PathBuf> {
+    if cfg!(windows) {
+        let command = fs::read_to_string(command_path()).ok()?;
+        Some(PathBuf::from(
+            command.strip_prefix("@\"")?.split_once('"')?.0,
+        ))
     } else {
-        fs::read_link(user_home().join(".local/bin/multibots")).ok()?
-    };
-    found.exists().then_some(found)
+        fs::read_link(command_path()).ok()
+    }
+}
+
+fn command_path() -> PathBuf {
+    if cfg!(windows) {
+        install_folder().join("bin/multibots.cmd")
+    } else if set("MULTIBOTS_INSTALL").is_some() {
+        install_folder().join("bin/multibots")
+    } else {
+        user_home().join(".local/bin/multibots")
+    }
+}
+
+fn installed() -> Option<PathBuf> {
+    command_target().filter(|target| target.exists())
+}
+
+fn release_at(target: &Path, versions: &Path) -> Option<Version> {
+    let folder = target.parent()?;
+    if target.file_name()? != EXECUTABLE || folder.parent()? != versions {
+        return None;
+    }
+    Version::parse(folder.file_name()?.to_str()?).ok()
 }
 
 /// The command may already point to a release between the one running
 /// and this app's. Match linked() in the runtime's release.ts.
-fn linked(versions: &Path) -> Option<Version> {
-    let target = fs::canonicalize(installed()?).ok()?;
-    let folder = target.parent()?;
-    if target.file_name()? != EXECUTABLE || folder.parent()? != fs::canonicalize(versions).ok()? {
+fn linked(versions: &Path, current: &Version) -> Option<Version> {
+    if let Some(target) = command_target() {
+        match fs::canonicalize(&target) {
+            Ok(path) => return release_at(&path, &fs::canonicalize(versions).ok()?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                // A dangling link is ours to repair only if it named a release.
+                release_at(&target, versions)?;
+            }
+            Err(_) => return None,
+        }
+    } else if !fs::symlink_metadata(command_path())
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
         return None;
     }
-    Version::parse(folder.file_name()?.to_str()?).ok()
+    // The service can outlive a lost command. Its last successful start
+    // identifies the installation even when there is no link to follow.
+    let healthy = fs::read_to_string(install_folder().join("healthy")).ok()?;
+    let running = current.to_string();
+    (healthy.trim() == running && versions.join(running).join(EXECUTABLE).is_file())
+        .then(|| current.clone())
 }
 
 /// Why the runtime failed to start since `since`, or 10 seconds after it, by
@@ -328,7 +363,7 @@ pub async fn catch_up(
         return Ok(CatchUp::Current);
     }
     let versions = install_folder().join("versions");
-    let linked = linked(&versions);
+    let linked = linked(&versions, &current);
     // Match the app that's running. Picking a different channel for the
     // next app update mustn't move the service to that channel.
     if linked
