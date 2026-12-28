@@ -25,6 +25,7 @@ use crate::{
     settings::parts::spinner,
     store,
     theme::ActivePalette as _,
+    toast,
     ui::{muted, quiet_button},
 };
 
@@ -126,6 +127,8 @@ pub struct Frame {
     pub(super) placing: web::Placing,
     hears: Task<()>,
     waits: Task<()>,
+    data: Task<()>,
+    needs_data: bool,
 }
 
 impl EventEmitter<Said> for Frame {}
@@ -158,6 +161,8 @@ impl Frame {
             placing: web::Placing::default(),
             hears: Task::ready(()),
             waits: Task::ready(()),
+            data: Task::ready(()),
+            needs_data: false,
         };
         this.open(window, cx);
         #[cfg(windows)]
@@ -247,6 +252,7 @@ impl Frame {
 
     /// Says that it loads once that takes a moment.
     fn wait(&mut self, cx: &mut Context<Self>) {
+        self.data = Task::ready(());
         self.state = State::Loading(false);
         self.waits = cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -254,11 +260,26 @@ impl Frame {
                 .await;
             this.update(cx, |this, cx| {
                 this.state = State::Loading(true);
+                // A blocked script can prevent even the iframe's load event.
+                if !this.elsewhere() {
+                    this.timeout(Duration::from_secs(20), cx);
+                }
                 cx.notify();
             })
             .ok();
         });
         cx.notify();
+    }
+
+    fn timeout(&mut self, after: Duration, cx: &mut Context<Self>) {
+        self.waits = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            this.update(cx, |this, cx| {
+                this.state = State::Failed;
+                cx.notify();
+            })
+            .ok();
+        });
     }
 
     fn run(&mut self, message: Value, cx: &mut Context<Self>) {
@@ -285,6 +306,25 @@ impl Frame {
         if self.opened {
             self.load(cx);
         }
+    }
+
+    /// A change can arrive after the document snapshot but before Ready.
+    /// Fetch the latest data once the page can receive it.
+    pub fn refresh_data(&mut self, cx: &mut Context<Self>) {
+        self.needs_data = self.state != State::Shown;
+        if self.needs_data {
+            return;
+        }
+        let command = feature_command("pages", "data", Some(&self.thread), json!(&*self.page));
+        let data = store::call::<Value>(command, cx);
+        self.data = cx.spawn(async move |this, cx| {
+            let data = data.await;
+            this.update(cx, |this, cx| match data {
+                Ok(data) => this.tell(&json!({ "type": "data", "data": data }), cx),
+                Err(error) => toast::error(&error, cx),
+            })
+            .ok();
+        });
     }
 
     /// Hands the page something, once it is ready.
@@ -339,14 +379,7 @@ impl Frame {
                 return;
             }
             // One that came has said so by now, or is about to.
-            self.waits = cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(Duration::from_secs(1)).await;
-                this.update(cx, |this, cx| {
-                    this.state = State::Failed;
-                    cx.notify();
-                })
-                .ok();
-            });
+            self.timeout(Duration::from_secs(1), cx);
         } else if let Some(Ok(from)) = said.said.map(serde_json::from_value::<FromPage>) {
             if matches!(from, FromPage::Ready) {
                 self.state = State::Shown;
@@ -355,6 +388,9 @@ impl Frame {
                     self.came = true;
                 }
                 self.waits = Task::ready(());
+                if self.needs_data {
+                    self.refresh_data(cx);
+                }
                 cx.notify();
             }
             cx.emit(Said {
