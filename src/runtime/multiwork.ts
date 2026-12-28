@@ -152,6 +152,7 @@ type Envelope = {
       instructions: string;
       item: Item | null;
     }
+  // Earlier versions of Multiwork may still have answers in the queue or relay.
   | {
       kind: "answer";
       question: { id: string; text: string };
@@ -654,8 +655,8 @@ export class Multiwork {
     args: unknown,
     botId: string | null,
     signal?: AbortSignal,
-    // The wake the bot's run answers: what it asks the user and the agents
-    // it starts in Multifactory then wake it in the same conversation.
+    // The wake the bot's run answers, so it can follow up in the same
+    // conversation when its Multifactory agents stop.
     wake?: string,
   ) {
     const result = (await this.rpc(
@@ -868,7 +869,7 @@ export class Multiwork {
       return {
         about: looks
           ? "This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools read them."
-          : `This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for; multiwork_ask_user asks the user something, whose answer wakes you.${aside ? " Both wake you in your main thread, not in this one, so say in them all you need to go on." : ""}`,
+          : `This computer is linked to the user's Multiwork, their mail, calendar, tasks and pipelines: its multiwork_ tools reach them as you. You draft mail; only the user sends it. If you need a decision from the user, ask in your reply. multiwork_watch_mail and multiwork_watch_source set Multiwork routines, which wake you with what they watch for.${aside ? " Routines wake you in your main thread, so include all you need to go on." : ""}`,
         tools,
       };
     } catch (error) {

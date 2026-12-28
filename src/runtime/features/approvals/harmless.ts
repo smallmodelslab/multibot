@@ -196,7 +196,6 @@ const browserHarmless = (
 const own = new Set([
   "COMPOSIO_GET_TOOL_SCHEMAS",
   "COMPOSIO_SEARCH_TOOLS",
-  "multiwork_ask_user",
   "multiwork_send_mail_to_user",
   "send_imessage",
   "whiteboard",

@@ -264,13 +264,13 @@ detail:
   same, and withdraws them when unlinked. Threads that were bots of their own
   keep their hooks, for what the relay still holds for them. Multiwork wakes the
   main thread with a signed request to its hook, about an email the bot is asked
-  about, mail it watches, a pipeline's step, a question answered or the coding
-  agents it started in Multifactory having stopped; the runtime checks the
+  about, mail it watches, a pipeline's step, a completed task or the coding
+  agents it started in Multifactory having stopped. The runtime checks the
   signature again and that the wake is from the linked account, and takes it in
   the same write as the thread's inbox, once, to run alone. The bot reaches
   Multiwork's tools from any thread, each call of such a run naming the wake it
-  answers, so that Multiwork wakes it again in the same conversation for what
-  the run asked the user or started in Multifactory. What it answers is kept
+  answers, so Multiwork can wake it again in the same conversation when the
+  agents it started in Multifactory stop. What it answers is kept
   with the wake and sent as mail into that conversation, again until Multiwork
   has it, by a server linked to that account, not to the thread. A text the bot
   writes for the user to send while it answers one keeps that account and that
