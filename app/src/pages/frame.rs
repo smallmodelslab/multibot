@@ -127,7 +127,7 @@ pub struct Frame {
     pub(super) placing: web::Placing,
     hears: Task<()>,
     waits: Task<()>,
-    data: Task<()>,
+    data: Option<Task<()>>,
     needs_data: bool,
 }
 
@@ -161,7 +161,7 @@ impl Frame {
             placing: web::Placing::default(),
             hears: Task::ready(()),
             waits: Task::ready(()),
-            data: Task::ready(()),
+            data: None,
             needs_data: false,
         };
         this.open(window, cx);
@@ -252,7 +252,7 @@ impl Frame {
 
     /// Says that it loads once that takes a moment.
     fn wait(&mut self, cx: &mut Context<Self>) {
-        self.data = Task::ready(());
+        self.data = None;
         self.state = State::Loading(false);
         self.waits = cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -311,20 +311,28 @@ impl Frame {
     /// A change can arrive after the document snapshot but before Ready.
     /// Fetch the latest data once the page can receive it.
     pub fn refresh_data(&mut self, cx: &mut Context<Self>) {
-        self.needs_data = self.state != State::Shown;
+        // Let the current read finish even when changes arrive faster than
+        // we can fetch them. One more read will cover all pending changes.
+        self.needs_data = self.state != State::Shown || self.data.is_some();
         if self.needs_data {
             return;
         }
         let command = feature_command("pages", "data", Some(&self.thread), json!(&*self.page));
         let data = store::call::<Value>(command, cx);
-        self.data = cx.spawn(async move |this, cx| {
+        self.data = Some(cx.spawn(async move |this, cx| {
             let data = data.await;
-            this.update(cx, |this, cx| match data {
-                Ok(data) => this.tell(&json!({ "type": "data", "data": data }), cx),
-                Err(error) => toast::error(&error, cx),
+            this.update(cx, |this, cx| {
+                this.data = None;
+                match data {
+                    Ok(data) => this.tell(&json!({ "type": "data", "data": data }), cx),
+                    Err(error) => toast::error(&error, cx),
+                }
+                if this.needs_data {
+                    this.refresh_data(cx);
+                }
             })
             .ok();
-        });
+        }));
     }
 
     /// Hands the page something, once it is ready.
