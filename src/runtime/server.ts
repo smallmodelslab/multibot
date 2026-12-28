@@ -951,8 +951,8 @@ export const serve = async (again: string[]) => {
       hook: (threadId) => made.hook(threadId),
       hooks: () => made.hooks(),
       roster: (account) => made.roster(account),
-      wake: (threadId, wakeId, account, text) =>
-        made.wakeFromMultiwork(threadId, wakeId, account, text),
+      wake: (threadId, wakeId, account, text, createdAt) =>
+        made.wakeFromMultiwork(threadId, wakeId, account, text, createdAt),
     });
     hostChanged();
     await computer.start();
