@@ -80,6 +80,9 @@ const shown = (text: string) =>
 
 // What a computer linked to Multiwork says it can do (`Host.can`).
 export const linkedName = "multiwork";
+// All servers, linked or not, must agree on whether a draft can move
+// a thread to the computer that will publish it.
+export const draftRouting = "multiwork-draft-routing";
 // Identify the WorkOS user that can receive an answer, including for a
 // wake stored before this computer joined. Keep the user id off Host.can.
 export const inboxName = (user: string) =>

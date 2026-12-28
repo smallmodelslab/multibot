@@ -13,6 +13,7 @@ import { Threads } from "./threads";
 import { localDisk } from "./disk";
 import type { Feature } from "./features";
 import { features as everyFeature } from "./features/index";
+import { draftRouting } from "./multiwork";
 import type { OwnModel } from "./ownModels";
 import { largestFile, Replica } from "./replica";
 import { router } from "./route";
@@ -224,6 +225,7 @@ export const server = ({
     ...(features ?? everyFeature).map(({ name }) => name),
     boardName,
     boardGridName,
+    draftRouting,
   ];
   const changes: unknown[] = [];
   const heard = new Set<() => void>();

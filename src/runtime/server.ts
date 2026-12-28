@@ -63,7 +63,7 @@ import {
 import { Browser } from "./browser";
 import { Chatgpt } from "./chatgpt";
 import { Grok } from "./grok";
-import { inboxName, linkedName, Multiwork } from "./multiwork";
+import { draftRouting, inboxName, linkedName, Multiwork } from "./multiwork";
 import { Computer } from "./computer";
 import { localDisk } from "./disk";
 import { features } from "./features/index";
@@ -609,6 +609,7 @@ export const serve = async (again: string[]) => {
         ...canDo,
         boardName,
         boardGridName,
+        draftRouting,
         ...(voice.hears() ? [hearsName] : []),
         ...(linked ? [linkedName, inboxName(linked.userId)] : []),
       ],

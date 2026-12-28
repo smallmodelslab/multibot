@@ -3,7 +3,13 @@ import { createHmac } from "node:crypto";
 import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
-import { inboxName, linkedName, Multiwork, RejectedWake } from "./multiwork";
+import {
+  draftRouting,
+  inboxName,
+  linkedName,
+  Multiwork,
+  RejectedWake,
+} from "./multiwork";
 import { folder, idle, pair, server, started, thread, until } from "./rig";
 import { newHook } from "./webhook";
 
@@ -206,11 +212,57 @@ test("an old reply survives a matching RPC error and another wake, and a young r
   }
 });
 
-test("a draft alone can be handed off, and a rejected expired wake stops on both servers", async () => {
+test("a draft alone changes writers only once all servers support it", async () => {
+  let linked = "one";
+  const { one, two, close } = await pair((hostId) => ({
+    imessage,
+    multiwork: { answers: () => linked === hostId },
+    says: [
+      draft,
+      async () => {
+        linked = "two";
+        return "";
+      },
+      "Still here.",
+    ],
+  }));
+  one.can.push(linkedName, inboxName("account"));
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Research"));
+    await one.threads.handle({
+      type: "thread.update",
+      threadId,
+      runsOn: { id: "one", name: "One" },
+    });
+    await one.threads.wakeFromMultiwork(threadId, "w1", "account", "Hi");
+    await idle(one);
+    one.can.splice(one.can.indexOf(linkedName), 2);
+    two.can.push(linkedName, inboxName("account"));
+    two.can.splice(two.can.indexOf(draftRouting), 1);
+    assert.equal(one.threads.writer(threadId), "one");
+    assert.equal(two.threads.writer(threadId), "one");
+    await two.ask({
+      type: "thread.send",
+      threadId,
+      text: "Hello?",
+      uploads: [],
+    });
+    await idle(one);
+    const detail = await two.threads.handle({ type: "thread.get", threadId });
+    assert.equal(detail!.messages.at(-1)?.text, "Still here.");
+    two.can.push(draftRouting);
+    assert.equal(one.threads.writer(threadId), "two");
+    assert.equal(two.threads.writer(threadId), "two");
+  } finally {
+    await close();
+  }
+});
+
+test("an offline draft decision cannot revive a rejected draft-only reply after handoff", async () => {
   const now = Date.now;
   const attempts: string[] = [];
   let linked = "one";
-  const { one, two, close } = await pair((hostId) => ({
+  const { one, two, close, link } = await pair((hostId) => ({
     imessage,
     multiwork: {
       answers: () => linked === hostId,
@@ -246,19 +298,35 @@ test("a draft alone can be handed off, and a rejected expired wake stops on both
     one.can.splice(one.can.indexOf(linkedName), 2);
     two.can.push(linkedName, inboxName("account"));
     assert.equal(two.threads.writer(threadId), "two");
+    // The pin keeps a later decision, unseen by the sender until after
+    // its rejection has already handed the thread back to the pin.
+    link.on = false;
+    const before = await one.threads.handle({ type: "thread.get", threadId });
+    Date.now = () => now() + 60_000;
+    await one.ask({
+      type: "draft.decide",
+      threadId,
+      messageId: before!.messages[0]!.id,
+      send: false,
+    });
+    Date.now = now;
+    link.on = true;
     two.threads.tick();
     assert.ok(
       await until(() =>
-        one.threads.list().some(({ last }) => last?.role === "error"),
+        two.threads.list().some(({ last }) => last?.role === "error"),
       ),
     );
     await two.threads.exclusive(threadId, async () => {});
+    assert.equal(two.threads.writer(threadId), "one");
     Date.now = () => now() + 61_000;
+    await two.replica.meet("one");
+    await one.replica.meet("two");
     for (const at of [one, two]) {
       at.threads.tick();
       const detail = await at.threads.handle({ type: "thread.get", threadId });
       assert.equal(detail!.thread.server, "one");
-      assert.equal(detail!.thread.drafts, 1);
+      assert.equal(detail!.messages[0]?.draft?.state, "notSent");
       assert.equal(detail!.messages.at(-1)?.role, "error");
     }
     assert.deepEqual(attempts, [
@@ -267,6 +335,62 @@ test("a draft alone can be handed off, and a rejected expired wake stops on both
   } finally {
     Date.now = now;
     await close();
+  }
+});
+
+test("a restart after saving the mail ID publishes the drafts without answering the expired wake again", async () => {
+  const dir = await folder();
+  const sent: string[] = [];
+  const make = async () => {
+    const one = server({
+      dir,
+      imessage,
+      multiwork: {
+        answers: () => true,
+        answer: async (_, id) => {
+          sent.push(id);
+          if (sent.length > 1) throw new RejectedWake(refusal);
+          return "mail-1";
+        },
+        showDrafts: async (_, mail) => {
+          sent.push(mail);
+        },
+      },
+      says: [draft, "The answer"],
+    });
+    one.can.push(linkedName, inboxName("account"));
+    return started(one);
+  };
+  let one = await make();
+  try {
+    const { id: threadId } = await one.threads.handle(thread("Research"));
+    // Stop between the conversation write and the run state write.
+    let stopped: Promise<void> | undefined;
+    one.heard.add(() => {
+      if (one.threads.list().some(({ last }) => last?.draft?.multiwork?.mail))
+        stopped ??= one.threads.close();
+    });
+    await one.threads.wakeFromMultiwork(
+      threadId,
+      "old",
+      "account",
+      "Hi",
+      Date.now() - 31 * day,
+    );
+    assert.ok(await until(() => !!stopped));
+    await stopped;
+    one = await make();
+    one.threads.tick();
+    assert.ok(await until(() => sent.includes("mail-1")));
+    await one.threads.exclusive(threadId, async () => {});
+    one.threads.tick();
+    const detail = await one.threads.handle({ type: "thread.get", threadId });
+    assert.deepEqual(sent, ["old", "mail-1"]);
+    assert.equal(detail!.messages.length, 1);
+    assert.equal(detail!.messages[0]?.draft?.multiwork?.mail, "mail-1");
+  } finally {
+    await one.threads.close();
+    await rm(dir, { force: true, recursive: true });
   }
 });
 
@@ -464,11 +588,14 @@ test("a wake waits for a model and a linked computer sends the pending reply aft
     // A link belonging to someone else must not take ownership from the pin.
     assert.equal(one.threads.writer(threadId), "one");
     assert.equal(two.threads.writer(threadId), "one");
+    // An older pin still agrees to hand over an explicit reply.
+    one.can.splice(one.can.indexOf(draftRouting), 1);
     two.can.splice(two.can.indexOf(inboxName(secondAccount)), 1);
     secondAccount = "account";
     two.can.push(inboxName(secondAccount));
     assert.equal(one.threads.writer(threadId), "two");
     assert.equal(two.threads.writer(threadId), "two");
+    one.can.push(draftRouting);
     two.threads.tick();
     assert.ok(await until(() => sent.length === 2));
     await two.threads.exclusive(threadId, async () => {});

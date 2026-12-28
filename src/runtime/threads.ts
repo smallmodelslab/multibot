@@ -107,6 +107,7 @@ import {
 } from "./identity";
 import type { Imessage } from "./imessage";
 import {
+  draftRouting,
   inboxName,
   linkedName,
   type MailDraft,
@@ -581,14 +582,23 @@ const wroteTexts = "Here’s what I wrote for you to send.";
 const pendingMail = (thread: Record, active = outstanding(thread)) => {
   const answers = new Map<string, { wake: MultiworkWake; text: string }>();
   const texts = new Map<string, { account: string; drafts: MailDraft[] }>();
+  // The conversation is saved before the pending reply is cleared. It
+  // can already hold the mail ID or the local notice of a rejection.
+  const outcomes = new Map<string, string | null>();
   const recent = Date.now() - keepWakesMs;
   for (const [id, wake] of Object.entries(thread.wakes))
     if (wake.mail !== null && !active.has(`${multiworkWake}${id}`))
       answers.set(id, { wake, text: wake.mail });
-  for (const { draft, id } of thread.messages) {
+  for (const { draft, id, role } of thread.messages) {
+    if (role === "error" && id.startsWith(multiworkWake)) {
+      const wakeId = id.slice(multiworkWake.length);
+      // A confirmed mail ID wins if two servers recorded different outcomes.
+      if (!outcomes.has(wakeId)) outcomes.set(wakeId, null);
+    }
     if (!draft?.multiwork) continue;
     const { account, mail, told, wake: wakeId } = draft.multiwork;
     if (mail) {
+      if (thread.wakes[wakeId]?.account === account) outcomes.set(wakeId, mail);
       if (told === draft.at || draft.at <= recent) continue;
       const { chat: _, multiwork: __, ...text } = draft;
       const group = texts.get(mail) ?? { account, drafts: [] };
@@ -605,7 +615,11 @@ const pendingMail = (thread: Record, active = outstanding(thread)) => {
     )
       answers.set(wakeId, { wake, text: wroteTexts });
   }
-  return { answers, texts };
+  // An offline decision can bring back a draft's old link after a
+  // rejection handed the thread back to its pin. Don't invent a new reply.
+  for (const [id, { wake }] of answers)
+    if (wake.mail === null && outcomes.get(id) === null) answers.delete(id);
+  return { answers, texts, outcomes };
 };
 
 // A wake's answer when the user stopped the bot reading it.
@@ -1511,14 +1525,15 @@ export class Threads {
     for (const [threadId, thread] of this.threads) {
       if (this.closed || this.mailing.has(threadId) || !this.mine(threadId))
         continue;
-      const { answers, texts } = pendingMail(thread);
+      const pending = pendingMail(thread);
+      const { answers, texts } = pending;
       for (const [id, { wake }] of answers)
         if (!due(id, wake.account)) answers.delete(id);
       for (const [id, { account }] of texts)
         if (!due(id, account)) texts.delete(id);
       if (!answers.size && !texts.size) continue;
       this.mailing.add(threadId);
-      void this.mail(threadId, thread, { answers, texts }).finally(() => {
+      void this.mail(threadId, thread, pending).finally(() => {
         this.mailing.delete(threadId);
         // What changed meanwhile, and the texts under an answer just sent.
         this.sendMail();
@@ -1530,7 +1545,7 @@ export class Threads {
   private async mail(
     threadId: string,
     thread: Record,
-    { answers, texts }: ReturnType<typeof pendingMail>,
+    { answers, texts, outcomes }: ReturnType<typeof pendingMail>,
   ) {
     const { multiwork } = this.options;
     const attempt = async (key: string, send: () => Promise<void>) => {
@@ -1553,12 +1568,16 @@ export class Threads {
         if (!current()) return;
         // The daily sweep may not have removed even an old wake yet.
         const old = (wake.createdAt ?? wake.at) < Date.now() - keepWakesMs;
-        const mail = await multiwork
-          .answer(threadId, wakeId, wake.account, text)
-          .catch((error: unknown) => {
-            if (old && error instanceof RejectedWake) return null;
-            throw error;
-          });
+        const previous = outcomes.get(wakeId);
+        const mail =
+          previous !== undefined
+            ? previous
+            : await multiwork
+                .answer(threadId, wakeId, wake.account, text)
+                .catch((error: unknown) => {
+                  if (old && error instanceof RejectedWake) return null;
+                  throw error;
+                });
         await this.exclusive(threadId, async () => {
           if (!current()) return;
           if (mail === null) {
@@ -1568,7 +1587,11 @@ export class Threads {
           } else {
             // Its texts keep the email they are in, past the wake.
             await this.noteDrafts(threadId, thread, (draft) =>
-              draft.multiwork?.wake === wakeId ? { mail } : null,
+              draft.multiwork?.wake === wakeId &&
+              draft.multiwork.account === wake.account &&
+              !draft.multiwork.mail
+                ? { mail }
+                : null,
             );
             if (wake.mail === null || !current()) return;
           }
@@ -2038,10 +2061,18 @@ export class Threads {
       servers.some(({ can }) => can.includes(linkedName))
     ) {
       const waiting = new Set<string>();
-      const { answers, texts } = pendingMail(thread);
-      for (const { wake } of answers.values())
-        waiting.add(inboxName(wake.account));
-      for (const { account } of texts.values()) waiting.add(inboxName(account));
+      if (servers.every(({ can }) => can.includes(draftRouting))) {
+        const { answers, texts } = pendingMail(thread);
+        for (const { wake } of answers.values())
+          waiting.add(inboxName(wake.account));
+        for (const { account } of texts.values())
+          waiting.add(inboxName(account));
+      } else {
+        // Earlier protocol 8 servers elect a linked writer for explicit
+        // replies alone. All servers must make the same choice.
+        for (const { mail, account } of Object.values(thread.wakes))
+          if (mail !== null) waiting.add(inboxName(account));
+      }
       if (waiting.size) {
         const sender = picked(
           threadId,
