@@ -25,15 +25,19 @@ export const useCopy = (text: string) => {
   return { copied: copied === text, copy };
 };
 
-// Shows a change at once, ahead of the computer; if the computer refuses
-// it, says why and reads what it has again.
+// Shows a change at once, ahead of the computer; if the computer refuses it or
+// can't be reached, says why, puts back what was there unless something changed
+// since, and reads what the computer has again.
 export const change = <T>(
   key: string,
   edit: (value: T) => T,
   request: Promise<unknown>,
 ) => {
+  const before = store.get(key) as T;
   store.patch(key, edit);
+  const after = store.get(key);
   request.catch((error: unknown) => {
+    if (store.get(key) === after) store.patch<T>(key, () => before);
     void store.refresh(key);
     showError(error);
   });

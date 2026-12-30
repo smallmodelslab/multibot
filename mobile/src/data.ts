@@ -475,6 +475,11 @@ export const iconOf = ({ icon }: Thread) =>
 // says that alone.
 export const doingIn = ({ drafts, working }: Thread) =>
   working === thinking && !drafts ? null : working;
+// Why a thread's icon can't be changed now.
+export const iconHold = (host: Host | null) =>
+  host && !host.can?.includes("icons")
+    ? `Update Multibot on ${host.name} first.`
+    : null;
 
 export const useThreadDetail = (threadId: string) =>
   useEntry<ThreadDetail | null>(threadKey(threadId));

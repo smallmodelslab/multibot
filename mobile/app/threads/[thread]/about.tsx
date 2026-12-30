@@ -45,6 +45,7 @@ import { ChatAvatar } from "../../../src/bot-avatar";
 import {
   call,
   doingIn,
+  iconHold,
   iconOf,
   store,
   threadKey,
@@ -509,10 +510,6 @@ const ThreadDetails = ({
   host: Host | null;
 }) => {
   const { kind, thread } = chat;
-  const hold =
-    host && !host.can?.includes("icons")
-      ? `Update Multibot on ${host.name} first.`
-      : null;
   return (
     <>
       {kind === "thread" ? (
@@ -524,7 +521,7 @@ const ThreadDetails = ({
             saved={thread.title ?? ""}
           >
             <Row
-              hold={hold}
+              hold={iconHold(host)}
               label="Icon"
               onPress={() => router.push(`/threads/${thread.id}/icon`)}
             >
