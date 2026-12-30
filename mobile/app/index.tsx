@@ -12,7 +12,6 @@ import Swipeable, {
 } from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
-import { draftsWaiting } from "@wrkrsh/multibots-runtime";
 import { pin, showError, startThread } from "../src/actions";
 import { ChatAvatar } from "../src/bot-avatar";
 import {
@@ -59,10 +58,6 @@ const open = (id: string) => {
 const lineOf = ({ hold, thread }: Chat) =>
   hold ?? doingIn(thread) ?? botPreview(thread);
 
-// What the dot of one says, for who can't see it.
-const waitingHint = ({ thread }: Chat) =>
-  thread.drafts ? `${draftsWaiting(thread.drafts)}.` : undefined;
-
 const Dot = ({ shown }: { shown: boolean }) => (
   <View
     accessibilityLabel={shown ? "Unread" : undefined}
@@ -80,7 +75,6 @@ const Main = ({ chat, unread }: { chat: Chat; unread: boolean }) => {
   const line = lineOf(chat);
   return (
     <Pressable
-      accessibilityHint={waitingHint(chat)}
       onPress={() => open(chat.thread.id)}
       style={({ pressed }) => ({
         alignItems: "center",
@@ -185,7 +179,6 @@ const ChatRow = ({
       )}
     >
       <Pressable
-        accessibilityHint={waitingHint(chat)}
         onPress={() => open(thread.id)}
         style={({ pressed }) => ({
           alignItems: "center",

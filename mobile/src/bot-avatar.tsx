@@ -3,7 +3,11 @@ import { SvgXml } from "react-native-svg";
 
 import { renderAvatar } from "../../src/avatars/artwork";
 import { samplePose } from "../../src/avatars/motion";
-import type { Bot, Thread } from "@wrkrsh/multibots-runtime";
+import {
+  draftsWaiting,
+  type Bot,
+  type Thread,
+} from "@wrkrsh/multibots-runtime";
 import { doingIn, iconOf, type Chat } from "./data";
 import { colors, Icon } from "./ui";
 
@@ -22,12 +26,14 @@ const Status = ({
 }) => {
   const { drafts, working } = thread;
   // What only the dot says is said to who can't see it.
-  const silent = (!doingIn(thread) && working) || undefined;
+  const says = drafts
+    ? draftsWaiting(drafts)
+    : (!doingIn(thread) && working) || undefined;
   const dot = Math.max(6, Math.round(size * 0.24) - 4);
   return drafts || working ? (
     <View
-      accessibilityLabel={silent}
-      accessible={Boolean(silent)}
+      accessibilityLabel={says}
+      accessible={Boolean(says)}
       style={{
         backgroundColor: colors.background,
         borderRadius: size,
