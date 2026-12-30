@@ -878,8 +878,12 @@ export class Threads {
         messages: (threadId) => this.threads.get(threadId)?.messages ?? [],
         rename: (threadId, title) =>
           this.update(threadId, this.thread(threadId), { title }),
-        setIcon: (threadId, icon) =>
-          this.update(threadId, this.thread(threadId), { icon }),
+        setIcon: async (threadId, icon) => {
+          const { saved } = this.thread(threadId);
+          saved.icon = icon;
+          await this.write(threadId, files.saved, saved);
+          options.onChange(threadId);
+        },
       },
       canLook: (threadId) => this.canLook(threadId),
       cards: (feature) => ({
@@ -962,7 +966,7 @@ export class Threads {
         if (!this.mine(threadId)) throw notMine();
         await this.wake(threadId, thread, text);
       },
-      leads: (feature) => this.leads(feature),
+      leads: (feature, withModel) => this.leads(feature, withModel),
       asUser: options.asUser,
       sleeps: !options.timers,
       dir: options.dir,
@@ -2126,11 +2130,13 @@ export class Threads {
   }
 
   // Whether this server is the one that does what one alone should for a
-  // feature.
-  private leads(feature: string) {
+  // feature, among those with a model if that takes one.
+  private leads(feature: string, withModel = false) {
     const able = this.options
       .servers()
-      .filter(({ can }) => can.includes(feature));
+      .filter(
+        ({ can, ready }) => can.includes(feature) && (ready || !withModel),
+      );
     return (
       !this.options.earlier() && picked(feature, able) === this.options.hostId
     );
@@ -2374,7 +2380,6 @@ export class Threads {
     threadId: string,
     thread: Record,
     {
-      icon,
       instructions,
       pinned,
       runsOn,
@@ -2383,7 +2388,7 @@ export class Threads {
   ) {
     if (
       threadId === this.main() &&
-      (icon !== undefined || instructions !== undefined || title !== undefined)
+      (instructions !== undefined || title !== undefined)
     )
       throw new Error("The main thread goes by the bot’s own name.");
     const { identity } = this;
@@ -2410,7 +2415,6 @@ export class Threads {
         this.renameTabs(thread, before);
       }
     }
-    if (icon !== undefined) thread.saved.icon = icon;
     if (pinned !== undefined)
       thread.saved.pinnedAt = pinned ? Date.now() : null;
     if (runsOn !== undefined) thread.saved.runsOn = runsOn;

@@ -568,12 +568,11 @@ export type Commands = {
   // A bot brought over from Grok Bot, as a thread: it sets up what its recipe
   // holds beyond its name and instructions on its first run.
   "thread.import": { args: { recipe: GrokRecipe }; result: Thread };
-  // The main thread has no title, icon or instructions but the bot's own.
+  // The main thread has no title or instructions but the bot's own.
   "thread.update": {
     args: {
       threadId: string;
       title?: string;
-      icon?: string;
       instructions?: string;
       pinned?: boolean;
       runsOn?: RunsOn | null;

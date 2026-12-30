@@ -7,14 +7,14 @@ use gpui_component::{
     Selectable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
 };
-use multibot_client::protocol::{Thread, Threads};
+use multibot_client::protocol::{Thread, Threads, feature_command};
 use serde_json::json;
 
 use crate::{
-    sidebar::update,
+    cards::{self, hosts},
     store::{self, Key},
     talk::{self, Talk},
-    ui::{IconName, heading, icon},
+    ui::{Held as _, IconName, heading, icon},
 };
 
 /// Every icon a thread comes with, as `src/shared/icons.ts` has them.
@@ -147,7 +147,8 @@ fn pick(talk: &Talk, icon: &SharedString, cx: &mut App) {
             }
         }
     });
-    update(talk, json!({ "icon": &**icon }), cx);
+    let set = feature_command("icons", "set", Some(&talk.id), json!({ "icon": &**icon }));
+    store::send(set, Some(Key::Threads), cx);
 }
 
 /// Has the user pick another icon for a thread.
@@ -158,6 +159,7 @@ pub fn open(talk: &Talk, window: &mut Window, cx: &mut App) {
             return dialog;
         };
         let chosen = of(&talk.thread);
+        let hold = cards::hold("icons", &talk, &hosts(cx));
         dialog
             .w(px(400.))
             .title(heading("Change thread icon"))
@@ -176,6 +178,7 @@ pub fn open(talk: &Talk, window: &mut Window, cx: &mut App) {
                         window.close_dialog(cx);
                         pick(&talk, &name, cx);
                     })
+                    .held(hold.clone())
             })))
     });
 }

@@ -714,6 +714,9 @@ impl Conversation {
         let colors = cx.palette();
         let dot = colors.text_muted;
         h_flex()
+            .id("working")
+            .role(gpui::Role::Status)
+            .aria_label(doing.clone())
             .gap(px(8.))
             .child(
                 h_flex()

@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { iconNames, icons } from "../../../../src/shared/icons";
-import { updateThread } from "../../../src/actions";
+import { pickIcon } from "../../../src/actions";
 import { useChat } from "../../../src/data";
 import { colors, Icon } from "../../../src/ui";
 
@@ -26,7 +26,7 @@ export default function PickIcon() {
             accessibilityState={{ selected: name === thread.icon }}
             key={name}
             onPress={() => {
-              updateThread(thread, { icon: name });
+              pickIcon(thread, name);
               router.back();
             }}
             style={({ pressed }) => ({

@@ -105,8 +105,10 @@ test("the main thread checks in, only to offer", async (t) => {
     // Or the model is asked to pick it one.
     await threads.handle({
       threadId: bob.id,
-      icon: "plane",
-      type: "thread.update",
+      feature: "icons",
+      input: { icon: "plane" },
+      name: "set",
+      type: "feature",
     });
 
     // None as soon as there is a bot: Multibot Cloud wakes for its first.

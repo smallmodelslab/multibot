@@ -10,7 +10,6 @@ import { router, useIsFocused, useLocalSearchParams } from "expo-router";
 import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
-  Alert,
   Pressable,
   ScrollView,
   Switch,
@@ -524,11 +523,9 @@ const ThreadDetails = ({
             saved={thread.title ?? ""}
           >
             <Row
-              onPress={() =>
-                hold
-                  ? Alert.alert("Icon", hold)
-                  : router.push(`/threads/${thread.id}/icon`)
-              }
+              hold={hold}
+              label="Icon"
+              onPress={() => router.push(`/threads/${thread.id}/icon`)}
             >
               <Label>Icon</Label>
               <Icon color={colors.secondary} name={iconOf(thread)} size={22} />

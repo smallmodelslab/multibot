@@ -319,9 +319,10 @@ export const call = async <K extends CommandName>(
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  const servers = [...connections.values()].filter(({ info }) =>
-    isServer(info),
-  );
+  // The newest release first, as it knows what an older one leaves out.
+  const servers = [...connections.values()]
+    .filter(({ info }) => isServer(info))
+    .sort((a, b) => (b.info.can?.length ?? 0) - (a.info.can?.length ?? 0));
   const connection = hostId
     ? connections.get(hostId)
     : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);

@@ -221,8 +221,9 @@ export type FeatureHost = {
   // Whether this server is the one that does what one alone should for them
   // all, such as keeping a connection: the same one to every server that sees
   // the same servers with the feature, and Multibot Cloud only while no
-  // computer is online. It changes as servers come and go.
-  leads: () => boolean;
+  // computer is online; among those with a model, if that takes one. It changes
+  // as servers come and go.
+  leads: (withModel?: boolean) => boolean;
   // Whether this server sleeps between what wakes it, as Multibot Cloud
   // does: it keeps no connection open, and looks when `next` says instead.
   sleeps: boolean;
@@ -632,7 +633,7 @@ type Base = Omit<
     path: string,
     data: Uint8Array,
   ) => Promise<Attachment>;
-  leads: (feature: string) => boolean;
+  leads: (feature: string, withModel?: boolean) => boolean;
   // Asks a server a feature's command about no thread.
   askServer: (
     hostId: string,
@@ -851,7 +852,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         },
         id: base.id,
         largest: base.largest,
-        leads: () => base.leads(feature),
+        leads: (withModel) => base.leads(feature, withModel),
         look: (threadId, text) => base.look(feature, threadId, text),
         makers: base.makers,
         name: base.name,

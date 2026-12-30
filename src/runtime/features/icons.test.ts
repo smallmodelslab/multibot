@@ -1,64 +1,76 @@
 import assert from "node:assert/strict";
-import { rm } from "node:fs/promises";
 import { test } from "node:test";
 
-import { folder, idle, server, started } from "../rig";
+import { idle, pair, thread, type Said } from "../rig";
 
 test("each named thread gets an icon of its own, unless the user picks it", async (t) => {
-  const dir = await folder();
   const asked: string[] = [];
-  const says: string[] = [];
-  const one = await started(server({ asked, dir, says }));
-  const { threads } = one;
+  const says: Said[] = [];
+  // The one that writes a thread may have no model.
+  const { close, one, two } = await pair((_, index) => ({
+    asked,
+    ready: () => index === 0,
+    says,
+  }));
   let now = Date.UTC(2026, 11, 10, 9, 30);
   t.mock.method(Date, "now", () => now);
-  const start = (title?: string) =>
-    threads.handle({ title, type: "thread.create" });
+  const pick = (threadId: string, icon: string) =>
+    two.threads.handle({
+      threadId,
+      feature: "icons",
+      input: { icon },
+      name: "set",
+      type: "feature",
+    });
   const icons = async () => {
-    threads.tick();
+    for (const each of [one, two]) each.threads.tick();
     await idle(one);
+    await idle(two);
     return Object.fromEntries(
-      threads.list().map(({ icon, title }) => [title, icon]),
+      one.threads.list().map(({ icon, title }) => [title, icon]),
     );
   };
   try {
-    await start();
-    await threads.welcome();
-    await start("Trip to Rome");
-    await start("Taxes");
-    const mine = await start("Kitchen");
-    await threads.handle({
-      threadId: mine.id,
-      icon: "hammer",
+    await one.threads.handle({ type: "thread.create" });
+    await one.threads.welcome();
+    for (const title of ["Trip to Rome", "Taxes", "Old"])
+      await one.ask(thread(title));
+    const { id: kitchen } = (await one.ask(thread("Kitchen"))) as {
+      id: string;
+    };
+    await one.ask({
+      threadId: kitchen,
+      runsOn: { id: "two", name: "two" },
       type: "thread.update",
     });
+    assert.equal(one.threads.writer(kitchen), "two");
     // Not yet what it is for.
-    await start();
+    await one.ask({ type: "thread.create" });
 
-    // One no thread may have, or that another has, is asked about again.
-    says.push("1: plane\n2: hammer", "1: hammer", "1: landmark");
-    const picked = { Kitchen: "hammer", null: undefined };
-    assert.deepEqual(await icons(), {
-      ...picked,
-      Taxes: undefined,
-      "Trip to Rome": "plane",
+    // While the model thinks, the user picks one for a thread and deletes
+    // another: the rest still get theirs, and none twice.
+    says.push(async () => {
+      await pick(kitchen, "plane");
+      const old = one.threads.list().find(({ title }) => title === "Old")!;
+      await one.ask({ threadId: old.id, type: "thread.delete" });
+      return "3: star\n1: plane\n2: landmark\n4: hammer";
     });
-    assert.ok(!/[ ,]hammer,/.test(asked.at(-1)!));
+    const picked = { Kitchen: "plane", null: undefined, Taxes: "landmark" };
+    assert.deepEqual(await icons(), { ...picked, "Trip to Rome": undefined });
+    assert.equal(asked.length, 1);
+
+    // What is taken isn't offered, and one there is not is no answer: it is
+    // asked again, but not at once, after a restart too.
+    says.push("1: rocket", "1: luggage");
     await icons();
-    assert.equal(asked.length, 2);
-    // Nothing came of that, so not at once.
+    assert.ok(!/[ ,]landmark,/.test(asked.at(-1)!));
     await icons();
     assert.equal(asked.length, 2);
     now += 60 * 60_000;
-    assert.deepEqual(await icons(), {
-      ...picked,
-      Taxes: "landmark",
-      "Trip to Rome": "plane",
-    });
+    assert.deepEqual(await icons(), { ...picked, "Trip to Rome": "luggage" });
     await icons();
     assert.equal(asked.length, 3);
   } finally {
-    await threads.close();
-    await rm(dir, { force: true, recursive: true });
+    await close();
   }
 });

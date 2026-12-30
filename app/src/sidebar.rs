@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 
 use crate::{
     attention::{mark_read, mark_unread, unread, waits},
-    cards::{self, hosts},
     details::{join, new_team},
     icons,
     links::web_link,
@@ -163,7 +162,6 @@ pub fn menu(talk: &Talk, menu: PopupMenu, cx: &App) -> PopupMenu {
             .item(
                 PopupMenuItem::new("Change icon")
                     .icon(menu_icon(icons::of(&talk.thread)))
-                    .disabled(cards::hold("icons", talk, &hosts(cx)).is_some())
                     .on_click(with(icons::open)),
             )
         })

@@ -65,9 +65,22 @@ const editThread = (
 
 export const updateThread = (
   { id }: Thread,
-  edit: { icon?: string; instructions?: string; title?: string },
+  edit: { instructions?: string; title?: string },
 ) =>
   editThread(id, edit, call({ threadId: id, type: "thread.update", ...edit }));
+
+export const pickIcon = ({ id }: Thread, icon: string) =>
+  editThread(
+    id,
+    { icon },
+    call({
+      threadId: id,
+      feature: "icons",
+      input: { icon },
+      name: "set",
+      type: "feature",
+    }),
+  );
 
 export const pin = ({ kind, thread: { id } }: Chat, pinned: boolean) => {
   const pinnedAt = pinned ? Date.now() : null;
