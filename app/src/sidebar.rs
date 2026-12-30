@@ -270,7 +270,7 @@ impl Sidebar {
 
     /// One thread: its name, and at its end that it waits for the user, is at
     /// work or said something new. Those that are someone, the bot itself and
-    /// the team bots, show their face.
+    /// the team bots, show their face, and the others a thread's mark.
     fn row(&self, talk: &Talk, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.palette();
         // What the conversation on screen says is seen as it comes; marked
@@ -307,7 +307,17 @@ impl Sidebar {
             .map(|(_, field, _)| field.clone());
         let faced = talk.main || talk.team.is_some();
         let row = line(format!("row-{}", talk.id), on, cx)
-            .when(faced, |row| row.child(talk.avatar("face", 20.)))
+            .child(if faced {
+                talk.avatar("face", 20.).into_any_element()
+            } else {
+                h_flex()
+                    .flex_shrink_0()
+                    .size(px(20.))
+                    .justify_center()
+                    .text_color(colors.text_secondary)
+                    .child(icon(IconName::MessageSquare))
+                    .into_any_element()
+            })
             .child(match renaming {
                 Some(field) => Input::new(&field)
                     .appearance(false)

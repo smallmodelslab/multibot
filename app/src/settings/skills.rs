@@ -162,7 +162,7 @@ impl Render for SkillView {
             self.says = Some(cx.new(|cx| TextViewState::markdown(&says, cx)));
         }
         if let Some(says) = &self.says {
-            return prose(TextView::new(says))
+            return prose(TextView::new(says), cx)
                 .selectable(true)
                 .into_any_element();
         }

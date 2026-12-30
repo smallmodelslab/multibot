@@ -211,7 +211,7 @@ impl Notebook {
             Part::Marked(state) => div()
                 .text_size(px(14.))
                 .line_height(relative(1.6))
-                .child(drawn(state, &self.pictures)),
+                .child(drawn(state, &self.pictures, cx)),
             Part::Code(source, count) => div()
                 .relative()
                 .bg(colors.background_1)
@@ -238,7 +238,7 @@ impl Notebook {
                     .bg(gpui::white())
                     .child(img(image.clone()).max_w_full()),
             ),
-            Part::Given(state) => div().child(drawn(state, &self.pictures)),
+            Part::Given(state) => div().child(drawn(state, &self.pictures, cx)),
             Part::Error(text) => div()
                 .rounded(px(8.))
                 .px(px(14.))

@@ -10,6 +10,8 @@ import {
 // What a thread says it is doing while it uses its server's screen, as the user
 // would.
 export const usingScreen = "Using the screen";
+// And between its tools: the typing dots say that with no words beside them.
+export const thinking = "Thinking";
 
 // What of a thread's waits for the user: the drafts to send or not, and the
 // cards to decide.

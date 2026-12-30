@@ -30,7 +30,7 @@ import {
   triggersOf,
   withoutPast,
 } from "../shared/routines";
-import { usingScreen } from "../shared/attention";
+import { thinking, usingScreen } from "../shared/attention";
 import { quoteOf } from "../shared/preview";
 import { nextRun, within } from "../shared/schedule";
 import { accessoriesSchema } from "../avatars/appearance";
@@ -4296,7 +4296,7 @@ export class Threads {
       thread.working = working;
       this.changed(threadId, thread);
     };
-    setWorking("Thinking");
+    setWorking(thinking);
     let ended = false;
     try {
       await this.steps(threadId, thread, setWorking);
@@ -4353,7 +4353,7 @@ export class Threads {
       if (this.nextRun(threadId, thread) !== "here") break;
       const abort = new AbortController();
       thread.abort = abort;
-      setWorking("Thinking");
+      setWorking(thinking);
       // Whether what it reads next is a look, which has only what reads.
       const looking = looks(thread.reading?.[0] ?? thread.inbox[0]?.id);
       // It reads, once its model is had, as much of its inbox as fits that
@@ -4874,7 +4874,7 @@ export class Threads {
           // run the app quit during goes on from it. Any other step is the
           // last, kept by finish with its reply.
           onStepFinish: async (step) => {
-            setWorking("Thinking");
+            setWorking(thinking);
             const answered = new Set(
               step.content.flatMap((part) =>
                 part.type === "tool-result" || part.type === "tool-error"

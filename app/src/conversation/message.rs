@@ -24,6 +24,7 @@ use serde_json::json;
 
 use super::Conversation;
 use crate::{
+    attention::THINKING,
     files,
     library::{copy_picture, with_cards},
     nav::open_message,
@@ -260,7 +261,7 @@ impl Conversation {
             finder.update(cx, |finder, cx| finder.light(&message.id, &state, cx));
         }
         let this = cx.entity().downgrade();
-        with_cards(prose(TextView::new(&state)))
+        with_cards(prose(TextView::new(&state), cx))
             .selectable(true)
             .on_reveal(move |line, _, cx| {
                 this.update(cx, |this, cx| this.bring(line, cx)).ok();
@@ -734,13 +735,15 @@ impl Conversation {
                         )
                     })),
             )
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.5))
-                    .text_color(colors.text_muted)
-                    .child(doing),
-            )
+            .when(doing != THINKING, |row| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.5))
+                        .text_color(colors.text_muted)
+                        .child(doing),
+                )
+            })
     }
 }
