@@ -193,26 +193,28 @@ export const threads = defineFeature<{
       description:
         "Deletes other threads of yours for good, with their conversations, routines and files. Only when the user asks; all of them in one call.",
       execute: async ({ ids }, { abortSignal }) => {
-        // The user may have deleted one while the card asked, or may meanwhile.
-        const exists = (id: string) =>
-          host.threads.list().some((each) => each.id === id);
-        for (const id of ids.filter(exists)) {
+        const all = new Set(host.threads.list().map(({ id }) => id));
+        for (const id of ids.filter((each) => all.has(each))) {
           own(host, id);
           if (id === threadId)
             throw new Error(
               "You can't delete the thread you are in. The user can, from its menu, or you from another.",
             );
         }
-        let deleted = 0;
+        // One the user deleted meanwhile, or whose server is away, doesn't keep
+        // the rest.
+        const failed: { id: string; why: string }[] = [];
         for (const id of ids) {
           abortSignal?.throwIfAborted();
-          if (!exists(id)) continue;
-          await host.threads.delete(id);
-          deleted += 1;
+          await host.threads
+            .delete(id)
+            .catch((error: unknown) =>
+              failed.push({ id, why: messageOf(error) }),
+            );
         }
-        return deleted === ids.length
-          ? "Deleted."
-          : `Deleted ${deleted}. There is no thread with the other ids now.`;
+        return failed.length
+          ? { deleted: ids.length - failed.length, failed }
+          : "Deleted.";
       },
       inputSchema: z.object({ ids: z.array(z.string()).min(1) }),
     }),
@@ -264,7 +266,7 @@ export const threads = defineFeature<{
           return host.threads
             .list()
             .map((each) => known(host.threads.main(), each));
-        const { instructions } = there(host, id);
+        const { instructions, working } = there(host, id);
         const messages = host.threads
           .messages(id)
           .filter((each) =>
@@ -275,6 +277,7 @@ export const threads = defineFeature<{
         return {
           folder: host.thread(id).folder,
           ...(instructions && { instructions }),
+          ...(working && { working }),
           messages: messages
             .slice(-30)
             .reverse()
