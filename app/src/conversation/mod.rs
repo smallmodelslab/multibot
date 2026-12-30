@@ -16,6 +16,7 @@ use gpui::{
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
+    live_region::LiveRegion,
     menu::DropdownMenu as _,
     text::TextViewState,
     v_flex,
@@ -683,7 +684,15 @@ impl Render for Conversation {
             .filter(|_| self.rows.is_empty() && !self.talk.starts);
         let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
         let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
+        let doing = self.talk.thread.working.clone().unwrap_or_default();
         pane.child(
+            // For who can't see the dots, wherever the messages are scrolled.
+            LiveRegion::new("working", doing)
+                .absolute()
+                .size_0()
+                .overflow_hidden(),
+        )
+        .child(
             div()
                 .opacity(1. - progress)
                 .relative()

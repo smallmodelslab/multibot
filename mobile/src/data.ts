@@ -319,14 +319,19 @@ export const call = async <K extends CommandName>(
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  // One that knows of icons first, as an older one leaves them out.
-  const knows = ({ info }: Connection) => (info.can?.includes("icons") ? 1 : 0);
-  const servers = [...connections.values()]
-    .filter(({ info }) => isServer(info))
-    .sort((a, b) => knows(b) - knows(a));
+  const servers = [...connections.values()].filter(({ info }) =>
+    isServer(info),
+  );
+  const usable = servers.filter(({ info }) => !outdated(info));
+  // An older one leaves the threads' icons out, and can't change one.
+  const forIcons =
+    command.type === "threads.list" ||
+    ("feature" in command && command.feature === "icons");
   const connection = hostId
     ? connections.get(hostId)
-    : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);
+    : (forIcons && usable.find(({ info }) => info.can?.includes("icons"))) ||
+      usable[0] ||
+      servers[0];
   if (!connection)
     throw new Error(
       hostId
