@@ -124,8 +124,9 @@ export type FeatureHost = {
     // when each was written. Nothing for one that is gone.
     messages: (threadId: string) => readonly Message[];
     files: (threadId: string) => [path: string, writtenAt: number][];
-    // Names one this server writes, in its turn.
+    // Names one this server writes, or gives it an icon, in its turn.
     rename: (threadId: string, title: string) => Promise<void>;
+    setIcon: (threadId: string, icon: string) => Promise<void>;
   };
   // Asks the relay, Multibot's place on the internet (relay/), at a path of
   // its.
@@ -235,6 +236,13 @@ export type FeatureHost = {
   // what starts a routine, is this server's to do now: it writes the thread, and
   // none of an earlier release, which would do it too, is online.
   minds: (threadId: string, routine?: Routine) => boolean;
+  // Asks a thread's models something on the side, as `Action.quick` does in a
+  // run; null when this server has none.
+  quick: (
+    threadId: string,
+    system: string,
+    prompt: string,
+  ) => Promise<string | null>;
   // Changes what is kept of a thread this server writes in its turn, for
   // what runs in the background; fails once another server writes it.
   turn: <T>(threadId: string, act: () => Promise<T>) => Promise<T>;
@@ -848,6 +856,7 @@ export const featureSet = (features: Feature[], base: Base) => {
         makers: base.makers,
         name: base.name,
         plugins: base.plugins,
+        quick: base.quick,
         send: async (threadId, message) => {
           const sender = senders.get(message.by);
           if (!sender)

@@ -39,6 +39,15 @@ export default function Layout() {
               options={{ headerShown: false }}
             />
             <Stack.Screen
+              name="threads/[thread]/icon"
+              options={{
+                presentation: "formSheet",
+                sheetAllowedDetents: [0.6, 1],
+                sheetGrabberVisible: true,
+                title: "Change Thread Icon",
+              }}
+            />
+            <Stack.Screen
               name="threads/[thread]/routines/[routine]"
               options={{ headerShown: false }}
             />

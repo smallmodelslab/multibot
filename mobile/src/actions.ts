@@ -65,7 +65,7 @@ const editThread = (
 
 export const updateThread = (
   { id }: Thread,
-  edit: { instructions?: string; title?: string },
+  edit: { icon?: string; instructions?: string; title?: string },
 ) =>
   editThread(id, edit, call({ threadId: id, type: "thread.update", ...edit }));
 

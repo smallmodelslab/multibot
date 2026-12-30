@@ -70,6 +70,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import type { capture, captureError } from "./analytics";
 import type { Chatgpt } from "./chatgpt";
+import type { CallableModel } from "./codex";
 import type { Browser } from "./browser";
 import type { Computer, Repls } from "./computer";
 import type { Disk } from "./disk";
@@ -165,7 +166,7 @@ import { timeIn } from "./zone";
 // once it has any. One from while the user had several bots says who its bot
 // was (`BotBefore`).
 type Saved = Pick<Thread, "createdAt" | "id" | "pinnedAt"> &
-  Partial<Pick<Thread, "instructions" | "runsOn"> & { title: string }>;
+  Partial<Pick<Thread, "icon" | "instructions" | "runsOn"> & { title: string }>;
 
 // What a thread's runs depend on, saved as one snapshot (`save`), so each step
 // of a run is one write: what the model has seen and said, tool calls included,
@@ -626,6 +627,27 @@ const pendingMail = (thread: Record, active = outstanding(thread)) => {
 const stoppedAnswer = "You stopped me before I answered this.";
 // How long a question on the side may take.
 const quickMs = 60_000;
+// Asks a model something on the side, which thinks little and answers in words.
+const askQuick = async (
+  {
+    model,
+    providerOptions,
+    quick = providerOptions,
+  }: Pick<CallableModel, "model" | "providerOptions" | "quick">,
+  stopping: AbortSignal,
+  system: string,
+  prompt: string,
+) => {
+  const { text } = await generateText({
+    abortSignal: AbortSignal.any([stopping, AbortSignal.timeout(quickMs)]),
+    maxRetries: 1,
+    model,
+    prompt,
+    providerOptions: quick,
+    system,
+  });
+  return text;
+};
 // How much of what a run began with is kept of it, in characters.
 const maxWoken = 4000;
 
@@ -856,6 +878,8 @@ export class Threads {
         messages: (threadId) => this.threads.get(threadId)?.messages ?? [],
         rename: (threadId, title) =>
           this.update(threadId, this.thread(threadId), { title }),
+        setIcon: (threadId, icon) =>
+          this.update(threadId, this.thread(threadId), { icon }),
       },
       canLook: (threadId) => this.canLook(threadId),
       cards: (feature) => ({
@@ -913,6 +937,13 @@ export class Threads {
       servers: options.servers,
       bot: () => this.bot(),
       minds: (threadId, routine) => this.minds(threadId, routine),
+      quick: async (threadId, system, prompt) => {
+        const { signal } = this.stopping;
+        const models = options.models(threadId, signal);
+        if (!models.length) return null;
+        const model = await fallback(models, signal, () => 1);
+        return askQuick(model, signal, system, prompt);
+      },
       chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
@@ -2343,6 +2374,7 @@ export class Threads {
     threadId: string,
     thread: Record,
     {
+      icon,
       instructions,
       pinned,
       runsOn,
@@ -2351,7 +2383,7 @@ export class Threads {
   ) {
     if (
       threadId === this.main() &&
-      (instructions !== undefined || title !== undefined)
+      (icon !== undefined || instructions !== undefined || title !== undefined)
     )
       throw new Error("The main thread goes by the bot’s own name.");
     const { identity } = this;
@@ -2378,6 +2410,7 @@ export class Threads {
         this.renameTabs(thread, before);
       }
     }
+    if (icon !== undefined) thread.saved.icon = icon;
     if (pinned !== undefined)
       thread.saved.pinnedAt = pinned ? Date.now() : null;
     if (runsOn !== undefined) thread.saved.runsOn = runsOn;
@@ -2462,10 +2495,11 @@ export class Threads {
         // One of a feature there is no more waits for nobody.
         if (state === "waiting" && this.features.shows(kind)) waiting += 1;
     }
-    const { createdAt, id, pinnedAt, runsOn = null } = thread.saved;
+    const { createdAt, icon, id, pinnedAt, runsOn = null } = thread.saved;
     return {
       createdAt,
       drafts,
+      ...(icon && { icon }),
       id,
       last: thread.messages.at(-1) ?? null,
       pinnedAt,
@@ -4726,20 +4760,8 @@ export class Threads {
             review({
               ...call,
               conversation: () => thread.messages,
-              quick: async (system, prompt) => {
-                const { text } = await generateText({
-                  abortSignal: AbortSignal.any([
-                    abort.signal,
-                    AbortSignal.timeout(quickMs),
-                  ]),
-                  maxRetries: 1,
-                  model: model.model,
-                  prompt,
-                  providerOptions: quick ?? model.providerOptions,
-                  system,
-                });
-                return text;
-              },
+              quick: (system, prompt) =>
+                askQuick({ ...model, quick }, abort.signal, system, prompt),
               woken,
             });
         // It does what the user allowed, and goes on from that as from any

@@ -11,6 +11,7 @@ mod conversation;
 mod details;
 mod files;
 mod flags;
+mod icons;
 mod kept;
 mod library;
 mod links;

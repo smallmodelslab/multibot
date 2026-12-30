@@ -102,6 +102,12 @@ test("the main thread checks in, only to offer", async (t) => {
     const ada = await threads.handle({ type: "thread.create" });
     await threads.welcome();
     const bob = await threads.handle(thread("Travel"));
+    // Or the model is asked to pick it one.
+    await threads.handle({
+      threadId: bob.id,
+      icon: "plane",
+      type: "thread.update",
+    });
 
     // None as soon as there is a bot: Multibot Cloud wakes for its first.
     await later(ada.id, 0, 0);

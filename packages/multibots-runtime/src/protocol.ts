@@ -489,6 +489,9 @@ export type Thread = {
   server: string;
   // Null for the main one, and until it is named.
   title: string | null;
+  // What it is drawn with, by its name in `src/shared/icons.ts`; none for the
+  // main one, and until it has one.
+  icon?: string;
   // What the user has the bot go by in this one alone.
   instructions: string;
   createdAt: number;
@@ -565,11 +568,12 @@ export type Commands = {
   // A bot brought over from Grok Bot, as a thread: it sets up what its recipe
   // holds beyond its name and instructions on its first run.
   "thread.import": { args: { recipe: GrokRecipe }; result: Thread };
-  // The main thread has no title or instructions but the bot's own.
+  // The main thread has no title, icon or instructions but the bot's own.
   "thread.update": {
     args: {
       threadId: string;
       title?: string;
+      icon?: string;
       instructions?: string;
       pinned?: boolean;
       runsOn?: RunsOn | null;

@@ -15,6 +15,7 @@ import {
   Unpaired,
   type HostInfo,
 } from "../../src/shared/peer";
+import { icons, type IconName } from "../../src/shared/icons";
 import type { Team } from "../../src/shared/features/team";
 import {
   createStore,
@@ -462,6 +463,10 @@ export const useChat = (threadId: string) => {
         : "Connect to the computer running this thread to call.");
   return { chat, host, callHold };
 };
+
+// What a thread is listed with, or every thread's mark until it has an icon.
+export const iconOf = ({ icon }: Thread) =>
+  icons[icon as IconName] ?? "bubble.left";
 
 export const useThreadDetail = (threadId: string) =>
   useEntry<ThreadDetail | null>(threadKey(threadId));

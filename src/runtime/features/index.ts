@@ -6,6 +6,7 @@ import { checkins } from "./checkins";
 import { connectors } from "./connectors";
 import { draftsFeature } from "./drafts";
 import { email } from "./email";
+import { icons } from "./icons";
 import { library } from "./library";
 import { media } from "./media";
 import { memory } from "./memory";
@@ -29,6 +30,7 @@ export const features: Feature[] = [
   connectors,
   draftsFeature,
   email,
+  icons,
   library,
   media,
   memory,

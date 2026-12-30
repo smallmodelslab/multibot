@@ -8,6 +8,7 @@ import { draftsWaiting } from "@wrkrsh/multibots-runtime";
 import { pin, showError, startThread } from "../src/actions";
 import { BotAvatar, StatusDot } from "../src/bot-avatar";
 import {
+  iconOf,
   outdated,
   store,
   threadsKey,
@@ -126,7 +127,7 @@ const Action = ({
   </Pressable>
 );
 
-// A thread by its title and mark; only a team bot, which is another, and the
+// A thread by its title and icon; only a team bot, which is another, and the
 // bot itself among what a search finds, show a face. The main thread stays as
 // it is, and a team bot is deleted or left from a computer.
 const ChatRow = ({
@@ -180,7 +181,7 @@ const ChatRow = ({
               width: 48,
             }}
           >
-            <Icon color={colors.secondary} name="bubble.left" size={22} />
+            <Icon color={colors.secondary} name={iconOf(thread)} size={22} />
           </View>
         ) : (
           <BotAvatar bot={bot} size={48} thread={thread} />

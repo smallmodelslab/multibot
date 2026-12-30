@@ -23,7 +23,9 @@ use serde_json::{Value, json};
 
 use crate::{
     attention::{mark_read, mark_unread, unread, waits},
+    cards::{self, hosts},
     details::{join, new_team},
+    icons,
     links::web_link,
     nav::{self, Pane, nav, open_details, open_pane, open_thread},
     search,
@@ -158,6 +160,12 @@ pub fn menu(talk: &Talk, menu: PopupMenu, cx: &App) -> PopupMenu {
                     .icon(menu_icon(IconName::Pencil))
                     .on_click(with(|talk, _, cx| nav::rename(talk.id.clone(), cx))),
             )
+            .item(
+                PopupMenuItem::new("Change icon")
+                    .icon(menu_icon(icons::of(&talk.thread)))
+                    .disabled(cards::hold("icons", talk, &hosts(cx)).is_some())
+                    .on_click(with(icons::open)),
+            )
         })
     };
     let news = unread(&talk.thread, cx);
@@ -270,7 +278,7 @@ impl Sidebar {
 
     /// One thread: its name, and at its end that it waits for the user, is at
     /// work or said something new. Those that are someone, the bot itself and
-    /// the team bots, show their face, and the others a thread's mark.
+    /// the team bots, show their face, and the others their icon.
     fn row(&self, talk: &Talk, on: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = cx.palette();
         // What the conversation on screen says is seen as it comes; marked
@@ -315,7 +323,7 @@ impl Sidebar {
                     .size(px(20.))
                     .justify_center()
                     .text_color(colors.text_secondary)
-                    .child(icon(IconName::MessageSquare))
+                    .child(icon(icons::of(&talk.thread)))
                     .into_any_element()
             })
             .child(match renaming {

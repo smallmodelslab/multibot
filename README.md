@@ -122,7 +122,8 @@ detail:
   message. The main thread is always there; the user starts others, which the
   bot names once it is clear what they are for. In each it knows of the rest,
   how they are doing and, with `read_thread`, what was said there
-  (`src/runtime/features/threads.ts`).
+  (`src/runtime/features/threads.ts`). A model then picks each named one an icon
+  no other has (`src/runtime/features/icons.ts`), which the user can change.
 - **Memory** (`src/runtime/features/memory.ts`) is what the bot saved with
   `remember`, deciding what is worth it: the user's preferences, the rules they
   gave it, facts, and a dated log of its work, in the folder the threads share,
