@@ -30,6 +30,7 @@ export default function PickIcon() {
       >
         {iconNames.map((name) => (
           <Pressable
+            accessibilityHint={hold ?? undefined}
             accessibilityLabel={name.replaceAll("-", " ")}
             accessibilityState={{ selected: name === thread.icon }}
             disabled={Boolean(hold)}

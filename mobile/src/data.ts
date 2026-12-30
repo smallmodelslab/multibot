@@ -214,13 +214,8 @@ const follow = async (
     .finally(() => {
       clearTimeout(timer);
       connection.stop.abort();
-      const gone = connections.get(hostId) === connection;
-      if (gone) connections.delete(hostId);
+      if (connections.get(hostId) === connection) connections.delete(hostId);
       publish();
-      // What it no longer answered is asked of another.
-      const left = [...connections.values()];
-      if (gone && left.some(({ info }) => isServer(info) && !outdated(info)))
-        store.changed({ threadId: null });
     });
 };
 

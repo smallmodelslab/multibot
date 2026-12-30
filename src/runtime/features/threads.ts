@@ -29,10 +29,10 @@ const known = (
   ...(drafts + waiting && { waitsForTheUser: drafts + waiting }),
 });
 
-const said = ({ at, attachments, role, text }: Message, whole: boolean) => ({
+const said = ({ at, attachments, role, text }: Message, from = 0) => ({
   at: new Date(at).toISOString(),
   role,
-  text: whole ? text : excerpt(text, 4000),
+  text: excerpt(text.slice(from), 4000),
   ...(attachments?.length && { files: attachments.map(({ path }) => path) }),
 });
 
@@ -202,15 +202,16 @@ export const threads = defineFeature<{
             );
         }
         // One the user deleted meanwhile, or whose server is away, doesn't keep
-        // the rest.
+        // the rest. What is no thread of its own, as a team bot's, stays.
         const failed: { id: string; why: string }[] = [];
         for (const id of ids) {
           abortSignal?.throwIfAborted();
-          await host.threads
-            .delete(id)
-            .catch((error: unknown) =>
-              failed.push({ id, why: messageOf(error) }),
-            );
+          try {
+            own(host, id);
+            await host.threads.delete(id);
+          } catch (error) {
+            failed.push({ id, why: messageOf(error) });
+          }
         }
         return failed.length
           ? { deleted: ids.length - failed.length, failed }
@@ -261,7 +262,7 @@ export const threads = defineFeature<{
     read_thread: tool({
       description:
         "Reads what was said in another of your threads, the newest first, and where its folder is; without an id, lists them all.",
-      execute: ({ at, before, id }) => {
+      execute: ({ at, before, from, id }) => {
         if (id === undefined)
           return host.threads
             .list()
@@ -281,7 +282,7 @@ export const threads = defineFeature<{
           messages: messages
             .slice(-30)
             .reverse()
-            .map((each) => said(each, at !== undefined)),
+            .map((each) => said(each, at ? from : 0)),
           older: Math.max(0, messages.length - 30),
         };
       },
@@ -289,11 +290,21 @@ export const threads = defineFeature<{
         at: z.iso
           .datetime()
           .optional()
-          .describe("Only what was said just then, whole: a long text is cut"),
+          .describe(
+            "Only what was said just then, to go on with a text that was cut",
+          ),
         before: z.iso
           .datetime()
           .optional()
           .describe("Only what was said before then, to go on to the older"),
+        from: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .describe(
+            "With `at`, how many characters of the text to skip: 4,000 are read at a time",
+          ),
         id: z.string().optional(),
       }),
     }),
