@@ -10,7 +10,7 @@ const fieldStyle = {
   color: colors.label,
   fontSize: 17,
   minHeight: 52,
-  paddingHorizontal: 18,
+  paddingHorizontal: 20,
 };
 
 export default function Computers() {
@@ -122,7 +122,7 @@ export default function Computers() {
               style={{
                 backgroundColor: colors.separator,
                 height: 0.5,
-                marginLeft: 18,
+                marginHorizontal: 20,
               }}
             />
             <TextInput

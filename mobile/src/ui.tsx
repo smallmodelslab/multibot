@@ -30,14 +30,16 @@ export const Icon = ({
   name,
   size = 20,
   color = colors.label,
+  weight,
 }: {
   name: SFSymbol;
   size?: number;
   color?: ColorValue;
+  weight?: "500" | "600";
 }) => (
   <Image
     source={`sf:${name}`}
-    style={{ height: size, width: size }}
+    style={{ fontWeight: weight, height: size, width: size }}
     tintColor={color as string}
   />
 );
@@ -104,6 +106,7 @@ export const GlassButton = ({
         color={hold ? colors.tertiary : undefined}
         name={icon}
         size={size * 0.42}
+        weight="500"
       />
     </Glass>
   </Pressable>
@@ -144,7 +147,7 @@ export const Row = ({
         flexDirection: "row",
         gap: 12,
         minHeight: 52,
-        paddingHorizontal: 18,
+        paddingHorizontal: 20,
         paddingVertical: 12,
       }}
     >
@@ -158,7 +161,7 @@ export const Row = ({
           style={{
             backgroundColor: colors.separator,
             height: 0.5,
-            marginLeft: 18,
+            marginHorizontal: 20,
           }}
         />
       )}
@@ -191,7 +194,7 @@ export const Note = ({
 }) => (
   <Text
     selectable
-    style={{ color, fontSize: 15, lineHeight: 20, paddingHorizontal: 18 }}
+    style={{ color, fontSize: 15, lineHeight: 20, paddingHorizontal: 20 }}
   >
     {children}
   </Text>

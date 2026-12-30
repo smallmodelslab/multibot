@@ -15,6 +15,7 @@ import {
   Unpaired,
   type HostInfo,
 } from "../../src/shared/peer";
+import { thinking } from "../../src/shared/attention";
 import { icons, type IconName } from "../../src/shared/icons";
 import type { Team } from "../../src/shared/features/team";
 import {
@@ -469,6 +470,11 @@ export const useChat = (threadId: string) => {
 // What a thread is listed with, or every thread's mark until it has an icon.
 export const iconOf = ({ icon }: Thread) =>
   icons[icon as IconName] ?? "bubble.left";
+
+// What the bot is doing in a thread, but thinking where the dot on its picture
+// says that alone.
+export const doingIn = ({ drafts, working }: Thread) =>
+  working === thinking && !drafts ? null : working;
 
 export const useThreadDetail = (threadId: string) =>
   useEntry<ThreadDetail | null>(threadKey(threadId));
