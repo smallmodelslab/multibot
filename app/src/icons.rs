@@ -2,7 +2,10 @@
 //! its own, which the runtime picks once the thread has a name and the user can
 //! change.
 
-use gpui::{App, ParentElement as _, SharedString, Styled as _, Window, div, px};
+use gpui::{
+    App, ParentElement as _, SharedString, Styled as _, Window, div, prelude::FluentBuilder as _,
+    px,
+};
 use gpui_component::{
     Selectable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -14,7 +17,7 @@ use crate::{
     cards::{self, hosts},
     store::{self, Key},
     talk::{self, Talk},
-    ui::{Held as _, IconName, heading, icon},
+    ui::{Held as _, IconName, heading, icon, muted},
 };
 
 /// Every icon a thread comes with, as `src/shared/icons.ts` has them.
@@ -163,6 +166,7 @@ pub fn open(talk: &Talk, window: &mut Window, cx: &mut App) {
         dialog
             .w(px(400.))
             .title(heading("Change thread icon"))
+            .when_some(hold.clone(), |dialog, why| dialog.child(muted(why, cx)))
             .child(div().grid().grid_cols(10).children(ICONS.map(|each| {
                 let (name, talk) = (name(each), talk.clone());
                 Button::new(SharedString::from(format!("icon-{name}")))

@@ -59,15 +59,19 @@ test("each named thread gets an icon of its own, unless the user picks it", asyn
     assert.deepEqual(await icons(), { ...picked, "Trip to Rome": undefined });
     assert.equal(asked.length, 1);
 
-    // What is taken isn't offered, and one there is not is no answer: it is
-    // asked again, but not at once, after a restart too.
-    says.push("1: rocket", "1: luggage");
-    await icons();
+    // What is taken isn't offered, nor given once the user picks it meanwhile:
+    // it is asked again, but not at once, after a restart too.
+    says.push(async () => {
+      await pick(kitchen, "luggage");
+      return "1: luggage";
+    }, "1: plane");
+    picked.Kitchen = "luggage";
+    assert.deepEqual(await icons(), { ...picked, "Trip to Rome": undefined });
     assert.ok(!/[ ,]landmark,/.test(asked.at(-1)!));
     await icons();
     assert.equal(asked.length, 2);
     now += 60 * 60_000;
-    assert.deepEqual(await icons(), { ...picked, "Trip to Rome": "luggage" });
+    assert.deepEqual(await icons(), { ...picked, "Trip to Rome": "plane" });
     await icons();
     assert.equal(asked.length, 3);
   } finally {

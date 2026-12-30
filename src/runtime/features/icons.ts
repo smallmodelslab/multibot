@@ -65,7 +65,7 @@ const give = async (host: FeatureHost, bare: Thread[]) => {
     if (!id || !left.delete(name!)) continue;
     given += 1;
     await host.ask("give", { icon: name! }, id, () => {
-      // It is gone meanwhile, or its server is.
+      // It has one meanwhile, or is gone, or its server is.
       given -= 1;
     });
   }
@@ -97,10 +97,11 @@ export const icons = defineFeature<{
     give: async ({ icon }, { host, threadId }) => {
       const all = host.threads.list();
       if (
-        !all.find(({ id }) => id === threadId)?.icon &&
-        free(all).includes(icon)
+        all.find(({ id }) => id === threadId)?.icon ||
+        !free(all).includes(icon)
       )
-        await host.threads.setIcon(threadId!, icon);
+        throw new Error("The user picked an icon meanwhile.");
+      await host.threads.setIcon(threadId!, icon);
       return null;
     },
     // The user picks one.

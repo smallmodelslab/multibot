@@ -13,6 +13,7 @@ use gpui_base::SelectableText;
 use gpui_component::{
     button::{Button, ButtonVariants as _},
     h_flex,
+    live_region::LiveRegion,
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     text::{TextView, TextViewState},
     v_flex,
@@ -713,10 +714,8 @@ impl Conversation {
     ) -> impl IntoElement + use<> {
         let colors = cx.palette();
         let dot = colors.text_muted;
+        let said = LiveRegion::new("working", doing.clone());
         h_flex()
-            .id("working")
-            .role(gpui::Role::Status)
-            .aria_label(doing.clone())
             .gap(px(8.))
             .child(
                 h_flex()
@@ -738,15 +737,14 @@ impl Conversation {
                         )
                     })),
             )
-            .when(doing != THINKING, |row| {
-                row.child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_size(px(12.5))
-                        .text_color(colors.text_muted)
-                        .child(doing),
-                )
+            // The dots say it is thinking to who sees them.
+            .child(if doing == THINKING {
+                said.absolute().size_0().overflow_hidden()
+            } else {
+                said.min_w_0()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .text_color(colors.text_muted)
             })
     }
 }

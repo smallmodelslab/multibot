@@ -31,11 +31,11 @@ export default function PickIcon() {
             }}
             style={({ pressed }) => ({
               alignItems: "center",
-              aspectRatio: 1,
               backgroundColor:
                 pressed || name === thread.icon ? colors.fill : "transparent",
               borderCurve: "continuous",
               borderRadius: 16,
+              height: 56,
               justifyContent: "center",
               width: `${100 / columns}%`,
             })}

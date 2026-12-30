@@ -166,12 +166,14 @@ const ChatRow = ({
           backgroundColor: pressed ? colors.fill : colors.background,
           flexDirection: "row",
           gap: 10,
+          minHeight: 64,
           paddingLeft: 8,
         })}
       >
         <Dot shown={unread} />
         {kind === "thread" ? (
           <View
+            accessibilityElementsHidden
             style={{
               alignItems: "center",
               backgroundColor: colors.fill,
