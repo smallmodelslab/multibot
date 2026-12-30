@@ -676,6 +676,13 @@ impl Render for Conversation {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| {
                 this.composer
                     .update(cx, |composer, cx| composer.drop_paths(paths, cx));
+            }))
+            // For who can't see the dots, wherever the messages are scrolled.
+            .children(self.talk.thread.working.clone().map(|doing| {
+                LiveRegion::new("working", doing)
+                    .absolute()
+                    .size_0()
+                    .overflow_hidden()
             }));
         if self.on_board {
             return pane.child(self.board(progress, window, cx));
@@ -684,15 +691,7 @@ impl Render for Conversation {
             .filter(|_| self.rows.is_empty() && !self.talk.starts);
         let loaded = self.talk.starts || store::thread(&self.talk.id, cx).is_some();
         let empty = loaded && self.rows.is_empty() && self.talk.hold().is_none();
-        let doing = self.talk.thread.working.clone().unwrap_or_default();
         pane.child(
-            // For who can't see the dots, wherever the messages are scrolled.
-            LiveRegion::new("working", doing)
-                .absolute()
-                .size_0()
-                .overflow_hidden(),
-        )
-        .child(
             div()
                 .opacity(1. - progress)
                 .relative()
