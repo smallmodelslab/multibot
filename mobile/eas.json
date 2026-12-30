@@ -4,19 +4,29 @@
     "appVersionSource": "remote"
   },
   "build": {
+    "base": {
+      "node": "24.22.2",
+      "bun": "1.4.4"
+    },
     "nightly": {
+      "extends": "base",
       "autoIncrement": true,
       "channel": "nightly",
       "environment": "production"
     },
     "stable": {
+      "extends": "base",
       "autoIncrement": true,
-      "channel": "stable",
+      "channel": "production",
       "environment": "production"
     }
   },
   "submit": {
-    "nightly": {},
-    "stable": {}
+    "nightly": {
+      "ios": {}
+    },
+    "stable": {
+      "ios": {}
+    }
   }
 }

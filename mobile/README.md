@@ -49,7 +49,7 @@ Checks: `bun run format:check`, `bun run lint` and `bun run typecheck`.
 ## Releases
 
 The monorepo's `multibot-mobile-release.yml` releases the app through EAS
-(`.eas/workflows/release.yml`). Nightly takes main and stable a nightly's tag.
+(`wrkrsh/multibots`). Nightly takes main and stable a nightly's tag.
 When the native fingerprint matches the channel's build, the channel gets an
 OTA update; otherwise a new build goes to TestFlight, and a stable one is then
 submitted for App Store review with the listing in `app-store/`.
