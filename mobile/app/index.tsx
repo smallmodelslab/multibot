@@ -8,6 +8,7 @@ import { draftsWaiting } from "@wrkrsh/multibots-runtime";
 import { pin, showError, startThread } from "../src/actions";
 import { BotAvatar, StatusDot } from "../src/bot-avatar";
 import {
+  iconOf,
   outdated,
   store,
   threadsKey,
@@ -126,9 +127,9 @@ const Action = ({
   </Pressable>
 );
 
-// A thread by its title; only a team bot, which is another, and the bot itself
-// among what a search finds, show a face. The main thread stays as it is, and
-// a team bot is deleted or left from a computer.
+// A thread by its title and icon; only a team bot, which is another, and the
+// bot itself among what a search finds, show a face. The main thread stays as
+// it is, and a team bot is deleted or left from a computer.
 const ChatRow = ({
   chat,
   now,
@@ -165,11 +166,26 @@ const ChatRow = ({
           backgroundColor: pressed ? colors.fill : colors.background,
           flexDirection: "row",
           gap: 10,
+          minHeight: 64,
           paddingLeft: 8,
         })}
       >
         <Dot shown={unread} />
-        {kind === "thread" ? null : (
+        {kind === "thread" ? (
+          <View
+            accessibilityElementsHidden
+            style={{
+              alignItems: "center",
+              backgroundColor: colors.fill,
+              borderRadius: 24,
+              height: 48,
+              justifyContent: "center",
+              width: 48,
+            }}
+          >
+            <Icon color={colors.secondary} name={iconOf(thread)} size={22} />
+          </View>
+        ) : (
           <BotAvatar bot={bot} size={48} thread={thread} />
         )}
         <View

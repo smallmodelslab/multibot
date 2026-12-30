@@ -7,7 +7,7 @@ import { pickerStyle, tag } from "@expo/ui/swift-ui/modifiers";
 import { Image } from "expo-image";
 import { File, Paths } from "expo-file-system";
 import { router, useIsFocused, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -44,6 +44,7 @@ import {
 import { BotAvatar } from "../../../src/bot-avatar";
 import {
   call,
+  iconOf,
   store,
   threadKey,
   useBot,
@@ -364,11 +365,13 @@ const useField = (saved: string, save: (value: string) => void) => {
 };
 
 const NameField = ({
+  children,
   label,
   onSave,
   placeholder,
   saved,
 }: {
+  children?: ReactNode;
   label: string;
   onSave: (name: string) => void;
   placeholder?: string;
@@ -389,6 +392,7 @@ const NameField = ({
           style={{ color: colors.label, flex: 1, fontSize: 17 }}
         />
       </Row>
+      {children}
     </Group>
   );
 };
@@ -497,11 +501,17 @@ const MainDetails = ({
 const ThreadDetails = ({
   chat,
   detail,
+  host,
 }: {
   chat: Chat;
   detail: ThreadDetail;
+  host: Host | null;
 }) => {
   const { kind, thread } = chat;
+  const hold =
+    host && !host.can?.includes("icons")
+      ? `Update Multibot on ${host.name} first.`
+      : null;
   return (
     <>
       {kind === "thread" ? (
@@ -511,7 +521,17 @@ const ThreadDetails = ({
             onSave={(title) => updateThread(thread, { title })}
             placeholder={chat.title}
             saved={thread.title ?? ""}
-          />
+          >
+            <Row
+              hold={hold}
+              label="Icon"
+              onPress={() => router.push(`/threads/${thread.id}/icon`)}
+            >
+              <Label>Icon</Label>
+              <Icon color={colors.secondary} name={iconOf(thread)} size={22} />
+              <Icon color={colors.tertiary} name="chevron.right" size={13} />
+            </Row>
+          </NameField>
           <InstructionsField
             onSave={(instructions) => updateThread(thread, { instructions })}
             placeholder="What's this thread for?"
@@ -654,7 +674,7 @@ export default function About() {
             ) : chat.kind === "main" && bot ? (
               <MainDetails bot={bot} detail={detail} host={host} />
             ) : (
-              <ThreadDetails chat={chat} detail={detail} />
+              <ThreadDetails chat={chat} detail={detail} host={host} />
             )}
           </View>
         </ScrollView>

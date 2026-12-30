@@ -23,6 +23,7 @@ use serde_json::json;
 
 use super::matching::{marked, matcher};
 use crate::{
+    icons,
     kept::keep,
     library::{
         kinds::{icon_of, type_of},
@@ -300,12 +301,12 @@ fn glyph(name: IconName) -> AnyElement {
 }
 
 /// The face of one that is someone, as the sidebar has them; else a thread's
-/// mark.
+/// icon.
 fn face(talk: &Talk) -> AnyElement {
     if talk.main || talk.team.is_some() {
         talk.avatar("palette-face", 24.).into_any_element()
     } else {
-        glyph(IconName::MessageSquare)
+        glyph(icons::of(&talk.thread))
     }
 }
 

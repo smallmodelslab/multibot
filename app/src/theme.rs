@@ -152,7 +152,9 @@ pub fn set(appearance: WindowAppearance, cx: &mut App) {
         theme.caret = colors.text;
         theme.muted = colors.bubble;
         theme.muted_foreground = colors.text_muted;
-        theme.accent = colors.hover;
+        // A tint, as what lights up under the pointer is on cards too. A button
+        // takes half of it in the dark.
+        theme.accent = colors.tint(if dark { 0.12 } else { 0.09 });
         theme.accent_foreground = colors.text;
         theme.popover = colors.float;
         theme.popover_foreground = colors.text;

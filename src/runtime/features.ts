@@ -124,8 +124,9 @@ export type FeatureHost = {
     // when each was written. Nothing for one that is gone.
     messages: (threadId: string) => readonly Message[];
     files: (threadId: string) => [path: string, writtenAt: number][];
-    // Names one this server writes, in its turn.
+    // Names one this server writes, or gives it an icon, in its turn.
     rename: (threadId: string, title: string) => Promise<void>;
+    setIcon: (threadId: string, icon: string) => Promise<void>;
   };
   // Asks the relay, Multibot's place on the internet (relay/), at a path of
   // its.
@@ -220,8 +221,9 @@ export type FeatureHost = {
   // Whether this server is the one that does what one alone should for them
   // all, such as keeping a connection: the same one to every server that sees
   // the same servers with the feature, and Multibot Cloud only while no
-  // computer is online. It changes as servers come and go.
-  leads: () => boolean;
+  // computer is online; among those with a model, if that takes one. It changes
+  // as servers come and go.
+  leads: (withModel?: boolean) => boolean;
   // Whether this server sleeps between what wakes it, as Multibot Cloud
   // does: it keeps no connection open, and looks when `next` says instead.
   sleeps: boolean;
@@ -235,6 +237,13 @@ export type FeatureHost = {
   // what starts a routine, is this server's to do now: it writes the thread, and
   // none of an earlier release, which would do it too, is online.
   minds: (threadId: string, routine?: Routine) => boolean;
+  // Asks a thread's models something on the side, as `Action.quick` does in a
+  // run; null when this server has none.
+  quick: (
+    threadId: string,
+    system: string,
+    prompt: string,
+  ) => Promise<string | null>;
   // Changes what is kept of a thread this server writes in its turn, for
   // what runs in the background; fails once another server writes it.
   turn: <T>(threadId: string, act: () => Promise<T>) => Promise<T>;
@@ -624,7 +633,7 @@ type Base = Omit<
     path: string,
     data: Uint8Array,
   ) => Promise<Attachment>;
-  leads: (feature: string) => boolean;
+  leads: (feature: string, withModel?: boolean) => boolean;
   // Asks a server a feature's command about no thread.
   askServer: (
     hostId: string,
@@ -843,11 +852,12 @@ export const featureSet = (features: Feature[], base: Base) => {
         },
         id: base.id,
         largest: base.largest,
-        leads: () => base.leads(feature),
+        leads: (withModel) => base.leads(feature, withModel),
         look: (threadId, text) => base.look(feature, threadId, text),
         makers: base.makers,
         name: base.name,
         plugins: base.plugins,
+        quick: base.quick,
         send: async (threadId, message) => {
           const sender = senders.get(message.by);
           if (!sender)

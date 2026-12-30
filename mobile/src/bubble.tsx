@@ -16,6 +16,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Path } from "react-native-svg";
 
+import { thinking } from "../../src/shared/attention";
 import { previewOf } from "../../src/shared/preview";
 import type { Attachment, Message } from "@wrkrsh/multibots-runtime";
 import { showError } from "./actions";
@@ -288,13 +289,15 @@ const TypingDot = ({ index }: { index: number }) => {
   );
 };
 
-// The bot at work: its bubble typing, and what it is doing.
+// The bot at work: its bubble typing, and what it is doing but thinking.
 export const Typing = ({ working }: { working: string }) => {
   const dark = useColorScheme() === "dark";
   const fill = dark ? botGrey.dark : botGrey.light;
   return (
     <View style={{ alignItems: "flex-start", gap: 4, paddingHorizontal: 16 }}>
       <View
+        accessibilityLabel={working}
+        accessible
         style={{
           backgroundColor: fill,
           borderRadius: 20,
@@ -309,12 +312,15 @@ export const Typing = ({ working }: { working: string }) => {
         ))}
         <Tail color={fill} mine={false} />
       </View>
-      <Text
-        numberOfLines={1}
-        style={{ color: colors.secondary, fontSize: 12, paddingLeft: 6 }}
-      >
-        {working}
-      </Text>
+      {working === thinking ? null : (
+        <Text
+          accessible={false}
+          numberOfLines={1}
+          style={{ color: colors.secondary, fontSize: 12, paddingLeft: 6 }}
+        >
+          {working}
+        </Text>
+      )}
     </View>
   );
 };

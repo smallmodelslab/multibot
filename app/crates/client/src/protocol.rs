@@ -65,6 +65,8 @@ pub struct Thread {
     pub server: String,
     /// None for the main one, and until it is named.
     pub title: Option<String>,
+    /// By its name in Lucide; none for the main one, and until it has one.
+    pub icon: Option<String>,
     pub instructions: String,
     pub created_at: Millis,
     pub pinned_at: Option<Millis>,

@@ -489,6 +489,9 @@ export type Thread = {
   server: string;
   // Null for the main one, and until it is named.
   title: string | null;
+  // What it is drawn with, by its name in `src/shared/icons.ts`; none for the
+  // main one, and until it has one.
+  icon?: string;
   // What the user has the bot go by in this one alone.
   instructions: string;
   createdAt: number;

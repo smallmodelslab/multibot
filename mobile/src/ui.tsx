@@ -123,13 +123,18 @@ export const Group = ({ children }: { children: ReactNode }) => (
   </View>
 );
 
+// Something keeps one with a `hold` from being pressed: it says what instead.
 export const Row = ({
   children,
   first = false,
+  hold,
+  label,
   onPress,
 }: {
   children: ReactNode;
   first?: boolean;
+  hold?: string | null;
+  label?: string;
   onPress?: () => void;
 }) => {
   const content = (
@@ -159,9 +164,13 @@ export const Row = ({
       )}
       {onPress ? (
         <Pressable
-          onPress={onPress}
+          accessibilityHint={hold ?? undefined}
+          accessibilityLabel={label}
+          accessibilityState={{ disabled: Boolean(hold) }}
+          onPress={() => (hold ? Alert.alert(label ?? "", hold) : onPress())}
           style={({ pressed }) => ({
             backgroundColor: pressed ? colors.fill : "transparent",
+            opacity: hold ? 0.4 : 1,
           })}
         >
           {content}

@@ -30,7 +30,7 @@ import {
   triggersOf,
   withoutPast,
 } from "../shared/routines";
-import { usingScreen } from "../shared/attention";
+import { thinking, usingScreen } from "../shared/attention";
 import { quoteOf } from "../shared/preview";
 import { nextRun, within } from "../shared/schedule";
 import { accessoriesSchema } from "../avatars/appearance";
@@ -70,6 +70,7 @@ import {
 } from "@wrkrsh/multibots-runtime";
 import type { capture, captureError } from "./analytics";
 import type { Chatgpt } from "./chatgpt";
+import type { CallableModel } from "./codex";
 import type { Browser } from "./browser";
 import type { Computer, Repls } from "./computer";
 import type { Disk } from "./disk";
@@ -165,7 +166,7 @@ import { timeIn } from "./zone";
 // once it has any. One from while the user had several bots says who its bot
 // was (`BotBefore`).
 type Saved = Pick<Thread, "createdAt" | "id" | "pinnedAt"> &
-  Partial<Pick<Thread, "instructions" | "runsOn"> & { title: string }>;
+  Partial<Pick<Thread, "icon" | "instructions" | "runsOn"> & { title: string }>;
 
 // What a thread's runs depend on, saved as one snapshot (`save`), so each step
 // of a run is one write: what the model has seen and said, tool calls included,
@@ -626,6 +627,27 @@ const pendingMail = (thread: Record, active = outstanding(thread)) => {
 const stoppedAnswer = "You stopped me before I answered this.";
 // How long a question on the side may take.
 const quickMs = 60_000;
+// Asks a model something on the side, which thinks little and answers in words.
+const askQuick = async (
+  {
+    model,
+    providerOptions,
+    quick = providerOptions,
+  }: Pick<CallableModel, "model" | "providerOptions" | "quick">,
+  stopping: AbortSignal,
+  system: string,
+  prompt: string,
+) => {
+  const { text } = await generateText({
+    abortSignal: AbortSignal.any([stopping, AbortSignal.timeout(quickMs)]),
+    maxRetries: 1,
+    model,
+    prompt,
+    providerOptions: quick,
+    system,
+  });
+  return text;
+};
 // How much of what a run began with is kept of it, in characters.
 const maxWoken = 4000;
 
@@ -856,6 +878,12 @@ export class Threads {
         messages: (threadId) => this.threads.get(threadId)?.messages ?? [],
         rename: (threadId, title) =>
           this.update(threadId, this.thread(threadId), { title }),
+        setIcon: async (threadId, icon) => {
+          const { saved } = this.thread(threadId);
+          saved.icon = icon;
+          await this.write(threadId, files.saved, saved);
+          options.onChange(threadId);
+        },
       },
       canLook: (threadId) => this.canLook(threadId),
       cards: (feature) => ({
@@ -913,6 +941,13 @@ export class Threads {
       servers: options.servers,
       bot: () => this.bot(),
       minds: (threadId, routine) => this.minds(threadId, routine),
+      quick: async (threadId, system, prompt) => {
+        const { signal } = this.stopping;
+        const models = options.models(threadId, signal);
+        if (!models.length) return null;
+        const model = await fallback(models, signal, () => 1);
+        return askQuick(model, signal, system, prompt);
+      },
       chatgpt: (path, init) => options.chatgpt.request(path, init),
       computer: {
         chrome: () => options.browser.state().connected,
@@ -931,7 +966,7 @@ export class Threads {
         if (!this.mine(threadId)) throw notMine();
         await this.wake(threadId, thread, text);
       },
-      leads: (feature) => this.leads(feature),
+      leads: (feature, withModel) => this.leads(feature, withModel),
       asUser: options.asUser,
       sleeps: !options.timers,
       dir: options.dir,
@@ -2095,11 +2130,13 @@ export class Threads {
   }
 
   // Whether this server is the one that does what one alone should for a
-  // feature.
-  private leads(feature: string) {
+  // feature, among those with a model if that takes one.
+  private leads(feature: string, withModel = false) {
     const able = this.options
       .servers()
-      .filter(({ can }) => can.includes(feature));
+      .filter(
+        ({ can, ready }) => can.includes(feature) && (ready || !withModel),
+      );
     return (
       !this.options.earlier() && picked(feature, able) === this.options.hostId
     );
@@ -2462,10 +2499,11 @@ export class Threads {
         // One of a feature there is no more waits for nobody.
         if (state === "waiting" && this.features.shows(kind)) waiting += 1;
     }
-    const { createdAt, id, pinnedAt, runsOn = null } = thread.saved;
+    const { createdAt, icon, id, pinnedAt, runsOn = null } = thread.saved;
     return {
       createdAt,
       drafts,
+      ...(icon && { icon }),
       id,
       last: thread.messages.at(-1) ?? null,
       pinnedAt,
@@ -4296,7 +4334,7 @@ export class Threads {
       thread.working = working;
       this.changed(threadId, thread);
     };
-    setWorking("Thinking");
+    setWorking(thinking);
     let ended = false;
     try {
       await this.steps(threadId, thread, setWorking);
@@ -4353,7 +4391,7 @@ export class Threads {
       if (this.nextRun(threadId, thread) !== "here") break;
       const abort = new AbortController();
       thread.abort = abort;
-      setWorking("Thinking");
+      setWorking(thinking);
       // Whether what it reads next is a look, which has only what reads.
       const looking = looks(thread.reading?.[0] ?? thread.inbox[0]?.id);
       // It reads, once its model is had, as much of its inbox as fits that
@@ -4726,20 +4764,8 @@ export class Threads {
             review({
               ...call,
               conversation: () => thread.messages,
-              quick: async (system, prompt) => {
-                const { text } = await generateText({
-                  abortSignal: AbortSignal.any([
-                    abort.signal,
-                    AbortSignal.timeout(quickMs),
-                  ]),
-                  maxRetries: 1,
-                  model: model.model,
-                  prompt,
-                  providerOptions: quick ?? model.providerOptions,
-                  system,
-                });
-                return text;
-              },
+              quick: (system, prompt) =>
+                askQuick({ ...model, quick }, abort.signal, system, prompt),
               woken,
             });
         // It does what the user allowed, and goes on from that as from any
@@ -4874,7 +4900,7 @@ export class Threads {
           // run the app quit during goes on from it. Any other step is the
           // last, kept by finish with its reply.
           onStepFinish: async (step) => {
-            setWorking("Thinking");
+            setWorking(thinking);
             const answered = new Set(
               step.content.flatMap((part) =>
                 part.type === "tool-result" || part.type === "tool-error"

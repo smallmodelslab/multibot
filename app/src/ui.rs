@@ -4,9 +4,10 @@ use std::time::Duration;
 
 use futures::channel::oneshot;
 use gpui::{
-    AnyElement, App, Div, ElementId, Empty, FocusHandle, Hsla, InteractiveElement as _,
-    IntoElement, Overflow, ParentElement, Pixels, RenderOnce, SharedString, StyleRefinement,
-    Styled, Window, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    AnyElement, App, Div, ElementId, Empty, FocusHandle, HighlightStyle, Hsla,
+    InteractiveElement as _, IntoElement, Overflow, ParentElement, Pixels, RenderOnce,
+    SharedString, StyleRefinement, Styled, Window, div, linear_color_stop, linear_gradient,
+    prelude::FluentBuilder as _, px,
 };
 use gpui_base::motion::{Transition, transition};
 use gpui_component::{
@@ -53,18 +54,22 @@ pub fn menu_icon(name: IconName) -> Icon {
 }
 
 /// The bot's words and documents, whose wide tables scroll sideways.
-pub fn prose_style() -> TextViewStyle {
+pub fn prose_style(cx: &App) -> TextViewStyle {
     let mut table = StyleRefinement::default();
     table.overflow.x = Some(Overflow::Scroll);
     TextViewStyle::default()
+        .inline_code(HighlightStyle {
+            background_color: Some(cx.palette().hover),
+            ..HighlightStyle::default()
+        })
         .table(table)
         .code_block(StyleRefinement::default().px(px(12.)).py(px(10.)))
 }
 
 /// Text in that style. The language of its code goes unsaid, which would take a
 /// line of its own over it.
-pub fn prose(text: TextView) -> TextView {
-    text.style(prose_style())
+pub fn prose(text: TextView, cx: &App) -> TextView {
+    text.style(prose_style(cx))
         .code_block_actions(|_, _, _| Empty)
 }
 
@@ -229,7 +234,8 @@ pub fn opening(
         .into_any_element()
 }
 
-/// Rows that belong together, in one box with a line between each.
+/// Rows that belong together, in one box that stands off the page, with a line
+/// between each.
 #[derive(IntoElement)]
 pub struct Boxed {
     rows: Vec<AnyElement>,
@@ -247,8 +253,10 @@ impl ParentElement for Boxed {
 
 impl RenderOnce for Boxed {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let border = cx.palette().border;
+        let colors = cx.palette();
+        let border = colors.border;
         v_flex()
+            .bg(colors.tint(0.045))
             .border_1()
             .border_color(border)
             .rounded(px(10.))

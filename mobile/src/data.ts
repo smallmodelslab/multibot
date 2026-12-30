@@ -15,6 +15,7 @@ import {
   Unpaired,
   type HostInfo,
 } from "../../src/shared/peer";
+import { icons, type IconName } from "../../src/shared/icons";
 import type { Team } from "../../src/shared/features/team";
 import {
   createStore,
@@ -318,9 +319,11 @@ export const call = async <K extends CommandName>(
 ) => {
   // A feature's command may name a computer, or leave it to any server.
   const hostId = "hostId" in command ? command.hostId : undefined;
-  const servers = [...connections.values()].filter(({ info }) =>
-    isServer(info),
-  );
+  // One that knows of icons first, as an older one leaves them out.
+  const knows = ({ info }: Connection) => (info.can?.includes("icons") ? 1 : 0);
+  const servers = [...connections.values()]
+    .filter(({ info }) => isServer(info))
+    .sort((a, b) => knows(b) - knows(a));
   const connection = hostId
     ? connections.get(hostId)
     : (servers.find(({ info }) => !outdated(info)) ?? servers[0]);
@@ -462,6 +465,10 @@ export const useChat = (threadId: string) => {
         : "Connect to the computer running this thread to call.");
   return { chat, host, callHold };
 };
+
+// What a thread is listed with, or every thread's mark until it has an icon.
+export const iconOf = ({ icon }: Thread) =>
+  icons[icon as IconName] ?? "bubble.left";
 
 export const useThreadDetail = (threadId: string) =>
   useEntry<ThreadDetail | null>(threadKey(threadId));

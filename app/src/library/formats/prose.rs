@@ -8,7 +8,7 @@ use std::{
 
 use base64::{Engine as _, prelude::BASE64_STANDARD};
 use gpui::{
-    AppContext as _, Context, Entity, Image, ImageFormat, ImageSource, IntoElement,
+    App, AppContext as _, Context, Entity, Image, ImageFormat, ImageSource, IntoElement,
     ParentElement as _, Pixels, Render, SharedString, SharedUri, Styled as _, Window, div,
     prelude::FluentBuilder as _, px, rems,
 };
@@ -77,20 +77,18 @@ impl Pictures {
 }
 
 /// How a document's text is drawn, here and in the cells of a notebook.
-pub fn drawn(state: &Entity<TextViewState>, pictures: &Pictures) -> TextView {
+pub fn drawn(state: &Entity<TextViewState>, pictures: &Pictures, cx: &App) -> TextView {
     let pictures = pictures.clone();
-    prose(TextView::new(state))
+    prose(TextView::new(state), cx)
         .selectable(true)
-        .style(
-            prose_style()
-                .paragraph_gap(rems(0.75))
-                .heading_font_size(|level, _| match level {
-                    1 => px(24.),
-                    2 => px(18.),
-                    3 => px(15.),
-                    _ => px(14.),
-                }),
-        )
+        .style(prose_style(cx).paragraph_gap(rems(0.75)).heading_font_size(
+            |level, _| match level {
+                1 => px(24.),
+                2 => px(18.),
+                3 => px(15.),
+                _ => px(14.),
+            },
+        ))
         .image_source(move |url| pictures.source(url))
         .on_link_click(|url, _, _, cx| browse(url, cx))
 }
@@ -135,13 +133,13 @@ pub fn beside(window: &Window) -> Pixels {
 }
 
 impl Render for Prose {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
             .text_size(px(14.))
             .line_height(gpui::relative(1.6))
             .child(
-                drawn(&self.state, &self.pictures)
+                drawn(&self.state, &self.pictures, cx)
                     .scrollable(true)
                     .size_full()
                     .map(|text| {

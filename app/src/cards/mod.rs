@@ -490,11 +490,11 @@ impl Look for Plain {
     fn draw(
         this: &mut CardView<Self>,
         _: &mut Window,
-        _: &mut Context<CardView<Self>>,
+        cx: &mut Context<CardView<Self>>,
     ) -> AnyElement {
         let text = this.of.card.text.clone();
         if !this.waiting() {
-            return prose(TextView::markdown("text", text))
+            return prose(TextView::markdown("text", text), cx)
                 .selectable(true)
                 .into_any_element();
         }

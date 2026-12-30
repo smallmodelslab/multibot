@@ -15,6 +15,8 @@ use crate::{
 
 /// What a thread says it is doing while it uses its server's screen.
 pub const USING_SCREEN: &str = "Using the screen";
+/// And between its tools: the typing dots say that with no words beside them.
+pub const THINKING: &str = "Thinking";
 
 /// How far the user has seen a thread's conversation: to the message that was
 /// its newest at `at`, or none when they marked it unread then.
