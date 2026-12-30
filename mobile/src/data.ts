@@ -214,8 +214,13 @@ const follow = async (
     .finally(() => {
       clearTimeout(timer);
       connection.stop.abort();
-      if (connections.get(hostId) === connection) connections.delete(hostId);
+      const gone = connections.get(hostId) === connection;
+      if (gone) connections.delete(hostId);
       publish();
+      // What it no longer answered is asked of another.
+      const left = [...connections.values()];
+      if (gone && left.some(({ info }) => isServer(info) && !outdated(info)))
+        store.changed({ threadId: null });
     });
 };
 
@@ -475,6 +480,7 @@ export const iconOf = ({ icon }: Thread) =>
 // says that alone.
 export const doingIn = ({ drafts, working }: Thread) =>
   working === thinking && !drafts ? null : working;
+
 // Why a thread's icon can't be changed now.
 export const iconHold = (host: Host | null) =>
   host && !host.can?.includes("icons")

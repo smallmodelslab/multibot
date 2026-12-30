@@ -1,5 +1,5 @@
 import { router, Stack } from "expo-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Pressable,
   ScrollView,
@@ -7,7 +7,9 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
-import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
+import Swipeable, {
+  type SwipeableMethods,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
 import { draftsWaiting } from "@wrkrsh/multibots-runtime";
@@ -40,7 +42,17 @@ const inOrder = (chats: Chat[]) => [
     .sort((a, b) => activity(b) - activity(a)),
 ];
 
-const open = (id: string) => router.push(`/threads/${id}`);
+// The row swiped open, which closes once the user goes on to something else.
+let swiped: SwipeableMethods | null = null;
+const closeSwiped = () => {
+  swiped?.close();
+  swiped = null;
+};
+
+const open = (id: string) => {
+  closeSwiped();
+  router.push(`/threads/${id}`);
+};
 
 // Why nothing can be said in it now, what the bot is doing there, or what was
 // said last.
@@ -53,6 +65,7 @@ const waitingHint = ({ thread }: Chat) =>
 
 const Dot = ({ shown }: { shown: boolean }) => (
   <View
+    accessibilityLabel={shown ? "Unread" : undefined}
     style={{
       backgroundColor: shown ? colors.blue : "transparent",
       borderRadius: 5,
@@ -149,10 +162,16 @@ const ChatRow = ({
   const pinned = thread.pinnedAt !== null;
   const line = lineOf(chat);
   const { fontScale } = useWindowDimensions();
+  const row = useRef<SwipeableMethods>(null);
   return (
     <Swipeable
       enabled={kind !== "main"}
       friction={2}
+      onSwipeableOpenStartDrag={() => {
+        if (swiped !== row.current) closeSwiped();
+        swiped = row.current;
+      }}
+      ref={row}
       renderLeftActions={(_progress, _translation, swipeable) => (
         <Action
           color="#FF9F0A"
@@ -268,6 +287,7 @@ export default function Home() {
       <ScrollView
         contentContainerStyle={{ gap: 28, paddingBottom: 24, paddingTop: 8 }}
         contentInsetAdjustmentBehavior="automatic"
+        onScrollBeginDrag={closeSwiped}
       >
         {usable && !failure ? null : (
           <View
