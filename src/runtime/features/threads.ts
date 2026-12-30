@@ -41,10 +41,15 @@ const titled = (host: FeatureHost, id: string) =>
     ? host.bot().name
     : (host.threads.list().find((each) => each.id === id)?.title ??
       "New thread");
-// A title alone may be another's too, or say little of what goes with it.
+// A title alone may be another's too.
 const told = (host: FeatureHost, id: string) => {
-  const last = host.threads.list().find((each) => each.id === id)?.last;
-  return `${titled(host, id)}: ${last ? excerpt(last.text.replace(/\s+/g, " "), 80) : "nothing said in it yet"}`;
+  const thread = host.threads.list().find((each) => each.id === id);
+  if (!thread) return titled(host, id);
+  const at = new Date(thread.last?.at ?? thread.createdAt).toLocaleString(
+    "en-US",
+    { dateStyle: "medium", timeStyle: "short" },
+  );
+  return `${titled(host, id)} (${thread.last ? "last used" : "never used, started"} ${at})`;
 };
 const there = (host: FeatureHost, id: string) => {
   const thread = host.threads.list().find((each) => each.id === id);
@@ -180,23 +185,26 @@ export const threads = defineFeature<{
       description:
         "Deletes other threads of yours for good, with their conversations, routines and files. Only when the user asks; all of them in one call.",
       execute: async ({ ids }, { abortSignal }) => {
-        const all = new Set(host.threads.list().map(({ id }) => id));
-        // The user may have deleted one while the card asked.
-        const left = ids.filter((id) => all.has(id));
-        for (const id of left) {
+        // The user may have deleted one while the card asked, or may meanwhile.
+        const exists = (id: string) =>
+          host.threads.list().some((each) => each.id === id);
+        for (const id of ids.filter(exists)) {
           own(host, id);
           if (id === threadId)
             throw new Error(
               "You can't delete the thread you are in. The user can, from its menu, or you from another.",
             );
         }
-        for (const id of left) {
+        let deleted = 0;
+        for (const id of ids) {
           abortSignal?.throwIfAborted();
+          if (!exists(id)) continue;
           await host.threads.delete(id);
+          deleted += 1;
         }
-        return left.length === ids.length
+        return deleted === ids.length
           ? "Deleted."
-          : `Deleted ${left.length}. You have no thread with the other ids.`;
+          : `Deleted ${deleted}. There is no thread with the other ids now.`;
       },
       inputSchema: z.object({ ids: z.array(z.string()).min(1) }),
     }),
@@ -225,7 +233,10 @@ export const threads = defineFeature<{
               .then(() => null, messageOf)
           : null;
         return failed
-          ? { id, note: `It is there, but the task didn't reach it: ${failed}` }
+          ? {
+              id,
+              note: `It is there, but may not have the task: ${failed} Read it before you hand it over again.`,
+            }
           : { id };
       },
       inputSchema: z.object({
