@@ -876,8 +876,14 @@ export class Threads {
         list: () => this.list(),
         main: () => this.main(),
         messages: (threadId) => this.threads.get(threadId)?.messages ?? [],
-        rename: (threadId, title) =>
-          this.update(threadId, this.thread(threadId), { title }),
+        create: (title) =>
+          options.ask({ title, type: "thread.create" }) as Promise<Thread>,
+        delete: async (threadId) => {
+          await options.ask({ threadId, type: "thread.delete" });
+        },
+        update: async (threadId, change) => {
+          await options.ask({ ...change, threadId, type: "thread.update" });
+        },
         setIcon: async (threadId, icon) => {
           const { saved } = this.thread(threadId);
           saved.icon = icon;
