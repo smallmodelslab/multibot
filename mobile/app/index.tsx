@@ -5,10 +5,10 @@ import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
 import { draftsWaiting } from "@wrkrsh/multibots-runtime";
+import { thinking } from "../../src/shared/attention";
 import { pin, showError, startThread } from "../src/actions";
-import { BotAvatar, StatusDot } from "../src/bot-avatar";
+import { ChatAvatar } from "../src/bot-avatar";
 import {
-  iconOf,
   outdated,
   store,
   threadsKey,
@@ -36,10 +36,12 @@ const inOrder = (chats: Chat[]) => [
 
 const open = (id: string) => router.push(`/threads/${id}`);
 
-// Why nothing can be said in it now, what the bot is doing there, or what was
-// said last.
+// Why nothing can be said in it now, what the bot is doing there but thinking,
+// which the dot says, or what was said last.
 const lineOf = ({ hold, thread }: Chat) =>
-  hold ?? thread.working ?? botPreview(thread);
+  hold ??
+  (thread.working === thinking ? null : thread.working) ??
+  botPreview(thread);
 
 // What the dot of one says, for who can't see it.
 const waitingHint = ({ thread }: Chat) =>
@@ -70,7 +72,7 @@ const Main = ({ chat, unread }: { chat: Chat; unread: boolean }) => {
         paddingHorizontal: 32,
       })}
     >
-      <BotAvatar bot={chat.bot} size={112} thread={chat.thread} />
+      <ChatAvatar chat={chat} size={112} />
       <View style={{ alignItems: "center", flexDirection: "row", gap: 8 }}>
         {unread ? <Dot shown /> : null}
         <Text
@@ -127,9 +129,9 @@ const Action = ({
   </Pressable>
 );
 
-// A thread by its title and icon; only a team bot, which is another, and the
-// bot itself among what a search finds, show a face. The main thread stays as
-// it is, and a team bot is deleted or left from a computer.
+// A thread by its title and icon, or a team bot or, among what a search finds,
+// the bot itself by its face, each as tall as Messages has them. The main
+// thread stays as it is, and a team bot is deleted or left from a computer.
 const ChatRow = ({
   chat,
   now,
@@ -139,7 +141,7 @@ const ChatRow = ({
   now: number;
   unread: boolean;
 }) => {
-  const { bot, hold, kind, thread, title } = chat;
+  const { hold, kind, thread, title } = chat;
   const pinned = thread.pinnedAt !== null;
   const line = lineOf(chat);
   return (
@@ -165,36 +167,22 @@ const ChatRow = ({
           alignItems: "center",
           backgroundColor: pressed ? colors.fill : colors.background,
           flexDirection: "row",
-          gap: 10,
-          minHeight: 64,
+          gap: 8,
+          minHeight: 86,
           paddingLeft: 8,
         })}
       >
         <Dot shown={unread} />
-        {kind === "thread" ? (
-          <View
-            accessibilityElementsHidden
-            style={{
-              alignItems: "center",
-              backgroundColor: colors.fill,
-              borderRadius: 24,
-              height: 48,
-              justifyContent: "center",
-              width: 48,
-            }}
-          >
-            <Icon color={colors.secondary} name={iconOf(thread)} size={22} />
-          </View>
-        ) : (
-          <BotAvatar bot={bot} size={48} thread={thread} />
-        )}
+        <ChatAvatar chat={chat} size={45} />
         <View
           style={{
+            alignSelf: "stretch",
             borderBottomColor: colors.separator,
             borderBottomWidth: 0.5,
             flex: 1,
             gap: 2,
-            paddingRight: 16,
+            marginLeft: 4,
+            marginRight: 16,
             paddingVertical: 12,
           }}
         >
@@ -210,7 +198,6 @@ const ChatRow = ({
             >
               {title}
             </Text>
-            {kind === "thread" ? <StatusDot size={10} thread={thread} /> : null}
             {pinned && kind !== "main" ? (
               <Icon color={colors.tertiary} name="pin.fill" size={13} />
             ) : null}

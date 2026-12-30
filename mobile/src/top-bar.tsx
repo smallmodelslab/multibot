@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { GlassButton } from "./ui";
 
-export const topBarHeight = 132;
+export const topBarHeight = 126;
 
 // The top of a conversation or the page about it, as Messages has it: glass
 // buttons either side of what is in the middle, over what scrolls beneath,
@@ -26,10 +26,10 @@ export const TopBar = ({
       style={{
         backgroundImage: `linear-gradient(to bottom, rgba(${surface}, 0.97) 72%, rgba(${surface}, 0) 100%)`,
         flexDirection: "row",
-        height: top + (middle ? topBarHeight : 64),
+        height: top + (middle ? topBarHeight : 58),
         left: 0,
         paddingHorizontal: 16,
-        paddingTop: top + 6,
+        paddingTop: top,
         position: "absolute",
         right: 0,
         top: 0,

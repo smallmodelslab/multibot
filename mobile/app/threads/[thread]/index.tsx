@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { botColor } from "../../../../src/avatars/colors";
 import { daysAgo } from "../../../../src/shared/preview";
 import type { Message } from "@wrkrsh/multibots-runtime";
-import { BotAvatar } from "../../../src/bot-avatar";
+import { ChatAvatar } from "../../../src/bot-avatar";
 import { Bubble, Typing } from "../../../src/bubble";
 import { Composer } from "../../../src/composer";
 import {
@@ -202,7 +202,7 @@ export default function Conversation() {
               onPress={() => router.push(`/threads/${threadId}/about`)}
               style={{ alignItems: "center" }}
             >
-              <BotAvatar bot={chat.bot} size={60} thread={chat.thread} />
+              <ChatAvatar chat={chat} size={60} />
               <Glass
                 style={{
                   alignItems: "center",

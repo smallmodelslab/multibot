@@ -19,6 +19,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { thinking } from "../../../../src/shared/attention";
 import { describeTrigger } from "../../../../src/shared/routines";
 import {
   accessoryNames,
@@ -41,7 +42,7 @@ import {
   updateBot,
   updateThread,
 } from "../../../src/actions";
-import { BotAvatar } from "../../../src/bot-avatar";
+import { ChatAvatar } from "../../../src/bot-avatar";
 import {
   call,
   iconOf,
@@ -94,7 +95,7 @@ const Title = ({ children }: { children: string }) => (
       color: colors.secondary,
       fontSize: 13,
       paddingBottom: 6,
-      paddingHorizontal: 18,
+      paddingHorizontal: 20,
     }}
   >
     {children}
@@ -418,7 +419,7 @@ const InstructionsField = ({
         fontSize: 17,
         lineHeight: 22,
         minHeight: 110,
-        paddingHorizontal: 18,
+        paddingHorizontal: 20,
         paddingVertical: 14,
       }}
     />
@@ -584,7 +585,9 @@ export default function About() {
   // computer to show.
   const shown = tabs.filter(([value]) => host || value !== "computer");
   const tab = shown.some(([value]) => value === picked) ? picked : shown[0]![0];
-  const doing = chat?.thread.working ?? (host && `On ${host.name}`);
+  const working = chat?.thread.working;
+  const doing =
+    working && working !== thinking ? working : host && `On ${host.name}`;
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
@@ -593,13 +596,13 @@ export default function About() {
           contentContainerStyle={{
             gap: 22,
             paddingBottom: 48,
-            paddingTop: top + 56,
+            paddingTop: top + 58,
           }}
           contentInsetAdjustmentBehavior="never"
           keyboardDismissMode="interactive"
         >
           <View style={{ alignItems: "center", gap: 6, paddingHorizontal: 16 }}>
-            <BotAvatar bot={chat.bot} size={128} thread={chat.thread} />
+            <ChatAvatar chat={chat} size={128} />
             <Text
               selectable
               style={{

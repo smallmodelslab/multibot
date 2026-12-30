@@ -167,7 +167,7 @@ export default function Routine() {
           contentInsetAdjustmentBehavior="never"
           keyboardShouldPersistTaps="handled"
         >
-          <View style={{ gap: 4, paddingHorizontal: 18 }}>
+          <View style={{ gap: 4, paddingHorizontal: 20 }}>
             <Text
               selectable
               style={{ color: colors.label, fontSize: 28, fontWeight: "700" }}
