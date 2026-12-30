@@ -2,6 +2,7 @@ import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 
 import type { Message, Thread } from "@wrkrsh/multibots-runtime";
+import { messageOf } from "../fallback";
 import { defineFeature, type FeatureHost, type Run } from "../features";
 
 // What the bot in one thread knows of the others: which there are and how each
@@ -40,6 +41,11 @@ const titled = (host: FeatureHost, id: string) =>
     ? host.bot().name
     : (host.threads.list().find((each) => each.id === id)?.title ??
       "New thread");
+// A title alone may be another's too, or say little of what goes with it.
+const told = (host: FeatureHost, id: string) => {
+  const last = host.threads.list().find((each) => each.id === id)?.last;
+  return `${titled(host, id)}: ${last ? excerpt(last.text.replace(/\s+/g, " "), 80) : "nothing said in it yet"}`;
+};
 const there = (host: FeatureHost, id: string) => {
   const thread = host.threads.list().find((each) => each.id === id);
   if (!thread) throw new Error("You have no thread with that id.");
@@ -126,7 +132,7 @@ export const threads = defineFeature<{
       inputs: [
         {
           label: "Threads",
-          value: ids.map((id) => titled(host, id)).join("\n"),
+          value: ids.map((id) => told(host, id)).join("\n"),
         },
       ],
     }),
@@ -173,16 +179,24 @@ export const threads = defineFeature<{
     delete_threads: tool({
       description:
         "Deletes other threads of yours for good, with their conversations, routines and files. Only when the user asks; all of them in one call.",
-      execute: async ({ ids }) => {
-        for (const id of ids) {
+      execute: async ({ ids }, { abortSignal }) => {
+        const all = new Set(host.threads.list().map(({ id }) => id));
+        // The user may have deleted one while the card asked.
+        const left = ids.filter((id) => all.has(id));
+        for (const id of left) {
           own(host, id);
           if (id === threadId)
             throw new Error(
               "You can't delete the thread you are in. The user can, from its menu, or you from another.",
             );
         }
-        for (const id of ids) await host.threads.delete(id);
-        return "Deleted.";
+        for (const id of left) {
+          abortSignal?.throwIfAborted();
+          await host.threads.delete(id);
+        }
+        return left.length === ids.length
+          ? "Deleted."
+          : `Deleted ${left.length}. You have no thread with the other ids.`;
       },
       inputSchema: z.object({ ids: z.array(z.string()).min(1) }),
     }),
@@ -205,13 +219,14 @@ export const threads = defineFeature<{
         "Starts a new thread of yours, listed for the user. When they ask for one, or agree to it.",
       execute: async ({ task, title }) => {
         const { id } = await host.threads.create(title);
-        if (task)
-          await host.ask(
-            "hand",
-            { from: titled(host, threadId), text: task },
-            id,
-          );
-        return { id };
+        const failed = task
+          ? await host
+              .ask("hand", { from: titled(host, threadId), text: task }, id)
+              .then(() => null, messageOf)
+          : null;
+        return failed
+          ? { id, note: `It is there, but the task didn't reach it: ${failed}` }
+          : { id };
       },
       inputSchema: z.object({
         task: work

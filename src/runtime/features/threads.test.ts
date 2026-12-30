@@ -74,8 +74,13 @@ test("the bot starts, changes, hands work to and deletes its threads", async () 
     const card = message.cards![0]!;
     const { action, inputs } = card.data as Approval;
     assert.equal(action, "Delete 2 threads");
-    assert.equal(inputs[0]!.value, "Tax\nRome");
+    assert.equal(
+      inputs[0]!.value,
+      "Tax: nothing said in it yet\nRome: Flights from $700.",
+    );
     assert.equal(list().length, 3);
+    // One the user deletes meanwhile doesn't keep the rest.
+    await one.threads.handle({ threadId: rome.id, type: "thread.delete" });
     says.push("All tidy.");
     await one.threads.handle({
       threadId: main.id,
