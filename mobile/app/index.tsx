@@ -207,7 +207,10 @@ const ChatRow = ({
               <Icon color={colors.tertiary} name="pin.fill" size={13} />
             ) : null}
             {thread.last ? (
-              <Text style={{ color: colors.secondary, fontSize: 15 }}>
+              <Text
+                numberOfLines={1}
+                style={{ color: colors.secondary, fontSize: 15 }}
+              >
                 {listTime(thread.last.at, now)}
               </Text>
             ) : null}
