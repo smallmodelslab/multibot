@@ -44,8 +44,16 @@
       "typedRoutes": true,
       "reactCompiler": true
     },
+    "extra": {
+      "eas": {
+        "projectId": "fceea04c-c611-47bb-9ef4-92039f36265d"
+      }
+    },
     "runtimeVersion": {
       "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/fceea04c-c611-47bb-9ef4-92039f36265d"
     }
   }
 }

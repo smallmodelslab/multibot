@@ -11,12 +11,16 @@
     },
     "stable": {
       "autoIncrement": true,
-      "channel": "stable",
+      "channel": "production",
       "environment": "production"
     }
   },
   "submit": {
-    "nightly": {},
-    "stable": {}
+    "nightly": {
+      "ios": {}
+    },
+    "stable": {
+      "ios": {}
+    }
   }
 }
