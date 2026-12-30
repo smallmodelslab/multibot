@@ -1,14 +1,20 @@
 import { router, Stack } from "expo-router";
 import { useState } from "react";
-import { Pressable, ScrollView, Text, View } from "react-native";
+import {
+  Pressable,
+  ScrollView,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 
 import { botPreview, listTime } from "../../src/shared/preview";
 import { draftsWaiting } from "@wrkrsh/multibots-runtime";
-import { thinking } from "../../src/shared/attention";
 import { pin, showError, startThread } from "../src/actions";
 import { ChatAvatar } from "../src/bot-avatar";
 import {
+  doingIn,
   outdated,
   store,
   threadsKey,
@@ -36,12 +42,10 @@ const inOrder = (chats: Chat[]) => [
 
 const open = (id: string) => router.push(`/threads/${id}`);
 
-// Why nothing can be said in it now, what the bot is doing there but thinking,
-// which the dot says, or what was said last.
+// Why nothing can be said in it now, what the bot is doing there, or what was
+// said last.
 const lineOf = ({ hold, thread }: Chat) =>
-  hold ??
-  (thread.working === thinking ? null : thread.working) ??
-  botPreview(thread);
+  hold ?? doingIn(thread) ?? botPreview(thread);
 
 // What the dot of one says, for who can't see it.
 const waitingHint = ({ thread }: Chat) =>
@@ -144,6 +148,7 @@ const ChatRow = ({
   const { hold, kind, thread, title } = chat;
   const pinned = thread.pinnedAt !== null;
   const line = lineOf(chat);
+  const { fontScale } = useWindowDimensions();
   return (
     <Swipeable
       enabled={kind !== "main"}
@@ -168,7 +173,7 @@ const ChatRow = ({
           backgroundColor: pressed ? colors.fill : colors.background,
           flexDirection: "row",
           gap: 8,
-          minHeight: 86,
+          minHeight: 24 + 62 * fontScale,
           paddingLeft: 8,
         })}
       >

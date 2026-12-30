@@ -4,7 +4,7 @@ import { SvgXml } from "react-native-svg";
 import { renderAvatar } from "../../src/avatars/artwork";
 import { samplePose } from "../../src/avatars/motion";
 import type { Bot, Thread } from "@wrkrsh/multibots-runtime";
-import { iconOf, type Chat } from "./data";
+import { doingIn, iconOf, type Chat } from "./data";
 import { colors, Icon } from "./ui";
 
 const rest = samplePose(0);
@@ -14,15 +14,20 @@ const rest = samplePose(0);
 const Status = ({
   inset,
   size,
-  thread: { drafts, working },
+  thread,
 }: {
   inset: number;
   size: number;
-  thread: Pick<Thread, "drafts" | "working">;
+  thread: Thread;
 }) => {
+  const { drafts, working } = thread;
+  // What only the dot says is said to who can't see it.
+  const silent = (!doingIn(thread) && working) || undefined;
   const dot = Math.max(6, Math.round(size * 0.24) - 4);
   return drafts || working ? (
     <View
+      accessibilityLabel={silent}
+      accessible={Boolean(silent)}
       style={{
         backgroundColor: colors.background,
         borderRadius: size,
@@ -70,12 +75,10 @@ export const ChatAvatar = ({
 }) => {
   const dark = useColorScheme() === "dark";
   return (
-    <View
-      accessibilityElementsHidden
-      style={{ height: size, width: size, zIndex: 1 }}
-    >
+    <View style={{ height: size, width: size, zIndex: 1 }}>
       {kind === "thread" ? (
         <View
+          accessibilityElementsHidden
           style={{
             alignItems: "center",
             backgroundImage: `linear-gradient(to bottom, ${dark ? "#58546A, #30264A" : "#A7C0DF, #757DB8"})`,

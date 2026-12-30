@@ -19,7 +19,6 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { thinking } from "../../../../src/shared/attention";
 import { describeTrigger } from "../../../../src/shared/routines";
 import {
   accessoryNames,
@@ -45,6 +44,7 @@ import {
 import { ChatAvatar } from "../../../src/bot-avatar";
 import {
   call,
+  doingIn,
   iconOf,
   store,
   threadKey,
@@ -585,9 +585,7 @@ export default function About() {
   // computer to show.
   const shown = tabs.filter(([value]) => host || value !== "computer");
   const tab = shown.some(([value]) => value === picked) ? picked : shown[0]![0];
-  const working = chat?.thread.working;
-  const doing =
-    working && working !== thinking ? working : host && `On ${host.name}`;
+  const doing = (chat && doingIn(chat.thread)) ?? (host && `On ${host.name}`);
 
   return (
     <View style={{ backgroundColor: colors.background, flex: 1 }}>
