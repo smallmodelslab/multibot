@@ -76,7 +76,7 @@ test("the bot starts, changes, hands work to and deletes its threads", async () 
     assert.equal(action, "Delete 2 threads");
     assert.match(
       inputs[0]!.value,
-      /^Tax \(never used, started .+\)\nRome \(last used .+\)$/,
+      /^Tax \(created .+ UTC\)\nRome \(last used .+ UTC\)$/,
     );
     assert.equal(list().length, 3);
     // One the user deletes meanwhile doesn't keep the rest.

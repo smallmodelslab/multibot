@@ -41,15 +41,23 @@ const titled = (host: FeatureHost, id: string) =>
     ? host.bot().name
     : (host.threads.list().find((each) => each.id === id)?.title ??
       "New thread");
-// A title alone may be another's too.
+// A title alone may be another's too. The time is as the user has it.
 const told = (host: FeatureHost, id: string) => {
   const thread = host.threads.list().find((each) => each.id === id);
   if (!thread) return titled(host, id);
   const at = new Date(thread.last?.at ?? thread.createdAt).toLocaleString(
     "en-US",
-    { dateStyle: "medium", timeStyle: "short" },
+    {
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      month: "short",
+      timeZone: host.timeZone(),
+      timeZoneName: "short",
+      year: "numeric",
+    },
   );
-  return `${titled(host, id)} (${thread.last ? "last used" : "never used, started"} ${at})`;
+  return `${titled(host, id)} (${thread.last ? "last used" : "created"} ${at})`;
 };
 const there = (host: FeatureHost, id: string) => {
   const thread = host.threads.list().find((each) => each.id === id);
