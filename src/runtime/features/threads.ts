@@ -29,10 +29,10 @@ const known = (
   ...(drafts + waiting && { waitsForTheUser: drafts + waiting }),
 });
 
-const said = ({ at, attachments, role, text }: Message) => ({
+const said = ({ at, attachments, role, text }: Message, whole: boolean) => ({
   at: new Date(at).toISOString(),
   role,
-  text: excerpt(text, 4000),
+  text: whole ? text : excerpt(text, 4000),
   ...(attachments?.length && { files: attachments.map(({ path }) => path) }),
 });
 
@@ -259,7 +259,7 @@ export const threads = defineFeature<{
     read_thread: tool({
       description:
         "Reads what was said in another of your threads, the newest first, and where its folder is; without an id, lists them all.",
-      execute: ({ before, id }) => {
+      execute: ({ at, before, id }) => {
         if (id === undefined)
           return host.threads
             .list()
@@ -267,15 +267,26 @@ export const threads = defineFeature<{
         const { instructions } = there(host, id);
         const messages = host.threads
           .messages(id)
-          .filter(({ at }) => !before || at < Date.parse(before));
+          .filter((each) =>
+            at
+              ? each.at === Date.parse(at)
+              : !before || each.at < Date.parse(before),
+          );
         return {
           folder: host.thread(id).folder,
           ...(instructions && { instructions }),
-          messages: messages.slice(-30).reverse().map(said),
+          messages: messages
+            .slice(-30)
+            .reverse()
+            .map((each) => said(each, at !== undefined)),
           older: Math.max(0, messages.length - 30),
         };
       },
       inputSchema: z.object({
+        at: z.iso
+          .datetime()
+          .optional()
+          .describe("Only what was said just then, whole: a long text is cut"),
         before: z.iso
           .datetime()
           .optional()
