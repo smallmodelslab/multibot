@@ -1,3 +1,6 @@
+import { tool, type ToolSet } from "ai";
+import { z } from "zod";
+
 import type { Thread } from "@wrkrsh/multibots-runtime";
 import { iconNames } from "../../shared/icons";
 import { defineFeature, type FeatureHost } from "../features";
@@ -104,12 +107,14 @@ export const icons = defineFeature<{
       await host.threads.setIcon(threadId!, icon);
       return null;
     },
-    // The user picks one.
+    // The user picks one, or the bot when they ask it to.
     set: async ({ icon }, { host, threadId }) => {
       await host.threads.setIcon(threadId!, icon);
       return null;
     },
   },
+  // The user can change it back.
+  harmless: { change_icon: true },
   name: "icons",
   next: async (host, now) =>
     host.leads(true) && without(host).length
@@ -117,4 +122,29 @@ export const icons = defineFeature<{
       : null,
   quiet: ["give"],
   tick,
+  tools: ({ host, threadId }): ToolSet => ({
+    change_icon: tool({
+      description:
+        "Changes the icon a thread of yours is listed with, when the user asks. Each gets one that fits by itself.",
+      execute: async ({ icon, id = threadId }) => {
+        const main = host.threads.main();
+        if (id === main || !host.threads.list().some((each) => each.id === id))
+          throw new Error(
+            id === main
+              ? "The main thread is listed with your own face."
+              : "You have no thread with that id.",
+          );
+        if (!iconNames.some((name) => name === icon))
+          throw new Error(
+            `There is no such icon. Pick one of: ${iconNames.join(", ")}.`,
+          );
+        await host.ask("set", { icon }, id);
+        return "Changed.";
+      },
+      inputSchema: z.object({
+        icon: z.string().describe("Its name in Lucide"),
+        id: z.string().optional().describe("Another thread's, else this one"),
+      }),
+    }),
+  }),
 });

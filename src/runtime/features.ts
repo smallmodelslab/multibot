@@ -10,6 +10,7 @@ import {
   type Thread,
   type Card,
   type Command,
+  type Commands,
   type FeatureCommands,
   type GrokRecipe,
   type Message,
@@ -124,9 +125,16 @@ export type FeatureHost = {
     // when each was written. Nothing for one that is gone.
     messages: (threadId: string) => readonly Message[];
     files: (threadId: string) => [path: string, writtenAt: number][];
-    // Names one this server writes, or gives it an icon, in its turn.
-    rename: (threadId: string, title: string) => Promise<void>;
+    // Gives one this server writes an icon, in its turn.
     setIcon: (threadId: string, icon: string) => Promise<void>;
+    // Starts one, changes what the user sets of one or deletes it, as a window
+    // does, whichever server writes it: never in a thread's turn.
+    create: (title: string) => Promise<Thread>;
+    update: (
+      threadId: string,
+      change: Omit<Commands["thread.update"]["args"], "threadId">,
+    ) => Promise<void>;
+    delete: (threadId: string) => Promise<void>;
   };
   // Asks the relay, Multibot's place on the internet (relay/), at a path of
   // its.
@@ -921,6 +929,11 @@ export const featureSet = (features: Feature[], base: Base) => {
           .ask(name, input, about, failed)
           .catch((error: unknown) => base.failed(about, error)),
       fire: outside("fire"),
+      threads: {
+        ...whole.threads,
+        delete: outside("threads.delete"),
+        update: outside("threads.update"),
+      },
       turn: outside("turn"),
     };
   };

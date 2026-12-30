@@ -121,8 +121,11 @@ detail:
   `write_recap` of what it has in progress, shown as plain text after its newest
   message. The main thread is always there; the user starts others, which the
   bot names once it is clear what they are for. In each it knows of the rest,
-  how they are doing and, with `read_thread`, what was said there
-  (`src/runtime/features/threads.ts`). A model then picks each named one an icon
+  how they are doing and, with `read_thread`, what was said there. It also
+  manages them for the user (`src/runtime/features/threads.ts`): it starts one,
+  with work for it if they like, hands work to one, and changes a name, icon,
+  instructions or pin. Deleting threads the user didn't name asks them first, as
+  the review of any action does. A model then picks each named one an icon
   no other has (`src/runtime/features/icons.ts`), which the user can change.
 - **Memory** (`src/runtime/features/memory.ts`) is what the bot saved with
   `remember`, deciding what is worth it: the user's preferences, the rules they
